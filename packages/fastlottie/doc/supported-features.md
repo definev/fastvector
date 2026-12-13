@@ -1,4 +1,4 @@
-Supported 2D Lottie (`.json`) and Telegram sticker (`.tgs`) features, After
+Supported 2D Lottie (`.json`), dotLottie (`.lottie`) and Telegram sticker (`.tgs`) features, After
 Effects export guidelines for designers, and how to read
 `UnsupportedLottieException` diagnostics.
 
@@ -6,7 +6,7 @@ Effects export guidelines for designers, and how to read
 
 ## 1. Supported Feature Matrix
 
-`fastlottie` supports standard Lottie JSON (`.json`) and gzip-compressed
+`fastlottie` supports standard Lottie JSON (`.json`), dotLottie v1/v2 bundles and gzip-compressed
 Telegram stickers (`.tgs`). By default, the compiler validates the document,
 including hidden layers (`hd: true`), and throws `UnsupportedLottieException`
 for unsupported features. Opt-in lenient compilation can omit extra metadata
@@ -18,6 +18,9 @@ and unsupported optional layer effects and record their locations in
 | **Layers** | Shape (`ty: 4`), Null (`ty: 3`), Solid (`ty: 1`), Precomp (`ty: 0`); parenting, hidden flag (`hd`), `ip`/`op` ranges; 17 layer blend modes (`bm: 0..16`); normal and inverted alpha/luma track mattes from the immediately preceding layer (`tt: 1..4`); layer masks (`Add`, `Subtract`, `Intersect`, `Difference`, `None`, `inv`, opacity, and expansion `x`). |
 | **Precomps** | Child timeline start offset (`st`) and non-zero stretch (`sr`), plus static or animated time remapping (`tm` in seconds, overriding offset/stretch). |
 | **Shapes & Modifiers** | Cubic Bézier paths (`sh`), rectangles (`rc`) + corner radius, ellipses (`el`), stars & regular polygons (`sr`), reverse path direction (`d: 3` on `rc`/`el`/`sr`); nested groups (`gr`) & group transforms (`tr`); simultaneous (`m: 1`) and individual (`m: 2`) Trim Paths; Merge Paths (`mm: 1..5`: Merge, Add, Subtract, Intersect, Exclude). |
+| **Round Corners** | `rd` with static or animated radius on sharp Bézier, rectangle and star/polygon corners. Open endpoints and curved vertices are preserved. Place before trim and merge. Stacked rounding and changing path closure are unsupported. |
+| **Repeater** | `rp` after artwork and paints, before an optional final group transform. Static count (0–256, rounded up), integer offset, anchor, position, rotation, scale, start/end opacity and both stacking orders. The repeated artwork can animate. |
+| **Color slots** | Solid fill and stroke color `sid`, including precomps, static or keyframed defaults, dotLottie v2 `Color` rules with shared RGB easing and opaque app overrides. |
 | **Paints** | Solid fills & strokes (`fl`, `st` with opacity, fill rule, cap, join, miter limit); linear & radial gradients (`gf`, `gs`) with animated color/opacity stops and radial focal point (`h`/`a`); animated stroke dashes, gaps, and offset. |
 | **Layer Styles & Effects** | Sharp-edged Inner Shadow (`sy[0].ty: 2`: static params, Multiply, no blur/choke/noise); `ADBE Fill` (`ef.ty: 21`, optional animated color/opacity; cannot be combined with Inner Shadow on the same layer); `ADBE Set Matte3` (`ef.ty: 28` referencing a shape layer by `ind` on a normal shape layer without a track matte; chaining not supported). |
 | **Transforms & Keyframes** | 2D transforms (`ks`: anchor, spatial Bézier position, split X/Y position, rotation, uniform/non-uniform scale, opacity, animated skew/axis); static, hold, linear, and cubic Bézier keyframes (including per-component point easing). |
@@ -33,7 +36,7 @@ applied separately from layer blend modes.)*
 
 ## 2. After Effects / Designer Export Checklist
 
-Share these rules with motion designers exporting `.json` or `.tgs` files for
+Share these rules with motion designers exporting `.json`, `.lottie` or `.tgs` files for
 `fastlottie`:
 
 | Pitfall | Why It Fails | Recommended Fix in After Effects |
@@ -44,10 +47,10 @@ Share these rules with motion designers exporting `.json` or `.tgs` files for
 | **3D layers / Cameras** | 3D transforms (`ddd: 1`) and cameras are out of scope. | Keep 3D switch off on every layer and precomp. |
 | **Auto-Orient along path** | `ao: 1` on layers is unsupported. | Bake orientation into explicit rotation keyframes before export. |
 | **Non-adjacent Track Mattes** | Track mattes referencing another layer via `tp` outside the immediately preceding layer fail. | Place each matte layer directly above the single layer it masks (standard AE track matte order). |
-| **Repeaters & Blur/Glow effects** | Repeaters and blur/drop-shadow/glow effects are unsupported. | Duplicate or expand repeated paths manually; avoid raster blur/feather styles (only sharp Inner Shadow, `ADBE Fill`, and `ADBE Set Matte3` are supported). |
+| **Animated repeaters and blur/glow** | Animated repeater parameters, fractional offsets and blur/drop-shadow/glow effects are unsupported. | Animate the repeated artwork or expand copies manually. Avoid raster blur and feather styles. |
 | **Arbitrary JS expressions** | General runtime expression engines are not included. | Select expression properties -> **Animation -> Keyframe Assistant -> Convert Expression to Keyframes**. |
 | **Changing vertex count in morphs** | Path morph keyframes must keep the same number of vertices. | Re-key or match vertex counts across path morph keyframes. |
-| **DotLottie (`.lottie`) ZIP files** | `fastlottie` reads `.json` and gzip `.tgs` directly. | Export standard Lottie JSON or `.tgs`, or unzip `.lottie` payloads to pass the inner JSON bytes. |
+| **dotLottie themes and state machines** | Only opaque RGB color rules for solid fills and strokes are supported. Theme expressions, other rule types and state machine playback are unsupported. | Use color slots and select a standalone animation with `FastLottieOptions(animationId: ...)`. |
 
 ---
 

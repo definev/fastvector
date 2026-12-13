@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:fastlottie_core/cache.dart' show formatBitstreamEntryKey;
 import 'package:fastlottie_core/fastlottie_core.dart';
+import 'package:fastlottie_core/playback.dart';
 import 'package:fastlottie_core/workers.dart' show isFlutterTestEnvironment;
 import 'package:fastvector/kernels.dart' show fastlottieTelemetryEnabled;
 import 'package:fastvector_flutter/fastvector_flutter.dart';
@@ -895,8 +896,24 @@ class FastLottiePlayer extends ChangeNotifier {
   }
 }
 
-// Widget repaint filtering and drawing must use the same sample.
 extension PlaybackSampling on FastLottiePlayer {
+  // Move only the private vector scene. Pictures, warm-up requests and
+  // shared cache leases stay with the old player until it is disposed.
+  void inheritVectorScene(FastLottiePlayer previous) {
+    final scene = previous._sceneState;
+    if (scene == null ||
+        mode is! _VectorRenderMode ||
+        previous.mode is! _VectorRenderMode ||
+        _sceneState != null) {
+      return;
+    }
+    final reused = composition.sceneTemplate.reuseVectorFork(scene);
+    if (reused == null) return;
+    previous._sceneState = null;
+    _sceneState = reused;
+  }
+
+  // Widget repaint filtering and drawing must use the same sample.
   double sampleForRepaint(double progress, bool useFrameRate) =>
       _relativeSample(progress, useFrameRate);
 }
