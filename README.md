@@ -163,9 +163,9 @@ FastLottie.network(
 
 For dotLottie bundles, `DotLottieManifest.fromBytes(bytes).animationIds` lists
 the available animations. Use `themeIdsFor(animationId)` on the manifest to list
-compatible v2 themes. Set `FastLottieOptions(themeId: 'dark')` to select a theme
-or pass `colors: const {'accent': Color(0xff3168ff)}` to a source widget to
-override a solid fill or stroke with that slot ID. See the [color guide](doc/user-guide.md#color-slots-and-dotlottie-v2-themes)
+compatible v2 themes. Pass a style to any source widget. For example,
+`style: FastLottieStyle(themeId: 'dark', values: [LottieTarget.slot('accent').rgb(0x3168ff)])`.
+See the [dynamic property guide](doc/user-guide.md#dynamic-properties)
 and [supported features](doc/supported-features.md). Image layers, fonts and
 state machine playback remain unsupported.
 

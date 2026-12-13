@@ -13,7 +13,14 @@ library;
 
 export 'package:fastlottie_core/fastlottie_core.dart'
     show
-        FastLottieColors,
+        FastLottieStyle,
+        LottieTarget,
+        LottieBinding,
+        LottieProperty,
+        LottieValue,
+        LottieKeyframe,
+        LottieOperation,
+        LottieSelector,
         FastLottieCompliance,
         FastLottieOptions,
         FastLottieWarning,
@@ -29,7 +36,8 @@ export 'package:fastlottie_core/network.dart'
 export 'package:fastvector/fastvector.dart' show isSimdSupported;
 
 export 'decoding.dart';
-export 'src/flutter/composition.dart' show FastLottieComposition;
+export 'src/flutter/composition.dart'
+    show FastLottieComposition, FlutterLottieTarget;
 export 'src/flutter/player.dart'
     show
         FastLottieCache,

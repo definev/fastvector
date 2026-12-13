@@ -194,12 +194,25 @@ async function testVectorRegistration(asset) {
       ['blue', empty, null, {ink: 255}, [255, 0, 0, 255]],
       ['reset', empty, null, null, [0, 255, 0, 255]],
     ]) {
-      const register = [9, key, source, true, false, colors && JSON.stringify(colors),
+      const register = [9, key, source, true, false, colors && JSON.stringify(Object.entries(colors).map(([id,rgb]) =>
+        ['slot',[id],null,'color','replace',[rgb],[],[]])),
         1, theme && JSON.stringify(theme)];
       const reply = await exchange(register, [2, 1, key, key, 0, 0, 32, 32, 10, false]);
       assert.equal(reply[0], 0, String(reply[2]));
       const offset = (32 * 16 + 8) * 4;
       assert.deepEqual([...reply[3].slice(offset, offset + 4)], expected);
+    }
+    // An indexed worker must retain its original paths through resets.
+    for (const [key, source, opacity] of [
+      ['indexed', bytes, null], ['fade', empty, 0.5], ['restore', empty, null],
+    ]) {
+      const values = opacity === null ? null : JSON.stringify([
+        ['path', ['*'], null, 'opacity', 'replace', [opacity], [], []],
+      ]);
+      const register = [9, key, source, true, false, values, 2, null, true];
+      const reply = await exchange(register, [2, 1, key, key, 0, 0, 32, 32, 10, false]);
+      assert.equal(reply[0], 0, String(reply[2]));
+      assert.ok(Math.abs(reply[3][(32 * 16 + 8) * 4 + 3] - (opacity ?? 1) * 255) <= 1);
     }
     for (const custom of [false, true]) {
       const key = custom ? 'custom' : 'default';

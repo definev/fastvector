@@ -1,5 +1,9 @@
 import 'package:meta/meta.dart';
 
+import 'properties.dart';
+
+export 'properties.dart';
+
 /// A feature outside fastlottie's supported subset, with its JSON location.
 ///
 /// {@category User Guide}
@@ -35,15 +39,15 @@ final class FastLottieWarning {
   String toString() => '$message at $jsonPath';
 }
 
-/// Animation selection, color overrides and compilation controls.
+/// Animation selection, initial style and compilation controls.
 ///
 /// {@category User Guide}
 @immutable
 class FastLottieOptions {
   const FastLottieOptions({
     this.animationId,
-    this.themeId,
-    this.colors,
+    this.style = FastLottieStyle.empty,
+    this.indexProperties = false,
     this.useSimd = true,
     this.compliance = FastLottieCompliance.strict,
   });
@@ -54,26 +58,24 @@ class FastLottieOptions {
   /// JSON and TGS inputs. Unknown IDs throw [ArgumentError] during decoding.
   final String? animationId;
 
-  /// Selects a declared dotLottie v2 theme, overriding initialTheme.
-  /// Ignored for plain JSON and TGS.
-  final String? themeId;
+  /// Initial runtime overrides. This snapshot also participates in request coalescing.
+  final FastLottieStyle style;
 
-  /// Application colors take precedence over theme and document colors.
-  final FastLottieColors? colors;
+  /// Keep property names for discovery and future path-based edits.
+  /// Automatically enabled for initial styles requiring the index.
+  final bool indexProperties;
+  bool get needsIndex => indexProperties || style.needsIndex;
 
-  /// Returns equivalent options with [colors] overriding named color slots.
-  FastLottieOptions withColors(FastLottieColors colors) =>
-      withStyle(themeId: themeId, colors: colors);
-
-  /// Replaces both style inputs, keeping the animation and compiler settings.
-  FastLottieOptions withStyle({String? themeId, FastLottieColors? colors}) =>
-      FastLottieOptions(
-        animationId: animationId,
-        themeId: themeId,
-        colors: colors,
-        useSimd: useSimd,
-        compliance: compliance,
-      );
+  /// Keep indexing enabled once requested so a reset remains editable.
+  FastLottieOptions withStyle(FastLottieStyle next) => style == next
+      ? this
+      : FastLottieOptions(
+          animationId: animationId,
+          style: next,
+          indexProperties: needsIndex,
+          useSimd: useSimd,
+          compliance: compliance,
+        );
 
   /// Whether to use supported SIMD optimizations.
   final bool useSimd;
@@ -87,8 +89,8 @@ class FastLottieOptions {
       other is FastLottieOptions &&
           other.runtimeType == runtimeType &&
           other.animationId == animationId &&
-          other.themeId == themeId &&
-          other.colors == colors &&
+          other.style == style &&
+          other.indexProperties == indexProperties &&
           other.useSimd == useSimd &&
           other.compliance == compliance;
 
@@ -96,36 +98,9 @@ class FastLottieOptions {
   int get hashCode => Object.hash(
     runtimeType,
     animationId,
-    themeId,
-    colors,
+    style,
+    indexProperties,
     useSimd,
     compliance,
-  );
-}
-
-/// An immutable snapshot of slot IDs and opaque sRGB values (0xRRGGBB).
-@immutable
-final class FastLottieColors {
-  FastLottieColors(Map<String, int> colors)
-    : values = Map.unmodifiable(colors) {
-    for (final entry in values.entries) {
-      if (entry.key.isEmpty) throw ArgumentError('Empty color slot ID');
-      RangeError.checkValueInInterval(entry.value, 0, 0xffffff, entry.key);
-    }
-  }
-
-  /// Overrides keyed by the exact Lottie property sid.
-  final Map<String, int> values;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is FastLottieColors &&
-          values.length == other.values.length &&
-          values.entries.every((e) => other.values[e.key] == e.value);
-
-  @override
-  int get hashCode => Object.hashAllUnordered(
-    values.entries.map((e) => Object.hash(e.key, e.value)),
   );
 }

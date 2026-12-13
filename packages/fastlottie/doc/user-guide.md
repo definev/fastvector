@@ -61,8 +61,10 @@ A slot is a named property in the source JSON. For example, a solid fill with
 ```dart
 FastLottie.asset(
   'assets/status.lottie',
-  options: const FastLottieOptions(animationId: 'success', themeId: 'dark'),
-  colors: const {'accent': Color(0xff3168ff)},
+  options: const FastLottieOptions(animationId: 'success'),
+  style: FastLottieStyle(themeId: 'dark', values: [
+    LottieTarget.slot('accent').color(const Color(0xff3168ff)),
+  ]),
 );
 ```
 
@@ -73,35 +75,66 @@ frames and a shared RGB easing curve. Rules can target specific animations.
 A theme listed under an animation is scoped to the animations listing it.
 Other declared themes are global.
 
-For JSON, TGS and dotLottie, solid fills and strokes resolve each case-sensitive
-`sid` in this order, including inside precomps.
+Color slots work in JSON, TGS and dotLottie, including precompositions.
+A property's own value is the fallback. The document slot table overrides
+it, followed by the selected theme, then `options.style`, then the widget's
+`style`. RGB is opaque. Control alpha separately with opacity.
 
-1. The widget's `colors` map of opaque Flutter colors.
-2. `FastLottieOptions(colors: FastLottieColors({'accent': 0x3168ff}))` for
-   headless rendering, source widgets or composition loaders.
-3. The selected theme, then the document's `slots` table.
-4. The color property's own value or keyframes.
+### Dynamic properties
 
-Unused overrides have no visual effect. Paint opacity remains independent.
-Rebuilding the same asset, bytes or network widget with a different theme
-or color map reuses the compiled animation and preserves playback progress.
-Changing the source, animation ID, compliance or SIMD setting reloads it.
-
-For a loaded composition, create a variant when the selection changes.
+Use one immutable style across an app and merge local rules for each asset.
+A later replacement wins. Relative rules such as `rotateBy` and `scaleBy`
+modify the current value, including authored keyframes.
 
 ```dart
-final base = await FastLottieComposition.loadAsset('assets/status.lottie');
-final dark = base.withStyle(
-  themeId: 'dark',
-  colors: const {'accent': Color(0xff3168ff)},
+final app = FastLottieStyle(values: [
+  LottieTarget.slot('accent').color(Theme.of(context).colorScheme.primary),
+]);
+final badge = LottieTarget.path(['Badge']);
+final style = app.merge(FastLottieStyle(values: [
+  badge.rotateBy(15),
+  badge.scaleBy(.9),
+  LottieTarget.path(['**', 'Outline']).strokeWidth(2),
+  LottieTarget.originalRgb(0xcc0000).rgb(0x3168ff),
+  LottieTarget.path(['Badge', 'Glow']).opacityKeyframes([
+    (frame: 0, value: .2, hold: false),
+    (frame: 20, value: 1.0, hold: true),
+  ]),
+]));
+final base = await FastLottieComposition.loadAsset(
+  'assets/status.lottie',
+  options: const FastLottieOptions(indexProperties: true),
 );
-assert(dark.sharesAnimationWith(base));
-final restored = dark.withStyle();
+final edited = base.withStyle(style);
+assert(edited.sharesAnimationWith(base));
+final restored = edited.withStyle();
 ```
 
-Each call supplies the complete style. Omitting `themeId` restores the initial
-theme and omitting `colors` clears app overrides. The original remains usable.
-For interactive color changes, keep the same vector widget mounted and apply
+- A path includes the names of layers, precomp instances, groups and paints.
+  Use `*` for one level and `**` for any depth. Unnamed levels use an empty
+  string. Inspect `base.bindings` to see actual targets. Unmatched rules do
+  nothing. `LottieTarget.all()` applies to every compatible target, so opacity
+  on nested ancestors can compound.
+- Original RGB matches constant solid colors before theming. Use
+  `gradientRgb` with one RGB per stop to preserve offsets and alpha.
+  Property slots use the exact `sid` on that property.
+- Position and stroke width use composition units, rotation uses degrees,
+  opacity uses 0–1, and scale uses factors. Use `positionXY` to replace split
+  X/Y tracks. Relative translation requires a combined position track.
+- Replacement keyframes use local source frames, linear interpolation or
+  hold. Colors interpolate in linear light. These rules are data that can
+  travel to workers. Per-frame callbacks are unsupported.
+- Ordinary loads skip the property index. Theme and color slot changes
+  also work without it. Other initial rules enable it automatically.
+  If you add such a rule later, a source widget reloads once to build the
+  index. A preloaded composition without an index throws `StateError`.
+  Enable indexing at load time when planning interactive edits.
+- Each `withStyle` call replaces the complete snapshot. Omit the argument
+  to restore the initial theme and authored values. Indexed edits fork
+  playback state from the original template and share unchanged keyframes.
+  The compiler never needs to parse the source again for those edits.
+
+For interactive slot color changes, keep the same vector widget mounted and apply
 the latest color once per frame. When the color keyframes stay the same,
 the widget reuses its own paths, transforms and draw commands. Changing
 the keyframes creates fresh playback state so held frames stay correct.
