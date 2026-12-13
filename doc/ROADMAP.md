@@ -75,6 +75,8 @@ Thứ tự dưới đây là đề xuất. Nếu đo đạc cho thấy một t�
 
 ## 3. FastLottie
 
+Xem [kế hoạch hỗ trợ dotLottie cho issue #63](dotlottie.md) về cách mở gói `.lottie` và chọn animation. [Thiết kế layer ảnh](image-layers.md) mô tả phần dùng chung giữa FastLottie, FastVector và Flutter.
+
 ### Độ chính xác hình ảnh
 
 Đối chiếu [các phép toán đang hỗ trợ](supported-ops.md) với ba nhóm mẫu. Mục tiêu là ít nhất 300 mẫu kiểm tra đơn lẻ trên toàn bộ tập tính năng, 1.000 asset thực tế được phép sử dụng và 50 mẫu kiểm tra giới hạn bộ nhớ hoặc độ phức tạp.
