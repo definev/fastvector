@@ -1,23 +1,25 @@
 # FastLottie Examples
 
-A runnable 3-tab showcase workbench and practical copy-paste recipes for loading, controlling, sharing, and optimizing 2D Lottie (`.json`) and Telegram sticker (`.tgs`) animations with `fastlottie`.
+A runnable four-tab showcase workbench and practical copy-paste recipes for loading, controlling, sharing, and optimizing 2D Lottie (`.json`), dotLottie (`.lottie`) and Telegram sticker (`.tgs`) animations with `fastlottie`.
 
 ## Running the Showcase App
 
-This directory includes a standalone Flutter showcase (`example/lib/main.dart`) bundling 230 real animations (200 Google Animated Noto Emoji `.tgs` stickers, 24 `useAnimations` UI icons, `AndroidWave`, and 5 stress fixtures) across 3 interactive tabs:
+This directory includes a standalone Flutter showcase (`example/lib/main.dart`) bundling a dotLottie v2 demo and 230 gallery animations (200 Google Animated Noto Emoji `.tgs` stickers, 24 `useAnimations` UI icons, `AndroidWave`, and 5 stress fixtures) across four interactive tabs:
 
 1. **Sticker & UI Grid:** 230 bundled animations plus a 24-tile deduplication pack mode, `resolutionScale`, `maximumFrameRate`, `FastLottieRenderMode.poster`, and shared `FastLottieRasterCache` controls.
 2. **Render Tiers & Timeline Scrubber:** Compare **Tier B (Shared Raster Mini-Strip)**, **Tier C (Direct Vector + `FastLottiePictureCache`)**, and **Tier A (`FastLottiePlayer.prepareRaster` + `FastLottieView`)** side-by-side, scrub frames manually, and test `UnsupportedLottieException` path diagnostics with retry recovery.
 3. **Playback Scope Feed:** Scrollable feed driven by `FastLottiePlaybackScope` (`active`, `prewarm`, `hidden`) over pre-compiled shared compositions.
+4. **[dotLottie](lib/tabs/dotlottie_tab.dart)** — Switch between Orbit, Rocket and Star in [cosmos.lottie](assets/showcase/cosmos.lottie). Try Coral, Lagoon and the animated Aurora theme. Pause or drag the slider to compare themes at the same frame. Changing animations starts the new timeline at frame zero and keeps the selected theme when compatible.
+
+The dotLottie tab loads the bundle once and compiles each animation on first selection. Watch **Compiles** while switching themes or changing Body, Light, Shade and Ice. The count stays fixed because the demo calls `composition.withStyle`. Overrides persist across themes. Tap a selected swatch to restore that slot or **Reset colors** to restore all theme colors. The sample works offline.
 
 ```sh
 cd example
 flutter pub get
 flutter test          # Runs example/test/widget_test.dart
 
-# Generate platform runners if running directly on a device or desktop:
-flutter create .
-flutter run
+# Open the dotLottie tab directly, or omit the flag to start on the grid.
+flutter run --dart-define=DOTLOTTIE_DEMO=true
 ```
 
 See [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) (and the in-app **Credits** sheet) for full upstream author credits and open-source licenses.
@@ -36,13 +38,14 @@ flutter:
   assets:
     - assets/animation.json
     - assets/sticker.tgs
+    - assets/cosmos.lottie
 ```
 
 ---
 
 ## 1. Minimal App (Asset)
 
-Load and loop a local `.json` or `.tgs` asset with placeholder and retryable error handling:
+Load and loop a local `.json`, `.lottie` or `.tgs` asset with placeholder and retryable error handling:
 
 ```dart
 import 'package:fastlottie/fastlottie.dart';
