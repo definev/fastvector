@@ -445,7 +445,8 @@ final class _StaticTrackPool {
 }
 
 class _Compiler {
-  _Compiler(this.options);
+  _Compiler(this.options, [this._overrides = const {}]);
+  Map<String, Track> _overrides;
   static const _optionalLayerMetadata = {'hix'};
   static const double _maxFrameSpan = 36000;
   static const double _minFrameRate = 1e-3;
@@ -460,6 +461,9 @@ class _Compiler {
   final layers = <_Layer>[];
   var commands = 1;
   bool hasStroke = false;
+  bool needsVectorWorker = false;
+  late final List<_Style> slotPaints = _slotPaints(this);
+  Map<String, Track>? _slotTracks;
   bool hasSharedParents = false;
   late final bool isStatic = isStaticInRange(start, end);
   late final bool hasNonNormalBlend = layers.any((l) => l.usesNonNormalBlend);
@@ -481,6 +485,8 @@ class _Compiler {
     _easingPool = null;
     _keyframeSlabPool = null;
     _staticTrackPool = null;
+    _slotTracks = null;
+    _overrides = const {};
     _easeScratch = null;
     _timesScratch = null;
     _metaScratch = null;
@@ -646,6 +652,7 @@ class _Compiler {
     Map<String, dynamic> json, {
     _JsonPath documentPath = _JsonPath.root,
     Map<String, (Map<String, dynamic>, _JsonPath)>? assetModels,
+    Map<String, dynamic>? slots,
     Set<String> precompStack = const {},
     Map<(String, double, double, double, double), _Compiler>? precompTemplates,
     List<int>? commandBudget,
@@ -681,7 +688,12 @@ class _Compiler {
       'props',
     });
     zero(json, 'ddd', _JsonPath.root);
-    for (final key in ['fonts', 'chars', 'slots', 'props']) {
+    final rawSlots = json['slots'];
+    if (rawSlots != null && !(rawSlots is List && rawSlots.isEmpty)) {
+      slots = map(rawSlots, _JsonPath.root.field('slots'));
+      if (slots.isNotEmpty) needsVectorWorker = true;
+    }
+    for (final key in ['fonts', 'chars', 'props']) {
       if (_lenient && key == 'fonts') {
         final fonts = json[key];
         if (fonts is Map &&
@@ -827,7 +839,7 @@ class _Compiler {
       final transform = _transform(m['ks'], path.field('ks'));
       _Group? group;
       if (type == 4) {
-        group = _group(m['shapes'], path.field('shapes'), paths);
+        group = _group(m['shapes'], path.field('shapes'), paths, slots);
       } else if (type == 1) {
         final sw = number(m['sw'] ?? 0, path.field('sw'));
         final sh = number(m['sh'] ?? 0, path.field('sh'));
@@ -899,7 +911,7 @@ class _Compiler {
         final precompKey = (id, cw, ch, assetIp, assetOp);
         var template = precomps[precompKey];
         if (template == null) {
-          template = _Compiler(options)
+          template = _Compiler(options, _overrides)
             ..compile(
               {
                 'w': cw,
@@ -911,6 +923,7 @@ class _Compiler {
               },
               documentPath: assetPath,
               assetModels: assets,
+              slots: slots,
               precompStack: {...precompStack, id},
               precompTemplates: precomps,
               commandBudget: _commandBudget,
@@ -927,6 +940,7 @@ class _Compiler {
           child = _Fork().scene(template);
         }
         hasStroke |= child.hasStroke;
+        needsVectorWorker |= child.needsVectorWorker;
       }
       final timeRemap = m['tm'] != null
           ? _track(m['tm'], path.field('tm'), 1, const [0.0])
@@ -1670,16 +1684,212 @@ class _Compiler {
     return _BezierGeometry(track, closed ?? true, closureKeys);
   }
 
+  // Lower static repeaters into ordinary transform groups. All copies
+  // evaluate the same artwork at the same time, including animated paths.
+  void _repeat(
+    Map<String, dynamic> m,
+    _JsonPath p,
+    List<_PathSource> sources,
+    List<_Draw> draws,
+    int cost,
+  ) {
+    final trPath = p.field('tr');
+    final tr = map(m['tr'], trPath);
+    check(tr, trPath, const {
+      'ty',
+      'nm',
+      'mn',
+      'ix',
+      'a',
+      'p',
+      's',
+      'r',
+      'so',
+      'eo',
+    });
+    final mode = _asIntOrDefault(m['m'], 1);
+    if (mode != 1 && mode != 2) fail(p.field('m'), 'Repeater order');
+    if (m['c'] == null) fail(p.field('c'), 'Missing repeater count');
+    final copies = _track(m['c'], p.field('c'), 1, [0]);
+    final offset = _track(m['o'], p.field('o'), 1, [0]);
+    final start = _track(tr['so'], trPath.field('so'), 1, [100]);
+    final end = _track(tr['eo'], trPath.field('eo'), 1, [100]);
+    final step = _transform(
+      Map<String, dynamic>.of(tr)
+        ..remove('so')
+        ..remove('eo'),
+      trPath,
+    );
+    if (!copies.isStatic ||
+        !offset.isStatic ||
+        !step.isStatic ||
+        !start.isStatic ||
+        !end.isStatic) {
+      fail(p, 'Animated repeater parameters');
+    }
+    final count = copies.scalar(0);
+    if (count < 0 || count > 256) {
+      fail(p.field('c'), 'Repeater count outside 0..256');
+    }
+    final n = count.ceil();
+    final shift = offset.scalar(0);
+    if (shift != shift.truncateToDouble()) {
+      fail(p.field('o'), 'Fractional repeater offset');
+    }
+    // Charge the full expanded work before building the graph, including
+    // nested repeaters. Independent of how many copies share storage.
+    _chargeCommands(n * (cost + 2), p);
+    final original = _Group(sources, draws, _Transform.identity());
+    sources.clear();
+    draws.clear();
+    final anchor = step.anchor.constant!;
+    final scale = step.scale.constant!;
+    final pos = step.position.constant!;
+    final dx = step.x?.scalar(0) ?? pos[0], dy = step.y?.scalar(0) ?? pos[1];
+    final pool = _staticTrackPool ??= _StaticTrackPool();
+    double finite(double x) => float32Number(x, trPath);
+    for (var i = 0; i < n; i++) {
+      final t = (mode == 1 ? i : n - 1 - i) + shift;
+      final alpha = n == 1
+          ? start.scalar(0)
+          : start.scalar(0) + (end.scalar(0) - start.scalar(0)) * i / (n - 1);
+      final rotation = pool.intern1(finite(step.rotation.scalar(0) * t));
+      final scaling = pool.intern2(
+        finite(100.0 * math.pow(scale[0] / 100, t)),
+        finite(100.0 * math.pow(scale[1] / 100, t)),
+      );
+      // A repeater rotates before scaling about the same anchor. Ordinary
+      // groups do the reverse. Split only when the operations don't commute.
+      final split =
+          rotation.scalar(0) != 0 &&
+          scaling.constant![0] != scaling.constant![1];
+      final artwork = split
+          ? _Group(
+              [original],
+              [original],
+              _Transform(
+                step.anchor,
+                step.anchor,
+                Track.hundred2,
+                rotation,
+                Track.hundred,
+                null,
+                null,
+              ),
+            )
+          : original;
+      final transform = _Transform(
+        step.anchor,
+        pool.intern2(finite(anchor[0] + dx * t), finite(anchor[1] + dy * t)),
+        scaling,
+        split ? Track.zero : rotation,
+        pool.intern1(finite(alpha)),
+        null,
+        null,
+      );
+      final copy = _Group([artwork], [artwork], transform);
+      sources.add(copy);
+      draws.add(copy);
+    }
+  }
+
+  List<_Shape> _modifierTargets(List<_PathSource> sources, _JsonPath path) {
+    final shapes = <_Shape>[];
+    final visited = Set<_PathSource>.identity();
+    void collect(List<_PathSource> items) {
+      for (final source in items) {
+        if (!visited.add(source)) continue;
+        _chargeCommands(1, path);
+        if (source is _Shape) shapes.add(source);
+        if (source is _Group) collect(source.sources);
+      }
+    }
+
+    collect(sources);
+    return shapes;
+  }
+
+  (Track, _ColorSlot?) _paintColor(
+    dynamic value,
+    _JsonPath path,
+    Map<String, dynamic>? slots,
+  ) {
+    if (value == null) return (Track.zero3Gamma, null);
+    if (value is! Map<String, dynamic> || !value.containsKey('sid')) {
+      return (_track(value, path, 3, const [0, 0, 0], gamma: true), null);
+    }
+    needsVectorWorker = true;
+    final id = value['sid'];
+    if (id is! String || id.isEmpty) {
+      fail(path.field('sid'), 'Invalid color slot ID');
+    }
+    check(value, path, const {'sid', 'a', 'k', 'ix', 'x', 'l'});
+    final override = _overrides[id];
+    try {
+      final fallback = _slotDefault(id, value, path, slots);
+      return (override ?? fallback, _ColorSlot(id, fallback));
+    } on UnsupportedLottieException catch (error) {
+      // A theme may supply the only valid value for a bare sid. Report
+      // the original path if a later style exposes an invalid fallback.
+      if (override == null) rethrow;
+      return (override, _ColorSlot(id, null, error));
+    }
+  }
+
+  Track _slotDefault(
+    String id,
+    Map<String, dynamic> value,
+    _JsonPath path,
+    Map<String, dynamic>? slots,
+  ) {
+    const black = [0.0, 0.0, 0.0];
+    if (slots == null || !slots.containsKey(id)) {
+      return _track(
+        Map<String, dynamic>.of(value)..remove('sid'),
+        path,
+        3,
+        black,
+        gamma: true,
+      );
+    }
+    final at = _JsonPath.root.field('slots').field(id);
+    final slot = map(slots[id], at);
+    final prop = slot['p'];
+    final propPath = at.field('p');
+    if (prop is! PackedProp && prop is! Map<String, dynamic>) {
+      fail(propPath, 'Expected a color property');
+    }
+    // A complete property can be shared by many fills/strokes, even when
+    // animated. Partial overrides inherit missing fields from each use.
+    if (prop is PackedProp && prop.a != null ||
+        prop is Map && prop.containsKey('k') && prop.containsKey('a')) {
+      return (_slotTracks ??= {}).putIfAbsent(
+        id,
+        () => _track(prop, propPath, 3, black, gamma: true),
+      );
+    }
+    final merged = Map<String, dynamic>.of(value)..remove('sid');
+    if (prop is PackedProp) {
+      merged['k'] = prop.k;
+      if (prop.x != null) merged['x'] = prop.x;
+    } else {
+      merged.addAll(prop as Map<String, dynamic>);
+    }
+    return _track(merged, propPath, 3, black, gamma: true);
+  }
+
   _Group _group(
     dynamic value,
     _JsonPath path,
-    _ShapePathCompiler paths, [
+    _ShapePathCompiler paths,
+    Map<String, dynamic>? slots, [
     int depth = 0,
   ]) {
     if (depth > _maxGroupDepth) {
       fail(path, 'Shape group nesting exceeds $_maxGroupDepth');
     }
     if (value is! List) fail(path, 'Expected shape list');
+    final groupStart = commands;
     final sources = <_PathSource>[];
     final draws = <_Draw>[];
     _Transform? transform;
@@ -1712,7 +1922,7 @@ class _Compiler {
             'bm',
             'cl',
           });
-          final group = _group(m['it'], p.field('it'), paths, depth + 1);
+          final group = _group(m['it'], p.field('it'), paths, slots, depth + 1);
           if (!hidden) {
             sources.add(group);
             draws.add(group);
@@ -1838,6 +2048,52 @@ class _Compiler {
               ),
             );
           }
+        case 'rp':
+          needsVectorWorker = true;
+          check(m, p, const {
+            'ty',
+            'nm',
+            'mn',
+            'ix',
+            'hd',
+            'bm',
+            'c',
+            'o',
+            'm',
+            'tr',
+          });
+          if (!hidden) {
+            if (i + 1 < value.length &&
+                (i + 2 != value.length ||
+                    value.last is! Map ||
+                    value.last['ty'] != 'tr')) {
+              fail(
+                p,
+                'Repeater must follow its paints and precede the group transform',
+              );
+            }
+            _repeat(m, p, sources, draws, commands - groupStart);
+          }
+        case 'rd':
+          needsVectorWorker = true;
+          check(m, p, const {'ty', 'nm', 'mn', 'ix', 'hd', 'bm', 'r'});
+          if (m['r'] == null) fail(p.field('r'), 'Missing corner radius');
+          final radius = _track(m['r'], p.field('r'), 1, [0]);
+          if (!hidden && !(radius.isStatic && radius.constant![0] == 0)) {
+            for (final shape in _modifierTargets(sources, p)) {
+              final input = shape.content;
+              if (input is _Primitive && input.ellipse) continue;
+              if (input is! _Geometry ||
+                  input is _RoundedGeometry ||
+                  input is _BezierGeometry && input.closures.isNotEmpty) {
+                fail(
+                  p,
+                  'Round corners after a modifier or on a changing closure',
+                );
+              }
+              shape.content = _RoundedGeometry(input, radius);
+            }
+          }
         case 'tm':
           check(m, p, const {
             'ty',
@@ -1861,16 +2117,7 @@ class _Compiler {
             mode == 2,
           );
           if (!hidden) {
-            final shapes = <_Shape>[];
-            void collect(List<_PathSource> items) {
-              for (final source in items) {
-                _chargeCommands(1, p);
-                if (source is _Shape) shapes.add(source);
-                if (source is _Group) collect(source.sources);
-              }
-            }
-
-            collect(sources);
+            final shapes = _modifierTargets(sources, p);
             trim.inputs.addAll(shapes.map((s) => s.content));
             for (var n = 0; n < shapes.length; n++) {
               shapes[n].content = _TrimPart(trim, n);
@@ -1921,13 +2168,7 @@ class _Compiler {
               join > 3) {
             fail(p, 'Stroke cap/join');
           }
-          final color = m['c'] == null
-              ? Track.zero3Gamma
-              : _track(m['c'], p.field('c'), 3, const [
-                  0.0,
-                  0.0,
-                  0.0,
-                ], gamma: true);
+          final (color, binding) = _paintColor(m['c'], p.field('c'), slots);
           final opacity = m['o'] == null
               ? Track.hundred
               : _track(m['o'], p.field('o'), 1, const [100.0]);
@@ -1950,6 +2191,7 @@ class _Compiler {
                 cap,
                 join,
                 number(m['ml'] ?? 4, p.field('ml')),
+                colorSlot: binding,
                 gradient: (type == 'gf' || type == 'gs')
                     ? _gradient(m, p)
                     : null,

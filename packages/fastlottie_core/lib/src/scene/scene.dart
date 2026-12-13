@@ -1981,6 +1981,7 @@ class _Style implements _Draw {
     int cap,
     int join,
     this.miter, {
+    this.colorSlot,
     this.gradient,
     this.dash,
   }) : _sources = _packSources(sources),
@@ -2008,7 +2009,11 @@ class _Style implements _Draw {
   static const int _fFastLeafInit = 1 << 11;
 
   Object _sources;
-  final Track color, opacity, width;
+  // Only an exclusively owned vector playback fork can rebind this track.
+  Track color;
+  final Track opacity, width;
+  // Keep the original per-paint fallback even when a theme masks it.
+  final _ColorSlot? colorSlot;
   int _flags;
   final double miter;
   final _GradientSpec? gradient;

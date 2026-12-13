@@ -886,7 +886,8 @@ final class _LottieUtf8JsonParser {
       return <String, dynamic>{};
     }
 
-    if (skipNames) {
+    // Slot IDs are user data, even when they look like metadata or track keys.
+    if (skipNames && parentKey != 'slots') {
       if (parentKey == '_kf') return _parseKeyframeOrMap();
       if (parentKey == '_bez') return _parseBezierOrMap();
       if (parentKey == '_ease') return _parseEaseOrMap();
@@ -963,10 +964,11 @@ final class _LottieUtf8JsonParser {
       _pos++;
       _skipWs();
       if (skipNames &&
+          parentKey != 'slots' &&
           (key == 'nm' || key == 'ix' || key == 'np' || key == 'cix')) {
         _skipValue();
       } else {
-        map[key] = _parseValue(key);
+        map[key] = _parseValue(parentKey == 'slots' ? null : key);
       }
       _skipWs();
       if (_pos >= _len) {

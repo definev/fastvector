@@ -3,7 +3,9 @@ part of '../renderer/raster_core.dart';
 /// New per-player state, sharing immutable compiled keyframes instead of parsing
 /// JSON again. The template never receives native VectorPath/VectorPaint/cache objects.
 class _Fork {
-  _Fork({this.warm = false});
+  _Fork({this.warm = false, this.options, this.overrides});
+  final FastLottieOptions? options;
+  final Map<String, Track>? overrides;
   final bool warm;
   final _memo = Map<Object, Object>.identity();
   T _copy<T extends Object>(T source, T Function() create) {
@@ -53,6 +55,12 @@ class _Fork {
         ),
       );
     }
+    if (v is _RoundedGeometry) {
+      return _copy(
+        v,
+        () => _RoundedGeometry(source(v.input) as _Geometry, track(v.radius)),
+      );
+    }
     if (v is _BezierGeometry) {
       return _copy(
         v,
@@ -97,7 +105,7 @@ class _Fork {
         v,
         () => _Style(
           v.sources.map(source).toList(growable: false),
-          track(v.color),
+          track(v.colorSlot?.resolve(overrides, v.color) ?? v.color),
           track(v.opacity),
           track(v.width),
           v.stroke,
@@ -105,6 +113,7 @@ class _Fork {
           v.cap,
           v.join,
           v.miter,
+          colorSlot: v.colorSlot,
           gradient: v.gradient == null ? null : gradient(v.gradient!),
           dash: v.dash == null ? null : dash(v.dash!),
         ),
@@ -197,7 +206,7 @@ class _Fork {
           ..isMatteSource = v.isMatteSource,
   );
   _Compiler scene(_Compiler v) => _copy(v, () {
-    final result = _Compiler(v.options)
+    final result = _Compiler(options ?? v.options)
       ..width = v.width
       ..height = v.height
       ..start = v.start
@@ -205,6 +214,7 @@ class _Fork {
       ..fps = v.fps
       ..commands = v.commands
       ..hasStroke = v.hasStroke
+      ..needsVectorWorker = v.needsVectorWorker
       ..hasSharedParents = v.hasSharedParents
       ..layers.addAll(v.layers.map(layer));
     for (var i = 0; i < v.layers.length; i++) {

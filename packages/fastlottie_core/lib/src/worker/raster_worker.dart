@@ -103,6 +103,8 @@ void softwareWorkerEntry(WorkerEndpoint endpoint) {
   final store = BitstreamStore(rasterVersion: rasterSemanticsVersion);
   final lz4 = Lz4Scratch();
   final scenes = <String, RasterScene>{};
+  int? sourceId;
+  RasterScene? template;
   final sceneEntries =
       <String, Map<String, ({int requiredFrames, int lastTouch})>>{};
   final sceneTouchCounts = <String, int>{};
@@ -1179,6 +1181,33 @@ void softwareWorkerEntry(WorkerEndpoint endpoint) {
         opRegisterScene,
         contentKey: final String contentKey,
         bytes: final Uint8List bytes,
+        sourceId: final int id,
+        theme: final String? theme,
+        options: final FastLottieOptions options,
+      ):
+        // A dropped template is recovered by the existing missing-scene retry.
+        final reuse = bytes.isEmpty && sourceId == id ? template : null;
+        if (reuse == null && bytes.isEmpty) {
+          failedScenes.remove(contentKey);
+          return;
+        }
+        try {
+          final scene = RasterScene.forWorker(bytes, options, theme, reuse);
+          if (reuse == null) {
+            sourceId = id;
+            template = scene;
+          }
+          register(contentKey, scene);
+        } catch (error) {
+          if (failedScenes.length >= maxWorkerScenes) {
+            failedScenes.remove(failedScenes.keys.first);
+          }
+          failedScenes[contentKey] = error.toString();
+        }
+      case (
+        opRegisterScene,
+        contentKey: final String contentKey,
+        bytes: final Uint8List bytes,
         options: final FastLottieOptions options,
       ):
         try {
@@ -1191,7 +1220,11 @@ void softwareWorkerEntry(WorkerEndpoint endpoint) {
             }
             utf8Json = bytes;
           } else {
-            utf8Json = decodeLottieBytes(bytes);
+            utf8Json = decodeLottieBytes(
+              bytes,
+              animationId: options.animationId,
+              themeId: options.themeId,
+            );
           }
           register(
             contentKey,
@@ -1480,6 +1513,8 @@ void softwareWorkerEntry(WorkerEndpoint endpoint) {
           workerRamBytes: store.ramBytes,
         ));
       case (opClearMem,):
+        sourceId = null;
+        template = null;
         store.clearRam();
         store.closeOpenFiles();
         store.shrinkScratch();

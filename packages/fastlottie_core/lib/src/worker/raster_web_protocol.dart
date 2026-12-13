@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
@@ -12,6 +13,11 @@ const workerFailed = -3;
 // A separate wire opcode lets older worker assets reject lenient requests
 // explicitly, triggering the host's inline fallback.
 const _registerLenientScene = 7;
+// Older workers fail this opcode and trigger inline fallback. Never let
+// them cache an unthemed frame under the key of a themed scene.
+const _registerVectorScene = 8;
+// Theme properties travel independently of the reusable animation JSON.
+const _registerStyledScene = 9;
 
 // The wire format carries only numbers, strings, and transferable byte buffers.
 // The Dart records stay private to the scheduler and raster worker.
@@ -57,15 +63,25 @@ JSUint8Array _transferBytes(Uint8List bytes, List<JSAny?> transfer) {
         opRegisterScene,
         contentKey: final String key,
         bytes: final Uint8List bytes,
+        sourceId: final int? sourceId,
+        theme: final String? theme,
         options: final FastLottieOptions options,
       ) =>
         [
-          options.compliance == FastLottieCompliance.lenient
+          sourceId != null
+              ? _registerStyledScene
+              : options.compliance == FastLottieCompliance.lenient
               ? _registerLenientScene
               : opRegisterScene,
           key,
           _isWasmProtocol ? bytes : Uint8List.fromList(bytes),
           options.useSimd,
+          if (sourceId != null) ...[
+            options.compliance == FastLottieCompliance.lenient,
+            options.colors == null ? null : jsonEncode(options.colors!.values),
+            sourceId,
+            theme,
+          ],
         ],
       (
         opRenderFrame,
@@ -236,9 +252,27 @@ final class WorkerMessage {
   Uint8List bytes(int index) => (_fields[index] as JSUint8Array).toDart;
   int get op => i(0);
   bool get isSceneRegistration =>
-      op == opRegisterScene || op == _registerLenientScene;
+      op == opRegisterScene ||
+      op == _registerLenientScene ||
+      op == _registerVectorScene;
 
   Object decodeRequest() => switch (op) {
+    _registerStyledScene => (
+      opRegisterScene,
+      contentKey: s(1),
+      bytes: bytes(2),
+      sourceId: i(6),
+      theme: _fields[7] == null ? null : s(7),
+      options: FastLottieOptions(
+        useSimd: b(3),
+        colors: _fields[5] == null
+            ? null
+            : FastLottieColors((jsonDecode(s(5)) as Map).cast<String, int>()),
+        compliance: b(4)
+            ? FastLottieCompliance.lenient
+            : FastLottieCompliance.strict,
+      ),
+    ),
     opConfigure => (
       opConfigure,
       diskDirectory: _fields[1] == null ? null : s(1),
@@ -246,13 +280,17 @@ final class WorkerMessage {
       maximumRamBytes: i(2),
       deduplicateUploads: b(3),
     ),
-    opRegisterScene || _registerLenientScene => (
+    opRegisterScene || _registerLenientScene || _registerVectorScene => (
       opRegisterScene,
       contentKey: s(1),
       bytes: bytes(2),
       options: FastLottieOptions(
         useSimd: b(3),
-        compliance: op == _registerLenientScene
+        colors: op == _registerVectorScene && _fields.length > 5
+            ? FastLottieColors((jsonDecode(s(5)) as Map).cast<String, int>())
+            : null,
+        compliance:
+            op == _registerLenientScene || (op == _registerVectorScene && b(4))
             ? FastLottieCompliance.lenient
             : FastLottieCompliance.strict,
       ),
