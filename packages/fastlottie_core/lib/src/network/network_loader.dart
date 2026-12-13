@@ -22,7 +22,7 @@ final class LottieNetworkLoader<T> {
     _maximum = value;
   }
 
-  /// Fetches raw bytes (`.tgs` or `.json`) over HTTP/HTTPS or from [sourceCacheDirectory],
+  /// Fetches raw animation bytes over HTTP/HTTPS or from [sourceCacheDirectory],
   /// supporting immediate abort via [cancelToken] and bounded LRU disk caching.
   Future<FastLottieNetworkFetchResult> fetchNetworkBytes(
     Uri uri, {
@@ -49,7 +49,7 @@ final class LottieNetworkLoader<T> {
       platformClearNetworkCacheDirectory(directoryPath);
 
   /// Downloads (or reads from [sourceCacheDirectory]) and compiles a remote
-  /// `.tgs` or Lottie JSON composition off the UI isolate, coalescing
+  /// JSON, TGS or dotLottie composition, coalescing
   /// concurrent requests for the same resource.
   Future<T> loadNetwork(
     Uri uri, {

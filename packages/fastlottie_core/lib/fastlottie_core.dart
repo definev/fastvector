@@ -1,4 +1,4 @@
-/// Standalone Lottie and TGS decoding, compilation and software rendering.
+/// Standalone Lottie JSON, dotLottie and TGS decoding, compilation and software rendering.
 library;
 
 export 'decoding.dart';

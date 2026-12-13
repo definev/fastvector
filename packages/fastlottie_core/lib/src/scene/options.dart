@@ -41,9 +41,16 @@ final class FastLottieWarning {
 @immutable
 class FastLottieOptions {
   const FastLottieOptions({
+    this.animationId,
     this.useSimd = true,
     this.compliance = FastLottieCompliance.strict,
   });
+
+  /// Selects a dotLottie animation by its exact manifest ID.
+  ///
+  /// Defaults to the manifest selection or the first animation. Ignored for
+  /// JSON and TGS inputs. Unknown IDs throw [ArgumentError] during decoding.
+  final String? animationId;
 
   /// Whether to use supported SIMD optimizations.
   final bool useSimd;
@@ -56,9 +63,11 @@ class FastLottieOptions {
       identical(this, other) ||
       other is FastLottieOptions &&
           other.runtimeType == runtimeType &&
+          other.animationId == animationId &&
           other.useSimd == useSimd &&
           other.compliance == compliance;
 
   @override
-  int get hashCode => Object.hash(runtimeType, useSimd, compliance);
+  int get hashCode =>
+      Object.hash(runtimeType, animationId, useSimd, compliance);
 }
