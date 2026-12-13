@@ -653,6 +653,7 @@ class _Compiler {
     _JsonPath documentPath = _JsonPath.root,
     Map<String, (Map<String, dynamic>, _JsonPath)>? assetModels,
     Map<String, dynamic>? slots,
+    _PropertyIndex? index,
     Set<String> precompStack = const {},
     Map<(String, double, double, double, double), _Compiler>? precompTemplates,
     List<int>? commandBudget,
@@ -836,10 +837,11 @@ class _Compiler {
           'Set Matte requires a normal shape layer without a track matte',
         );
       }
-      final transform = _transform(m['ks'], path.field('ks'));
+      index?.push(m['nm']);
+      final transform = _transform(m['ks'], path.field('ks'), slots);
       _Group? group;
       if (type == 4) {
-        group = _group(m['shapes'], path.field('shapes'), paths, slots);
+        group = _group(m['shapes'], path.field('shapes'), paths, slots, index);
       } else if (type == 1) {
         final sw = number(m['sw'] ?? 0, path.field('sw'));
         final sh = number(m['sh'] ?? 0, path.field('sh'));
@@ -874,6 +876,7 @@ class _Compiler {
           4.0,
         );
         group = _Group([shape], [style], _Transform.identity());
+        index?.paint(style, m);
       }
       _Compiler? child;
       if (type == 0) {
@@ -911,6 +914,7 @@ class _Compiler {
         final precompKey = (id, cw, ch, assetIp, assetOp);
         var template = precomps[precompKey];
         if (template == null) {
+          final first = index?._entries.length;
           template = _Compiler(options, _overrides)
             ..compile(
               {
@@ -924,6 +928,7 @@ class _Compiler {
               documentPath: assetPath,
               assetModels: assets,
               slots: slots,
+              index: index,
               precompStack: {...precompStack, id},
               precompTemplates: precomps,
               commandBudget: _commandBudget,
@@ -931,13 +936,16 @@ class _Compiler {
               warnings: warnings,
             );
           precomps[precompKey] = template;
+          if (index != null) index.remember(template, first!);
           child = template;
           commands += child.commands;
         } else {
           // Charge budget BEFORE cloning so diamond precomp DAGs fail fast
           // without exponential allocation.
           _chargeCommands(template.commands, path.field('refId'));
-          child = _Fork().scene(template);
+          final fork = _Fork();
+          child = fork.scene(template);
+          index?.copyInstance(template, fork);
         }
         hasStroke |= child.hasStroke;
         needsVectorWorker |= child.needsVectorWorker;
@@ -962,6 +970,8 @@ class _Compiler {
         fillEffect: fillEffect,
         usesSetMatte: setMatte != null,
       );
+      index?.transform(layer, m['ks']);
+      index?.pop();
       if (setMatte != null) setMattes[layer] = setMatte;
       layers.add(layer);
       final id = _asIntOrDefault(m['ind'], i);
@@ -1225,7 +1235,33 @@ class _Compiler {
     );
   }
 
-  _Transform _transform(dynamic value, _JsonPath path) {
+  // Non-color slots use the same document fallback rules as colors.
+  dynamic _property(dynamic raw, Map<String, dynamic>? slots, _JsonPath path) {
+    if (raw is! Map<String, dynamic> || !raw.containsKey('sid')) return raw;
+    final id = raw['sid'];
+    if (id is! String || id.isEmpty) {
+      fail(path.field('sid'), 'Invalid property slot ID');
+    }
+    needsVectorWorker = true;
+    final prop = Map<String, dynamic>.of(raw)..remove('sid');
+    if (slots == null || !slots.containsKey(id)) return prop;
+    final at = _JsonPath.root.field('slots').field(id);
+    final fallback = map(slots[id], at)['p'];
+    if (fallback is PackedProp) {
+      prop['k'] = fallback.k;
+      if (fallback.a != null) prop['a'] = fallback.a;
+      if (fallback.x != null) prop['x'] = fallback.x;
+    } else {
+      prop.addAll(map(fallback, at.field('p')));
+    }
+    return prop;
+  }
+
+  _Transform _transform(
+    dynamic value,
+    _JsonPath path, [
+    Map<String, dynamic>? slots,
+  ]) {
     final m = value == null ? <String, dynamic>{} : map(value, path);
     check(m, path, const {
       'ty',
@@ -1258,7 +1294,7 @@ class _Compiler {
         ? Track.zero
         : _track(rawSa, path.field('sa'), 1, const [0.0]);
     Track? x, y;
-    dynamic position = m['p'];
+    dynamic position = _property(m['p'], slots, path);
     if (position is Map && position['s'] == true) {
       final pPath = path.field('p');
       final p = map(position, pPath);
@@ -1284,7 +1320,7 @@ class _Compiler {
             0.0,
             0.0,
           ], separateEasing: true);
-    final rawS = m['s'];
+    final rawS = _property(m['s'], slots, path);
     // Keep scale easing unified (separateEasing: false): matches
     // package:lottie 3.8.2 AnimatableValueParser.parseScale
     // (multiDimensional: false), avoiding divergences on TGS scale arrays
@@ -1292,11 +1328,11 @@ class _Compiler {
     final scale = rawS == null
         ? Track.hundred2
         : _track(rawS, path.field('s'), 2, const [100.0, 100.0], z: 100);
-    final rawR = m['r'];
+    final rawR = _property(m['r'], slots, path);
     final rot = rawR == null
         ? Track.zero
         : _track(rawR, path.field('r'), 1, const [0.0]);
-    final rawO = m['o'];
+    final rawO = _property(m['o'], slots, path);
     final opacity = rawO == null
         ? Track.hundred
         : _track(rawO, path.field('o'), 1, const [100.0]);
@@ -1882,7 +1918,8 @@ class _Compiler {
     dynamic value,
     _JsonPath path,
     _ShapePathCompiler paths,
-    Map<String, dynamic>? slots, [
+    Map<String, dynamic>? slots,
+    _PropertyIndex? index, [
     int depth = 0,
   ]) {
     if (depth > _maxGroupDepth) {
@@ -1908,7 +1945,7 @@ class _Compiler {
           if (transform != null || i != value.length - 1) {
             fail(p, 'Transform must be last and unique');
           }
-          transform = _transform(m, p);
+          transform = _transform(m, p, slots);
         case 'gr':
           check(m, p, const {
             'ty',
@@ -1922,7 +1959,16 @@ class _Compiler {
             'bm',
             'cl',
           });
-          final group = _group(m['it'], p.field('it'), paths, slots, depth + 1);
+          index?.push(m['nm']);
+          final group = _group(
+            m['it'],
+            p.field('it'),
+            paths,
+            slots,
+            hidden ? null : index,
+            depth + 1,
+          );
+          index?.pop();
           if (!hidden) {
             sources.add(group);
             draws.add(group);
@@ -2171,12 +2217,19 @@ class _Compiler {
           final (color, binding) = _paintColor(m['c'], p.field('c'), slots);
           final opacity = m['o'] == null
               ? Track.hundred
-              : _track(m['o'], p.field('o'), 1, const [100.0]);
+              : _track(_property(m['o'], slots, p), p.field('o'), 1, const [
+                  100.0,
+                ]);
           final width = !stroke && m['w'] == null
               ? Track.one
               : (m['w'] == null
                     ? Track.one
-                    : _track(m['w'], p.field('w'), 1, const [1.0]));
+                    : _track(
+                        _property(m['w'], slots, p),
+                        p.field('w'),
+                        1,
+                        const [1.0],
+                      ));
           if (!hidden) {
             // Account for the copied source-reference list before allocating it.
             _chargeCommands(sources.length + 2, p);
@@ -2193,11 +2246,12 @@ class _Compiler {
                 number(m['ml'] ?? 4, p.field('ml')),
                 colorSlot: binding,
                 gradient: (type == 'gf' || type == 'gs')
-                    ? _gradient(m, p)
+                    ? _gradient(m, p, slots)
                     : null,
                 dash: dash,
               ),
             );
+            index?.paint(draws.last as _Style, m);
           } else {
             _chargeCommands(2, p);
           }
@@ -2229,7 +2283,11 @@ class _Compiler {
       }
     }
     final group = _Group(sources, draws, transform ?? _Transform.identity());
-    if (depth == 0) _unwrapGroupShapes(group);
+    if (depth == 0) {
+      _unwrapGroupShapes(group);
+    } else if (index != null) {
+      index.transform(group, transform == null ? null : value.last);
+    }
     return group;
   }
 
@@ -2299,7 +2357,11 @@ class _Compiler {
     return _Dash(intervals, offset ?? Track.zero);
   }
 
-  _GradientSpec _gradient(Map<String, dynamic> m, _JsonPath path) {
+  _GradientSpec _gradient(
+    Map<String, dynamic> m,
+    _JsonPath path,
+    Map<String, dynamic>? slots,
+  ) {
     final g = map(m['g'], path.field('g'));
     check(g, path.field('g'), const {'p', 'k'});
     final count = _asInt(g['p']);
@@ -2307,7 +2369,7 @@ class _Compiler {
       fail(path.field('g').field('p'), 'Invalid gradient stop count');
     }
     final stops = _track(
-      g['k'],
+      _property(g['k'], slots, path),
       path.field('g').field('k'),
       -1,
       [],
