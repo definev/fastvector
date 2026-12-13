@@ -78,9 +78,12 @@ JSUint8Array _transferBytes(Uint8List bytes, List<JSAny?> transfer) {
           options.useSimd,
           if (sourceId != null) ...[
             options.compliance == FastLottieCompliance.lenient,
-            options.colors == null ? null : jsonEncode(options.colors!.values),
+            options.style.values.isEmpty
+                ? null
+                : jsonEncode(options.style.toWire()),
             sourceId,
             theme,
+            options.needsIndex,
           ],
         ],
       (
@@ -265,9 +268,10 @@ final class WorkerMessage {
       theme: _fields[7] == null ? null : s(7),
       options: FastLottieOptions(
         useSimd: b(3),
-        colors: _fields[5] == null
-            ? null
-            : FastLottieColors((jsonDecode(s(5)) as Map).cast<String, int>()),
+        indexProperties: _fields.length > 8 && b(8),
+        style: _fields[5] == null
+            ? FastLottieStyle.empty
+            : FastLottieStyle.fromWire(jsonDecode(s(5)) as List),
         compliance: b(4)
             ? FastLottieCompliance.lenient
             : FastLottieCompliance.strict,
@@ -286,9 +290,15 @@ final class WorkerMessage {
       bytes: bytes(2),
       options: FastLottieOptions(
         useSimd: b(3),
-        colors: op == _registerVectorScene && _fields.length > 5
-            ? FastLottieColors((jsonDecode(s(5)) as Map).cast<String, int>())
-            : null,
+        style: op == _registerVectorScene && _fields.length > 5
+            ? FastLottieStyle(
+                values: [
+                  for (final e
+                      in (jsonDecode(s(5)) as Map).cast<String, int>().entries)
+                    LottieTarget.slot(e.key).rgb(e.value),
+                ],
+              )
+            : FastLottieStyle.empty,
         compliance:
             op == _registerLenientScene || (op == _registerVectorScene && b(4))
             ? FastLottieCompliance.lenient

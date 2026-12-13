@@ -12,23 +12,19 @@ Future<Uint8List> loadAssetBytes(AssetBundle bundle, String name) async {
   return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
 }
 
-FastLottieColors? flutterColors(
-  Map<String, Color>? overrides, [
-  FastLottieColors? base,
-]) {
-  if (overrides == null || overrides.isEmpty) return base;
-  final rgb = {...?base?.values};
-  for (final entry in overrides.entries) {
-    if (entry.value.a != 1.0) {
-      throw ArgumentError.value(
-        entry.value,
-        entry.key,
-        'Expected an opaque color',
-      );
+/// Flutter units for immutable, worker-safe property rules.
+extension FlutterLottieTarget on LottieTarget {
+  /// Override an opaque sRGB color. Use opacity for alpha.
+  LottieValue color(Color value) {
+    if (value.a != 1.0) {
+      throw ArgumentError.value(value, 'value', 'Expected an opaque color');
     }
-    rgb[entry.key] = entry.value.toARGB32() & 0xffffff;
+    return rgb(value.toARGB32() & 0xffffff);
   }
-  return FastLottieColors(rgb);
+
+  LottieValue position(Offset value) => positionXY(value.dx, value.dy);
+  LottieValue translate(Offset delta) => translateXY(delta.dx, delta.dy);
+  LottieValue scale(Offset factors) => scaleXY(factors.dx, factors.dy);
 }
 
 final _jsonBytesCodec = json.fuse(utf8);
@@ -131,14 +127,13 @@ class FastLottieComposition {
 
   /// Applies a complete style without reloading or recompiling the animation.
   ///
-  /// Omit [themeId] to use the initial theme. Omit [colors] to remove app
-  /// overrides. The original composition and its players remain independent.
-  FastLottieComposition withStyle({
-    String? themeId,
-    Map<String, Color>? colors,
-  }) => restyled(
-    options.withStyle(themeId: themeId, colors: flutterColors(colors)),
-  );
+  /// Pass no argument to reset to the initial theme and authored values.
+  FastLottieComposition withStyle([
+    FastLottieStyle style = FastLottieStyle.empty,
+  ]) => restyled(options.withStyle(style));
+
+  /// Discover named targets when compiled with indexProperties.
+  Iterable<LottieBinding> get bindings => _template.bindings;
 
   /// Whether both compositions use the same compiled animation.
   bool sharesAnimationWith(FastLottieComposition other) =>
@@ -335,11 +330,8 @@ final class _FrameSlots {
 // The player and worker pool use distinct scene ownership paths.
 extension CompositionPlayback on FastLottieComposition {
   FastLottieComposition restyled(FastLottieOptions next) {
-    if (options == next) return this;
-    final scene = _template.styledTemplate(
-      themeId: next.themeId,
-      colors: next.colors,
-    );
+    if (options.style == next.style) return this;
+    final scene = _template.styledTemplate(next.style);
     return FastLottieComposition._fromScene(scene, _workerSource);
   }
 

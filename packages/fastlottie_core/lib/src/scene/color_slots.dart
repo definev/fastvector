@@ -44,7 +44,7 @@ final class _ThemeCache {
   final _themes = <String, _ColorTheme>{};
 
   _ColorTheme? select(FastLottieOptions options) {
-    final id = options.themeId ?? source.initial;
+    final id = options.style.themeId ?? source.initial;
     if (id == null) return null;
     final existing = _themes.remove(id);
     if (existing != null) return _themes[id] = existing;
@@ -55,20 +55,15 @@ final class _ThemeCache {
   }
 }
 
-Map<String, Track> _colorOverrides(
-  _ColorTheme? theme,
-  FastLottieColors? colors,
-) {
+Map<String, Track> _colorOverrides(_ColorTheme? theme, FastLottieStyle style) {
   final base = theme?.tracks ?? const <String, Track>{};
-  if (colors == null || colors.values.isEmpty) return base;
+  if (style.values.isEmpty) return base;
   return {
     ...base,
-    for (final MapEntry(key: id, value: rgb) in colors.values.entries)
-      id: Track.constant([
-        (rgb >> 16) / 255,
-        ((rgb >> 8) & 255) / 255,
-        (rgb & 255) / 255,
-      ], gamma: true),
+    for (final value in style.values)
+      if (value.target.selector == LottieSelector.slot &&
+          value.property == LottieProperty.color)
+        value.target.names.single: _replacement(value),
   };
 }
 

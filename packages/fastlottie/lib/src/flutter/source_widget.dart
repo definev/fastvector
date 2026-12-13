@@ -22,23 +22,22 @@ abstract class _FastLottieSource extends _FastLottieWidget {
     super.semanticLabel,
     super.excludeFromSemantics,
     this.options = const FastLottieOptions(),
-    this.colors,
+    this.style = FastLottieStyle.empty,
     this.placeholderBuilder,
     this.errorBuilder,
   });
 
   /// Animation selection, compiler settings and style. Changing only
-  /// the theme or colors reuses the loaded animation.
+  /// the theme or indexed values reuses the loaded animation.
   final FastLottieOptions options;
 
-  /// Opaque sRGB overrides keyed by fill/stroke color slot ID.
-  /// Entries override the same keys in [options].
-  final Map<String, Color>? colors;
+  /// Rules applied after the style from [options].
+  final FastLottieStyle style;
 
-  FastLottieOptions get _effectiveOptions {
-    final effective = flutterColors(colors, options.colors);
-    return effective == null ? options : options.withColors(effective);
-  }
+  FastLottieOptions get _effectiveOptions =>
+      identical(style, FastLottieStyle.empty)
+      ? options
+      : options.withStyle(options.style.merge(style));
 
   /// Builds the content displayed while the source loads.
   final WidgetBuilder? placeholderBuilder;
@@ -79,7 +78,7 @@ class FastLottieAsset extends _FastLottieSource {
     super.excludeFromSemantics,
     this.bundle,
     super.options,
-    super.colors,
+    super.style,
     super.placeholderBuilder,
     super.errorBuilder,
   });
@@ -145,7 +144,7 @@ class FastLottieBytes extends _FastLottieSource {
     super.semanticLabel,
     super.excludeFromSemantics,
     super.options,
-    super.colors,
+    super.style,
     super.placeholderBuilder,
     super.errorBuilder,
   });
@@ -194,7 +193,7 @@ class FastLottieNetwork extends _FastLottieSource {
     super.semanticLabel,
     super.excludeFromSemantics,
     super.options,
-    super.colors,
+    super.style,
     super.placeholderBuilder,
     super.errorBuilder,
   });
@@ -272,10 +271,11 @@ class _FastLottieSourceState extends State<_FastLottieSource> {
   void didUpdateWidget(_FastLottieSource oldWidget) {
     super.didUpdateWidget(oldWidget);
     final previous = _loadedOptions;
-    final options = widget.options;
+    final options = widget._effectiveOptions;
     if (previous == null ||
         previous.animationId != options.animationId ||
         previous.compliance != options.compliance ||
+        (!previous.needsIndex && options.needsIndex) ||
         previous.useSimd != options.useSimd ||
         !widget._hasSameSource(oldWidget)) {
       _bundle = widget._usesDefaultBundle
@@ -286,16 +286,14 @@ class _FastLottieSourceState extends State<_FastLottieSource> {
     }
     // Leave an in-flight load alone. Its completion reads the latest style.
     if (_composition != null) {
-      _applyStyle();
-    } else if (_error != null &&
-        (previous != options || !mapEquals(oldWidget.colors, widget.colors))) {
+      _applyStyle(options);
+    } else if (_error != null && previous != options) {
       _startLoad();
     }
   }
 
-  void _applyStyle() {
+  void _applyStyle(FastLottieOptions next) {
     try {
-      final next = widget._effectiveOptions;
       _composition = _composition!.restyled(next);
       _error = null;
     } catch (error) {
@@ -313,19 +311,20 @@ class _FastLottieSourceState extends State<_FastLottieSource> {
     unawaited(
       Future<FastLottieComposition>.sync(() {
         final options = widget._effectiveOptions;
-        _loadedOptions = widget.options;
+        _loadedOptions = options;
         return widget._load(_bundle!, token, options);
       }).then<void>(
         (composition) {
           if (!mounted || token.isCancelled) return;
           setState(() {
             _composition = composition;
-            _applyStyle();
+            _applyStyle(widget._effectiveOptions);
           });
         },
         onError: (Object error, StackTrace stack) {
           if (!mounted || token.isCancelled) return;
-          if (_loadedOptions != null && _loadedOptions != widget.options) {
+          if (_loadedOptions != null &&
+              _loadedOptions != widget._effectiveOptions) {
             _startLoad();
             return;
           }

@@ -12,6 +12,7 @@ optional layer effects with warnings. See the [user guide](user-guide.md#4-handl
 | Precomp | Child timeline with start offset `st` and non-zero stretch `sr`; static or animated time remapping `tm` (in seconds) replacing offset/stretch calculation |
 | Group | `gr`, nested groups, `tr`, Lottie-order styles; simultaneous (`m:1`) and individual (`m:2`) trim paths; merge paths (`mm:1..5`: Merge, Add/Union, Subtract/Difference, Intersect, Exclude/XOR) |
 | Modifiers | Animated Round Corners (`rd`) on sharp corners before trim/merge. Static Repeater (`rp`) after paints, with integer offset and up to 256 copies. |
+| Runtime properties | Slots and paths for solid color, gradient colors, stroke width, opacity and 2D position, scale and rotation. |
 | Color slots | Fill/stroke color `sid` with static or animated defaults, dotLottie v2 Color rules and opaque application overrides. |
 | Layer style | Single sharp-edged Inner Shadow (`sy[0].ty:2`): static parameters, Multiply, no blur/choke/noise. Applied to the transformed layer's alpha, preserving alpha while tinting the shadow. |
 | Layer effects | `ADBE Fill` (`ef.ty:21`): replaces the entire layer's RGB and multiplies alpha, with optional animated color/opacity; no mask selection, invert, or feather. `ADBE Set Matte3` (`ef.ty:28`): non-inverted alpha matte from a shape layer referenced by static `ind` in the same composition while keeping the source's normal draw pass; self-reference supported, chaining not supported. |
@@ -44,7 +45,7 @@ Parent opacity is not inherited by children through parenting; opacity is
 normally applied per paint.
 
 Out-of-scope features include images/text/fonts, 3D, visual effects outside the
-table above, animated repeater parameters, arbitrary JavaScript, non-color slots, non-adjacent or chained
+table above, animated repeater parameters, arbitrary JavaScript, non-adjacent or chained
 mattes, and morphs with changing vertex counts. The compiler uses a strict
 whitelist of known fields; a file using familiar shapes may still be rejected if
 another layer, modifier, or asset uses an unsupported feature.

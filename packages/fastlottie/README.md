@@ -14,9 +14,10 @@ final success = FastLottie.asset(
 ```
 
 Bundles use the manifest default or first animation. The selected animation
-must fit the supported vector subset. Use `FastLottieOptions(themeId: 'dark')`
-to pick a v2 color theme. Pass `colors: const {'accent': Color(0xff3168ff)}`
-to a source widget to override a solid fill or stroke by slot ID. Image layers
-and state machine playback are unsupported.
+must fit the supported vector subset. A source widget accepts
+`style: FastLottieStyle(themeId: 'dark', values: [LottieTarget.slot('accent').rgb(0x3168ff)])`.
+For path, opacity, stroke, gradient and transform edits on a loaded composition,
+enable `FastLottieOptions(indexProperties: true)` before calling `withStyle`.
+Image layers and state machine playback are unsupported.
 
 For render modes, cache tuning, and web worker deployment, see the [FastLottie guide](https://github.com/definev/fastlottie#usage-guide).

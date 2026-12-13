@@ -1223,7 +1223,7 @@ void softwareWorkerEntry(WorkerEndpoint endpoint) {
             utf8Json = decodeLottieBytes(
               bytes,
               animationId: options.animationId,
-              themeId: options.themeId,
+              themeId: options.style.themeId,
             );
           }
           register(

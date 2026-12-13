@@ -29,6 +29,16 @@ class _DotLottieTabState extends State<DotLottieTab>
   int _compileCount = 0;
   final _animations = <String, Future<FastLottieComposition>>{};
   final _colors = <String, Color>{};
+  double _scale = 1;
+  FastLottieStyle get _style => FastLottieStyle(
+    themeId: _theme,
+    values: [
+      for (final entry in _colors.entries)
+        LottieTarget.slot(entry.key).color(entry.value),
+      if (_scale != 1) LottieTarget.path(['*']).scaleBy(_scale),
+    ],
+  );
+
   static const _palette = {
     'Pink': Color(0xffff5395),
     'Amber': Color(0xffffc247),
@@ -79,7 +89,11 @@ class _DotLottieTabState extends State<DotLottieTab>
         _compileCount++;
         return FastLottieComposition.fromBytesAsync(
           _bytes,
-          options: FastLottieOptions(animationId: id, themeId: theme),
+          options: FastLottieOptions(
+            animationId: id,
+            indexProperties: true,
+            style: FastLottieStyle(themeId: theme),
+          ),
           prepareForVector: true,
         );
       });
@@ -90,7 +104,7 @@ class _DotLottieTabState extends State<DotLottieTab>
       if (reset) _progress.value = 0;
       if (_playing) unawaited(_progress.repeat());
       setState(() {
-        _composition = next.withStyle(themeId: _theme, colors: _colors);
+        _composition = next.withStyle(_style);
       });
     } catch (error) {
       unawaited(_animations.remove(id));
@@ -103,7 +117,7 @@ class _DotLottieTabState extends State<DotLottieTab>
       change();
       final comp = _composition;
       if (comp == null || comp.options.animationId != _animation) return;
-      _composition = comp.withStyle(themeId: _theme, colors: _colors);
+      _composition = comp.withStyle(_style);
     });
   }
 
@@ -222,6 +236,7 @@ class _DotLottieTabState extends State<DotLottieTab>
                 child: AnimatedBuilder(
                   animation: _progress,
                   builder: (context, _) => Slider(
+                    key: const Key('dotlottie-progress'),
                     value: _progress.value,
                     onChanged: (value) {
                       if (_playing) _togglePlayback();
@@ -302,6 +317,26 @@ class _DotLottieTabState extends State<DotLottieTab>
           _colorRow('light', 'Light'),
           _colorRow('shade', 'Shade'),
           _colorRow('ice', 'Ice'),
+          Row(
+            children: [
+              Text('Scale ${(_scale * 100).round()}%'),
+              Expanded(
+                child: Slider(
+                  key: const Key('dotlottie-scale'),
+                  min: 0.5,
+                  max: 1.5,
+                  value: _scale,
+                  onChanged: (v) => _updateStyle(() => _scale = v),
+                ),
+              ),
+              TextButton(
+                onPressed: _scale == 1
+                    ? null
+                    : () => _updateStyle(() => _scale = 1),
+                child: const Text('Reset scale'),
+              ),
+            ],
+          ),
           const SizedBox(height: 4),
           Text(
             'Aurora animates Body. Tap a selected color again to restore the theme color.',
