@@ -134,11 +134,11 @@ Row(
    `MediaQuery.disableAnimationsOf(context)` is `true` (unless driven by an
    external `controller`).
 3. **Features without a direct equivalent in `fastlottie`:**
-   - **Runtime `delegates` / `ValueDelegate`** — For a solid fill or stroke, author a
-     color slot and pass `colors: const {'accent': Color(0xff3168ff)}` to the
-     source widget. Use `composition.withStyle(colors: ...)` to recolor a loaded
-     animation without recompiling it. General per-frame
-     callbacks and keypath matching are unsupported.
+   - **Runtime `delegates` / `ValueDelegate`** — Use `FastLottieStyle` with
+     `LottieTarget.path(['**', 'Fill']).color(color)` or a named slot.
+     Use `composition.withStyle(style)` on an indexed composition for live
+     updates. See [dynamic properties](user-guide.md#dynamic-properties)
+     for supported properties and keyframes. Per-frame callbacks are unsupported.
    - **Embedded images & fonts (`imageProviderFactory`, text layers):** Outside
      the 2D vector subset.
    - **Archive decoders** — Load dotLottie v1/v2 bundles directly. Replace a

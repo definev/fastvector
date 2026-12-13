@@ -233,6 +233,32 @@ class Keyframes {
     return null;
   }
 
+  /// Preserve segment metadata and tangents when applying affine value edits.
+  Keyframes withValues(Float32List replacement) {
+    if (replacement.length != valuesLength) {
+      throw ArgumentError('Invalid sample count');
+    }
+    return Keyframes.slab(
+      KeyframeSlab(
+        times: times,
+        values: replacement,
+        metadata: metadata,
+        tangents: _slab.tangents,
+        easingTable: _slab.easingTable,
+      ),
+      count: count,
+      width: width,
+      stride: stride,
+      timesOffset: timesOffset,
+      valuesOffset: 0,
+      valuesLength: valuesLength,
+      metaOffset: metaOffset,
+      tangentsOffset: tangentsOffset,
+      simd: _useSimd,
+      compactMeta: _compactMeta,
+    );
+  }
+
   static const holdFlag = 1, endFlag = 2, tangentFlag = 4, linearFlag = 8;
   static final Float64List emptyEasing = Float64List(0);
 

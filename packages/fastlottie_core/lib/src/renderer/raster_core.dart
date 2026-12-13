@@ -23,6 +23,7 @@ import '../scene/track.dart';
 export 'package:fastvector/fastvector.dart' show RasterProfiler;
 
 part '../scene/color_slots.dart';
+part '../scene/property_bindings.dart';
 part '../scene/compiler.dart';
 part '../scene/content_key.dart';
 part '../scene/expressions.dart';
@@ -97,17 +98,24 @@ final class LottieScene {
   bool sharesAnimationWith(LottieScene other) =>
       identical(_identity, other._identity);
 
-  /// Returns a new style of this animation without decoding its JSON again.
-  /// Omitted values restore the initial theme and remove application colors.
-  LottieScene withStyle({String? themeId, FastLottieColors? colors}) {
-    final next = options.withStyle(themeId: themeId, colors: colors);
+  /// Bindings are available only on scenes compiled with indexing enabled.
+  Iterable<LottieBinding> get bindings => _identity is _PropertyIndex
+      ? _identity._entries.map((e) => e.$2)
+      : const [];
+
+  /// Replaces the complete style. Omit it to restore the initial theme.
+  LottieScene withStyle([FastLottieStyle style = FastLottieStyle.empty]) {
+    final next = options.withStyle(style);
     if (next == options) return this;
     return _restyle(next, _themes?.select(next));
   }
 
   LottieScene _styledTemplate(FastLottieOptions next) {
     final theme = _themes?.select(next);
-    final colors = _colorOverrides(theme, next.colors);
+    if (next.style.needsIndex || options.style.needsIndex) {
+      return _restyle(next, theme);
+    }
+    final colors = _colorOverrides(theme, next.style);
     if (_sameColorTiming(_base.slotPaints, colors)) {
       return LottieScene._(
         _base,
@@ -128,9 +136,25 @@ final class LottieScene {
     _ColorTheme? theme, [
     Map<String, Track>? colors,
   ]) {
+    if (next.style.needsIndex || options.style.needsIndex) {
+      final index = _identity;
+      if (index is! _PropertyIndex) {
+        throw StateError(
+          'Compile with FastLottieOptions(indexProperties: true) before binding properties',
+        );
+      }
+      return LottieScene._(
+        index.apply(next, theme),
+        warnings,
+        _themes,
+        theme,
+        index,
+        workerSource,
+      );
+    }
     final fork = _Fork(
       options: next,
-      overrides: colors ?? _colorOverrides(theme, next.colors),
+      overrides: colors ?? _colorOverrides(theme, next.style),
     );
     return LottieScene._(
       fork.scene(_base),
@@ -143,7 +167,8 @@ final class LottieScene {
   }
 
   /// Drops the theme library before transferring a resolved scene to a worker.
-  LottieScene get workerScene => _themes == null && _colors == null
+  LottieScene get workerScene =>
+      _themes == null && _colors == null && _identity is! _PropertyIndex
       ? this
       : LottieScene._(_compiler, warnings);
 
@@ -164,10 +189,15 @@ final class LottieScene {
         collectWarnings && options.compliance == FastLottieCompliance.lenient
         ? <String, String>{}
         : null;
-    final compiler = _Compiler(options, _colorOverrides(theme, options.colors))
-      ..compile(document, warnings: warnings);
+    final index = options.needsIndex ? _PropertyIndex() : null;
+    final compiler = _Compiler(options, _colorOverrides(theme, options.style))
+      ..compile(document, warnings: warnings, index: index);
+    if (index != null) {
+      index.template = compiler;
+      index._ranges.clear();
+    }
     return LottieScene._(
-      compiler,
+      options.style.needsIndex ? index!.apply(options, theme) : compiler,
       warnings == null || warnings.isEmpty
           ? const []
           : List.unmodifiable([
@@ -176,6 +206,7 @@ final class LottieScene {
             ]),
       themes,
       theme,
+      index,
     );
   }
 
@@ -194,13 +225,15 @@ final class LottieScene {
     _ThemeCache? themes,
     _ColorTheme? theme,
   ) {
-    final streamed = _tryCompileLottieBytesStreaming(utf8Json, options);
+    final streamed = options.needsIndex
+        ? null
+        : _tryCompileLottieBytesStreaming(utf8Json, options);
     if (streamed != null) {
       if (themes == null && theme == null) return streamed;
       return LottieScene._(streamed._compiler, const [], themes, theme);
     }
     return _compile(
-      parseLottieJsonBytes(utf8Json, skipUnusedNames: true),
+      parseLottieJsonBytes(utf8Json, skipUnusedNames: !options.needsIndex),
       options,
       collectWarnings,
       themes,
@@ -292,7 +325,7 @@ final class LottieScene {
   final FastLottieOptions options;
 
   /// Whether a browser worker must understand slots or vector modifiers.
-  bool get needsVectorWorker => _base.needsVectorWorker;
+  bool get needsVectorWorker => _base.needsVectorWorker || options.needsIndex;
   bool get isStatic => _base.isStatic;
   bool get hasCanonicalSourceFrames => _base.hasCanonicalSourceFrames;
   int canonicalSourceFrame(int index, int sourceTotalFrames) =>
@@ -352,20 +385,22 @@ final class LottieScene {
 /// Kept out of the headless scene API.
 extension VectorPlayback on LottieScene {
   /// May reuse timing and geometry from an undrawn composition template.
-  LottieScene styledTemplate({String? themeId, FastLottieColors? colors}) =>
-      _styledTemplate(options.withStyle(themeId: themeId, colors: colors));
+  LottieScene styledTemplate([FastLottieStyle style = FastLottieStyle.empty]) =>
+      _styledTemplate(options.withStyle(style));
 
   /// Transfers a private playback fork to this template, preserving paths,
   /// transforms and the flat draw commands. The caller relinquishes [previous]
   /// on success. Never pass a template or a software session here.
   LottieScene? reuseVectorFork(LottieScene previous) {
-    if (!sharesAnimationWith(previous) ||
+    if (options.style.needsIndex ||
+        previous.options.style.needsIndex ||
+        !sharesAnimationWith(previous) ||
         !previous._isPlaybackFork ||
         previous._alternateVectorCompilers != null ||
         identical(previous._base, _base)) {
       return null;
     }
-    final colors = _colors ?? _colorOverrides(_theme, options.colors);
+    final colors = _colors ?? _colorOverrides(_theme, options.style);
     final paints = previous._base.slotPaints;
     if (!_sameColorTiming(paints, colors)) return null;
     for (final paint in paints) {

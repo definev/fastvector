@@ -11,7 +11,7 @@ This directory includes a standalone Flutter showcase (`example/lib/main.dart`) 
 3. **Playback Scope Feed:** Scrollable feed driven by `FastLottiePlaybackScope` (`active`, `prewarm`, `hidden`) over pre-compiled shared compositions.
 4. **[dotLottie](lib/tabs/dotlottie_tab.dart)** — Switch between Orbit, Rocket and Star in [cosmos.lottie](assets/showcase/cosmos.lottie). Try Coral, Lagoon and the animated Aurora theme. Pause or drag the slider to compare themes at the same frame. Changing animations starts the new timeline at frame zero and keeps the selected theme when compatible.
 
-The dotLottie tab loads the bundle once and compiles each animation on first selection. Watch **Compiles** while switching themes or changing Body, Light, Shade and Ice. The count stays fixed because the demo calls `composition.withStyle`. Overrides persist across themes. Tap a selected swatch to restore that slot or **Reset colors** to restore all theme colors. The sample works offline.
+The dotLottie tab loads the bundle once and compiles each animation on first selection. Watch **Compiles** while switching themes or changing Body, Light, Shade and Ice. Use **Scale** to multiply the animated layer scale, or **Reset scale** to restore it. The count stays fixed because the demo calls `composition.withStyle`. Overrides persist across themes. Tap a selected swatch to restore that slot or **Reset colors** to restore all theme colors. The sample works offline.
 
 ```sh
 cd example

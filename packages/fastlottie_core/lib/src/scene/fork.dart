@@ -3,9 +3,10 @@ part of '../renderer/raster_core.dart';
 /// New per-player state, sharing immutable compiled keyframes instead of parsing
 /// JSON again. The template never receives native VectorPath/VectorPaint/cache objects.
 class _Fork {
-  _Fork({this.warm = false, this.options, this.overrides});
+  _Fork({this.warm = false, this.options, this.overrides, this.edits});
   final FastLottieOptions? options;
   final Map<String, Track>? overrides;
+  final Map<_BindingKey, Track>? edits;
   final bool warm;
   final _memo = Map<Object, Object>.identity();
   T _copy<T extends Object>(T source, T Function() create) {
@@ -26,22 +27,45 @@ class _Fork {
     return _copy(value, () => Track.fork(value));
   }
 
-  _Transform transform(_Transform v) => v.isDrawIdentity
-      ? _Transform.identity()
-      : _copy(
-          v,
-          () => _Transform(
-            track(v.anchor),
-            track(v.position),
-            track(v.scale),
-            track(v.rotation),
-            track(v.opacity),
-            v.x == null ? null : track(v.x!),
-            v.y == null ? null : track(v.y!),
-            v.skew == null ? null : track(v.skew!),
-            v.skewAxis == null ? null : track(v.skewAxis!),
-          ),
+  _Transform transform(_Transform v, Object owner) {
+    final rules = edits;
+    if (rules != null) {
+      final pos = rules[(owner, LottieProperty.position)];
+      final scale = rules[(owner, LottieProperty.scale)];
+      final rotation = rules[(owner, LottieProperty.rotation)];
+      final opacity = rules[(owner, LottieProperty.opacity)];
+      if (pos != null || scale != null || rotation != null || opacity != null) {
+        return _Transform(
+          track(v.anchor),
+          track(pos ?? v.position),
+          track(scale ?? v.scale),
+          track(rotation ?? v.rotation),
+          track(opacity ?? v.opacity),
+          pos != null || v.x == null ? null : track(v.x!),
+          pos != null || v.y == null ? null : track(v.y!),
+          v.skew == null ? null : track(v.skew!),
+          v.skewAxis == null ? null : track(v.skewAxis!),
         );
+      }
+    }
+    return v.isDrawIdentity
+        ? _Transform.identity()
+        : _copy(
+            v,
+            () => _Transform(
+              track(v.anchor),
+              track(v.position),
+              track(v.scale),
+              track(v.rotation),
+              track(v.opacity),
+              v.x == null ? null : track(v.x!),
+              v.y == null ? null : track(v.y!),
+              v.skew == null ? null : track(v.skew!),
+              v.skewAxis == null ? null : track(v.skewAxis!),
+            ),
+          );
+  }
+
   _PathSource source(_PathSource v) {
     if (v is _Group) return group(v);
     if (v is _Shape) return _copy(v, () => _Shape(source(v.content)));
@@ -105,16 +129,20 @@ class _Fork {
         v,
         () => _Style(
           v.sources.map(source).toList(growable: false),
-          track(v.colorSlot?.resolve(overrides, v.color) ?? v.color),
-          track(v.opacity),
-          track(v.width),
+          track(
+            edits?[(v, LottieProperty.color)] ??
+                v.colorSlot?.resolve(overrides, v.color) ??
+                v.color,
+          ),
+          track(edits?[(v, LottieProperty.opacity)] ?? v.opacity),
+          track(edits?[(v, LottieProperty.strokeWidth)] ?? v.width),
           v.stroke,
           v.evenOdd,
           v.cap,
           v.join,
           v.miter,
           colorSlot: v.colorSlot,
-          gradient: v.gradient == null ? null : gradient(v.gradient!),
+          gradient: v.gradient == null ? null : gradient(v.gradient!, v),
           dash: v.dash == null ? null : dash(v.dash!),
         ),
       );
@@ -127,14 +155,14 @@ class _Fork {
     () => _Group(
       v.sources.map(source).toList(growable: false),
       v.draws.map(draw).toList(growable: false),
-      transform(v.transform),
+      transform(v.transform, v),
     ),
   );
-  _GradientSpec gradient(_GradientSpec v) => _copy(
+  _GradientSpec gradient(_GradientSpec v, _Style owner) => _copy(
     v,
     () => _GradientSpec(
       v.count,
-      track(v.stops),
+      track(edits?[(owner, LottieProperty.gradient)] ?? v.stops),
       track(v.start),
       track(v.end),
       v.radial,
@@ -173,7 +201,7 @@ class _Fork {
     v,
     () =>
         _Layer(
-            transform(v.transform),
+            transform(v.transform, v),
             v.group == null ? null : group(v.group!),
             v.ip,
             v.op,

@@ -192,6 +192,15 @@ Future<Uint8List> _pixels(
   return Uint8List.sublistView(data!);
 }
 
+FastLottieStyle _style({String? theme, Map<String, Color>? colors}) =>
+    FastLottieStyle(
+      themeId: theme,
+      values: [
+        if (colors != null)
+          for (final e in colors.entries)
+            LottieTarget.slot(e.key).color(e.value),
+      ],
+    );
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const second = FastLottieOptions(animationId: 'second');
@@ -201,9 +210,9 @@ void main() {
     () async {
       final zip = _themedBundle();
       final base = FastLottieComposition.fromBytes(zip)..prepareForPlayback();
-      final green = base.withStyle(themeId: 'green');
+      final green = base.withStyle(_style(theme: 'green'));
       final blue = green.withStyle(
-        colors: const {'primary': Color(0xff0000ff)},
+        _style(colors: const {'primary': Color(0xff0000ff)}),
       );
       final shared = FastLottiePictureCache();
       addTearDown(shared.dispose);
@@ -247,14 +256,12 @@ void main() {
       final base = FastLottieComposition.fromBytes(
         _themedBundle(outline: true),
       );
-      final pulse = base.withStyle(themeId: 'pulse');
+      final pulse = base.withStyle(_style(theme: 'pulse'));
       final edited = pulse.withStyle(
-        themeId: 'pulse',
-        colors: const {'outline': Color(0xff123456)},
+        _style(theme: 'pulse', colors: const {'outline': Color(0xff123456)}),
       );
       final masked = edited.withStyle(
-        themeId: 'pulse',
-        colors: const {'primary': Color(0xffff0000)},
+        _style(theme: 'pulse', colors: const {'primary': Color(0xffff0000)}),
       );
       final first = FastLottiePlayer(pulse);
       addTearDown(first.dispose);
@@ -278,7 +285,7 @@ void main() {
       expect(masked.isStatic, isTrue);
       expect(await _pixels(third, .8), await _draw(base));
       expect(await _pixels(second, .8), later);
-      final restored = masked.withStyle(themeId: 'pulse');
+      final restored = masked.withStyle(_style(theme: 'pulse'));
       expect(restored.isStatic, isFalse);
       expect(restored.canonicalFrame(24), 12);
       expect(restored.contentKey, pulse.contentKey);
@@ -290,26 +297,34 @@ void main() {
     },
   );
 
-  testWidgets('invalid app colors reach errorBuilder and recover on rebuild', (
+  testWidgets('invalid theme reaches errorBuilder and recovers on rebuild', (
     tester,
   ) async {
     final zip = _themedBundle();
     Object? failure;
-    Widget view(Color color) => FastLottie.bytes(
+    Widget view(String? theme) => FastLottie.bytes(
       zip,
       mode: vector,
       animate: false,
-      colors: {'primary': color},
+      style: _style(theme: theme, colors: {'primary': const Color(0xff0000ff)}),
       errorBuilder: (_, error, retry) {
         failure = error;
         return const SizedBox.shrink();
       },
     );
-    await tester.pumpWidget(view(const Color(0x800000ff)));
-    await tester.pump();
+    await tester.pumpWidget(view('missing'));
+    for (var i = 0; i < 60 && failure == null; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
     expect(failure, isArgumentError);
-    await tester.pumpWidget(view(const Color(0xff0000ff)));
-    expect((await _loaded(tester)).options.colors!.values['primary'], 255);
+    await tester.pumpWidget(view(null));
+    expect(
+      (await _loaded(tester)).options.style.values.single.samples.single,
+      255,
+    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -323,36 +338,50 @@ void main() {
     addTearDown(raster.dispose);
     final boundary = GlobalKey();
     for (final mode in [vector, FastLottieRenderMode.raster(cache: raster)]) {
-      Future<void> paint({Color? color}) => tester.pumpWidget(
-        MediaQuery(
-          data: const MediaQueryData(devicePixelRatio: 1),
-          child: Center(
-            child: RepaintBoundary(
-              key: boundary,
-              child: FastLottie.bytes(
-                zip,
-                width: 32,
-                height: 32,
-                mode: mode,
-                controller: progress,
-                options: const FastLottieOptions(themeId: 'pulse'),
-                colors: color == null ? null : {'primary': color},
+      Future<void> paint({Color? color, bool faded = false}) =>
+          tester.pumpWidget(
+            MediaQuery(
+              data: const MediaQueryData(devicePixelRatio: 1),
+              child: Center(
+                child: RepaintBoundary(
+                  key: boundary,
+                  child: FastLottie.bytes(
+                    zip,
+                    width: 32,
+                    height: 32,
+                    mode: mode,
+                    controller: progress,
+                    options: FastLottieOptions(
+                      indexProperties: true,
+                      style: _style(theme: 'pulse'),
+                    ),
+                    style: FastLottieStyle(
+                      values: [
+                        if (color != null)
+                          LottieTarget.slot('primary').color(color),
+                        if (faded) LottieTarget.path(['*']).opacity(.4),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
-      );
+          );
       await paint();
       final first = await _loaded(tester);
       expect(first.isStatic, isFalse);
-      for (final (position, override) in [
-        (0.0, false),
-        (0.75, false),
-        (0.75, true),
-        (0.75, false),
-        (0.1, false),
+      for (final (position, override, faded) in [
+        (0.0, false, false),
+        (0.75, false, false),
+        (0.75, true, false),
+        (0.75, true, true),
+        (0.75, false, false),
+        (0.1, false, false),
       ]) {
-        await paint(color: override ? const Color(0xffff0000) : null);
+        await paint(
+          faded: faded,
+          color: override ? const Color(0xffff0000) : null,
+        );
         final current = tester
             .widget<FastLottie>(find.byType(FastLottie))
             .composition;
@@ -391,7 +420,9 @@ void main() {
           final offset = (16 * 32 + x) * 4;
           expect(
             pixels!.sublist(offset, offset + 4),
-            override
+            faded
+                ? [102, 0, 0, 102]
+                : override
                 ? [255, 0, 0, 255]
                 : position < 0.4
                 ? [0, 255, 0, 255]
@@ -423,8 +454,8 @@ void main() {
       Uri.parse('https://example.org/status'),
       loader: load,
       mode: vector,
-      options: FastLottieOptions(themeId: theme),
-      colors: color == null ? null : {'primary': color},
+      options: FastLottieOptions(style: _style(theme: theme)),
+      style: _style(colors: color == null ? null : {'primary': color}),
       errorBuilder: (_, error, retry) {
         failure = error;
         return const SizedBox();
@@ -435,12 +466,15 @@ void main() {
     pending.complete(_themedBundle());
     await tester.pump();
     final pulse = await _loaded(tester);
-    expect(pulse.options.themeId, 'pulse');
+    expect(pulse.options.style.themeId, 'pulse');
     expect(pulse.isStatic, isFalse);
     await tester.pumpWidget(view('green', const Color(0xff0000ff)));
     final blue = tester.widget<FastLottie>(find.byType(FastLottie)).composition;
     expect(blue.sharesAnimationWith(pulse), isTrue);
-    expect(blue.options.colors!.values, {'primary': 255});
+    expect(
+      blue.options.style.values.single,
+      LottieTarget.slot('primary').rgb(255),
+    );
     expect(blue.isStatic, isTrue);
     await tester.pumpWidget(view('invalid'));
     expect(failure, isArgumentError);
@@ -464,8 +498,8 @@ void main() {
             zip,
             mode: vector,
             animate: false,
-            colors: colors,
-            options: FastLottieOptions(themeId: theme),
+            style: _style(colors: colors),
+            options: FastLottieOptions(style: _style(theme: theme)),
           ),
         );
         return _loaded(tester);
@@ -481,7 +515,9 @@ void main() {
       expect(themed.sharesAnimationWith(original), isTrue);
       expect(custom.withStyle().contentKey, original.contentKey);
       expect(
-        () => original.withStyle(colors: const {'primary': Color(0x80ff0000)}),
+        () => original.withStyle(
+          _style(colors: const {'primary': Color(0x80ff0000)}),
+        ),
         throwsArgumentError,
       );
       expect(

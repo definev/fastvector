@@ -1,5 +1,38 @@
 # Đổi theme và màu dotLottie khi đang phát
 
+## Animation không dùng dynamic properties
+
+So sánh bản trước khi đổi API (`d9606ba`) với bản có `FastLottieStyle`.
+Dart 3.15.0-219.0.dev AOT trên macOS arm64, native kernels, 10 tệp
+`benchmark/fixtures/tgs/*.tgs` theo thứ tự tên, 128 × 128. Mỗi tick xử lý
+cả 10 sticker. Đảo thứ tự chạy hai bản sau mỗi cặp. Bảng ghi trung vị
+của từng chỉ số theo tiến trình. [Dữ liệu từng lượt](properties_default.csv).
+
+| Phép đo | Lượt mỗi bản × tick | p50 trước → sau (µs) | p95 trước → sau (µs) | RSS đỉnh trước → sau (MiB) |
+| --- | --- | ---: | ---: | ---: |
+| Render với workspace riêng | 12 × 160 | 1724,83 → 1720,88 | 1867,06 → 1860,10 | 46,94 → 46,92 |
+| Render với workspace chung | 12 × 160 | 1711,85 → 1712,65 | 1858,58 → 1843,92 | 44,45 → 44,44 |
+| Chỉ duyệt scene | 12 × 160 | 79,77 → 80,00 | 95,40 → 101,00 | 34,05 → 34,00 |
+| Chỉ duyệt scene | 12 × 4000 | 72,83 → 75,37 | 84,38 → 108,56 | 60,45 → 60,41 |
+| Chỉ duyệt scene | 32 × 4000 | 73,06 → 73,33 | 85,67 → 86,35 | 60,43 → 60,41 |
+
+Checksum trùng ở mọi cặp. Số byte của output, coverage, stroke outline và
+scratch pixel giữ nguyên ở cả hai phép render. P95 của phép duyệt riêng
+dao động mạnh giữa các lượt. Khi tăng lên 32 cặp, chênh lệch giảm còn
+0,69 µs. Hai phép render chưa cho thấy chi phí tăng đáng kể. RSS là bộ
+nhớ cả tiến trình. Các phép đo này chưa đánh giá thời gian compile,
+heap Dart riêng, jank trên Android hay chi phí khi bật chỉ mục.
+
+Để chạy lại, build từng bản vào thư mục riêng rồi chạy luân phiên
+`resident`, `shared` và `walk`. Với `walk`, thử thêm 4000 tick.
+
+```sh
+dart build cli -t benchmark/stickers/bench.dart -o /tmp/props-new
+/tmp/props-new/bundle/bin/bench resident 128 160 benchmark/fixtures/tgs/*.tgs
+```
+
+## Benchmark màu trước khi đổi API
+
 Ngày 13/12/2026, Apple M5, macOS 27.2.1 arm64, Flutter 3.52.0-0.1.pre
 (`5ca4f3615e`), Dart 3.15.0-219.0.dev, profile, 120 Hz (8,33 ms/frame), DPR 2.
 
