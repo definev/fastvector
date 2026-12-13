@@ -43,7 +43,10 @@ void main() {
         for (final theme in themes) {
           final comp = FastLottieComposition.fromBytes(
             bytes,
-            options: FastLottieOptions(animationId: id, themeId: theme),
+            options: FastLottieOptions(
+              animationId: id,
+              style: FastLottieStyle(themeId: theme),
+            ),
           );
           expect(comp.isStatic, isFalse);
           expect(keys.add(comp.contentKey), isTrue, reason: '$id / $theme');
@@ -65,12 +68,16 @@ void main() {
         (w) =>
             w is FastLottie &&
             w.composition.options.animationId == id &&
-            w.composition.options.themeId == theme,
+            w.composition.options.style.themeId == theme,
       );
       await _pumpUntilFound(tester, match);
       return tester.widget<FastLottie>(match);
     }
 
+    Map<String, num> colors(FastLottie w) => {
+      for (final v in w.composition.options.style.values)
+        v.target.names.single: v.samples.single,
+    };
     final orbit = await selected('Orbit', 'Coral');
     await tester.pump(const Duration(milliseconds: 200));
     await tester.tap(find.byTooltip('Pause'));
@@ -86,7 +93,7 @@ void main() {
     await tester.tap(find.byTooltip('Body · Blue'));
     await tester.pump();
     final blue = await selected('Orbit', 'Lagoon');
-    expect(blue.composition.options.colors!.values, {'body': 0x529aff});
+    expect(colors(blue), {'body': 0x529aff});
     expect(blue.composition.contentKey, isNot(lagoon.composition.contentKey));
     expect(blue.controller!.value, frame);
     await tester.tap(find.byTooltip('Light · Mint'));
@@ -94,17 +101,11 @@ void main() {
     await tester.tap(find.text('Aurora'));
     await tester.pump();
     final custom = await selected('Orbit', 'Aurora');
-    expect(custom.composition.options.colors!.values, {
-      'body': 0x529aff,
-      'light': 0x49ebaf,
-    });
+    expect(colors(custom), {'body': 0x529aff, 'light': 0x49ebaf});
     expect(custom.composition.sharesAnimationWith(orbit.composition), isTrue);
     await tester.tap(find.byTooltip('Body · Blue'));
     await tester.pump();
-    expect(
-      (await selected('Orbit', 'Aurora')).composition.options.colors!.values,
-      {'light': 0x49ebaf},
-    );
+    expect(colors((await selected('Orbit', 'Aurora'))), {'light': 0x49ebaf});
     await tester.tap(find.text('Reset colors'));
     await tester.pump();
     await tester.tap(find.text('Lagoon'));
@@ -113,6 +114,18 @@ void main() {
     expect(reset.composition.contentKey, lagoon.composition.contentKey);
     expect(reset.controller!.value, frame);
     expect(find.text('Compiles: 1'), findsOneWidget);
+    final scale = tester.widget<Slider>(
+      find.byKey(const Key('dotlottie-scale')),
+    );
+    scale.onChanged!(.75);
+    await tester.pump();
+    final scaled = await selected('Orbit', 'Lagoon');
+    expect(scaled.composition.contentKey, isNot(reset.composition.contentKey));
+    expect(scaled.composition.sharesAnimationWith(orbit.composition), isTrue);
+    expect(scaled.controller!.value, frame);
+    expect(find.text('Compiles: 1'), findsOneWidget);
+    scale.onChanged!(1);
+    await tester.pump();
     await tester.tap(find.text('Rocket'));
     await tester.pump();
     await tester.tap(find.text('Star'));
@@ -124,7 +137,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(star.controller!.value, greaterThan(0));
-    await tester.tap(find.byType(Slider));
+    await tester.tap(find.byKey(const Key('dotlottie-progress')));
     await tester.pump();
     expect(star.controller!.value, closeTo(.5, .05));
     expect(find.byTooltip('Play'), findsOneWidget);
@@ -215,7 +228,10 @@ void main() {
       expect(find.text('Hidden: 36'), findsOneWidget);
 
       await tester.tap(find.text('dotLottie'));
-      await _pumpUntilFound(tester, find.byType(Slider));
+      await _pumpUntilFound(
+        tester,
+        find.byKey(const Key('dotlottie-progress')),
+      );
       expect(find.text('cosmos.lottie'), findsOneWidget);
       expect(find.byType(FastLottie), findsOneWidget);
 

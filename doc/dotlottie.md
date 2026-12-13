@@ -15,11 +15,12 @@ M1 có thể giải quyết ngay trường hợp vector trong issue. Theo dõi p
 
 ### Mở rộng vector đã triển khai
 
-- **Slot màu.** Compiler đọc `c.sid` trên fill và stroke đặc, cả trong precomp, từ JSON, TGS và dotLottie. Thứ tự ưu tiên là `colors` của widget, `FastLottieOptions.colors`, theme đã chọn, `slots[id].p` và cuối cùng là màu gốc. Màu thay thế từ ứng dụng là RGB đục. Opacity của paint vẫn do animation điều khiển.
+- **Slot màu.** Compiler đọc `c.sid` trên fill và stroke đặc, cả trong precomp, từ JSON, TGS và dotLottie. Thứ tự ưu tiên là `style` của widget, `FastLottieOptions.style`, theme đã chọn, `slots[id].p` và cuối cùng là màu gốc. Màu thay thế từ ứng dụng là RGB đục. Opacity của paint vẫn do animation điều khiển.
 - **Theme v2.** Dùng `themeIdsFor(animationId)` để lấy theme khả dụng. Chọn bằng `themeId`, mặc định theo `initialTheme`. Theme được liệt kê riêng theo animation chỉ áp dụng cho các animation đó. Lọc thêm theo `rules[].animations`. Hỗ trợ rule `Color` tĩnh hoặc keyframe với hold và easing chung cho RGB. Rule loại khác và expression áp dụng cho animation đang chọn sẽ báo lỗi.
 - **Bo góc.** `rd` hỗ trợ bán kính tĩnh hoặc động cho góc nhọn của path Bézier, hình chữ nhật, đa giác và ngôi sao. Giữ đầu mút của path hở và các đỉnh đã cong. Đặt trước trim và merge. Chưa áp dụng nhiều lần trên cùng path hoặc khi path đổi trạng thái đóng/mở.
 - **Repeater.** `rp` đặt sau các paint và trước transform cuối nhóm. Hỗ trợ tối đa 256 bản sao, offset nguyên, cả hai thứ tự xếp lớp, vị trí, tâm xoay, góc, tỉ lệ và opacity đầu/cuối. Tham số repeater phải tĩnh. Nội dung bên trong có thể chuyển động. Compiler tính cả chi phí lặp lồng nhau vào hạn mức lệnh.
-- **Đổi màu trong lúc phát.** `FastLottieComposition.withStyle(themeId: ..., colors: ...)` và `LottieScene.withStyle` tạo biến thể từ scene đã biên dịch. Mỗi lần gọi thay toàn bộ cấu hình màu. Gọi `withStyle()` để quay về theme ban đầu và xóa màu ứng dụng. Các widget nguồn tự dùng lại animation khi chỉ đổi màu hoặc theme.
+- **Đổi thuộc tính trong lúc phát.** `FastLottieComposition.withStyle(style)` và `LottieScene.withStyle` tạo biến thể từ scene đã biên dịch. Mỗi lần gọi thay toàn bộ style. Gọi `withStyle()` để quay về theme ban đầu và xóa màu ứng dụng. Các widget nguồn tự dùng lại animation khi chỉ đổi màu hoặc theme.
+- **Thuộc tính động.** [Hướng dẫn](user-guide.md#dynamic-properties) và [test](../packages/fastlottie_core/test/properties_test.dart) minh họa cách đổi màu, gradient, opacity, độ dày nét và transform. Bật `indexProperties: true` khi nạp để tra `bindings` và chỉnh theo tên về sau. Style ban đầu cần chỉ mục sẽ tự bật tùy chọn này. Nếu chỉ dùng theme và màu theo slot thì không cần lập chỉ mục. Các rule do ứng dụng cung cấp độc lập với rule `Color` trong tệp theme v2.
 - **Chi phí.** Widget vector giữ lại path, transform và lệnh vẽ riêng khi chỉ đổi màu và các keyframe giữ nguyên. Khi đổi keyframe, tạo trạng thái phát mới để lấy mẫu đúng. Cache vẫn phân biệt theo màu thực tế. Xem [benchmark đổi màu liên tục](../benchmark/results/style_report.md). Với dotLottie, giữ bản sao nén của các theme tương thích (tổng tối đa 16 MiB), giới hạn đầu ra 256 KiB mỗi theme và lưu tối đa bốn theme đã xử lý gần nhất. Chỉ API xuất JSON `decodeLottieBytes` mới cần gộp slot vào JSON. Worker web giữ mẫu vector gần nhất, worker mới hoặc đã xóa cache cần biên dịch lại mẫu. Chỉ cập nhật worker đóng gói khi phát hành.
 
 Xem [test vector core](../packages/fastlottie_core/test/vector_features_test.dart) và [test widget](../packages/fastlottie/test/dotlottie_test.dart) để kiểm tra màu, cache, tua ngược và pixel ở hai chế độ vẽ.
@@ -31,8 +32,11 @@ final animation = FastLottie.asset('assets/anim.lottie');
 
 final success = FastLottie.asset(
   'assets/status.lottie',
-  options: const FastLottieOptions(animationId: 'success', themeId: 'dark'),
-  colors: const {'accent': Color(0xff3168ff)},
+  options: const FastLottieOptions(animationId: 'success'),
+  style: FastLottieStyle(themeId: 'dark', values: [
+    LottieTarget.slot('accent').rgb(0x3168ff),
+    LottieTarget.path(['**', 'Outline']).strokeWidth(2),
+  ]),
 );
 ```
 

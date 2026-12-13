@@ -100,6 +100,11 @@ LottieSoftwareSession session(LottieScene scene, {bool native = false}) {
 int pixel(LottieScene scene, [int x = 16, int y = 16]) =>
     session(scene).renderFrame(0)[y * 32 + x];
 
+FastLottieStyle palette(Map<String, int> values) => FastLottieStyle(
+  values: [
+    for (final e in values.entries) LottieTarget.slot(e.key).rgb(e.value),
+  ],
+);
 void main() {
   test(
     'live styles reuse compilation and isolate animated slot cursors',
@@ -123,19 +128,20 @@ void main() {
       );
       final base = await LottieScene.fromBytesAsync(zip);
       addTearDown(base.dispose);
-      final reference = load(zip, const FastLottieOptions(themeId: 'green'));
-      zip.fillRange(0, zip.length, 0);
-      final green = base.withStyle(themeId: 'green');
-      final custom = green.withStyle(
-        colors: FastLottieColors({'ink': 0x192838}),
+      final reference = load(
+        zip,
+        FastLottieOptions(style: FastLottieStyle(themeId: 'green')),
       );
+      zip.fillRange(0, zip.length, 0);
+      final green = base.withStyle(FastLottieStyle(themeId: 'green'));
+      final custom = green.withStyle(palette({'ink': 0x192838}));
       final reset = custom.withStyle();
       for (final scene in [green, custom, reset]) {
         addTearDown(scene.dispose);
         expect(scene.sharesAnimationWith(base), isTrue);
       }
       expect(base.sharesAnimationWith(reference), isFalse);
-      expect(green.withStyle(themeId: 'green'), same(green));
+      expect(green.withStyle(FastLottieStyle(themeId: 'green')), same(green));
       expect(green.contentKey, reference.contentKey);
       expect(green.isStatic, isTrue);
       expect(custom.isStatic, isTrue);
@@ -153,8 +159,14 @@ void main() {
           frame > 10 ? 0xffff0000 : 0xff0000ff,
         );
       }
-      expect(() => reset.withStyle(themeId: 'broken'), throwsFormatException);
-      expect(() => reset.withStyle(themeId: 'missing'), throwsArgumentError);
+      expect(
+        () => reset.withStyle(FastLottieStyle(themeId: 'broken')),
+        throwsFormatException,
+      );
+      expect(
+        () => reset.withStyle(FastLottieStyle(themeId: 'missing')),
+        throwsArgumentError,
+      );
       expect(pixel(green), 0xff00ff00);
     },
   );
@@ -178,10 +190,7 @@ void main() {
           },
       ]),
     );
-    final blue = load(
-      raw,
-      FastLottieOptions(colors: FastLottieColors({'ink': 255})),
-    );
+    final blue = load(raw, FastLottieOptions(style: palette({'ink': 255})));
     final reset = blue.withStyle();
     addTearDown(reset.dispose);
     expect(pixel(blue, 8), 0xff0000ff);
@@ -210,32 +219,38 @@ void main() {
       expect(
         () => load(
           zip,
-          const FastLottieOptions(animationId: 'two', themeId: 'blue'),
+          FastLottieOptions(
+            animationId: 'two',
+            style: FastLottieStyle(themeId: 'blue'),
+          ),
         ),
         throwsArgumentError,
       );
       expect(() => manifest.themeIds.clear(), throwsUnsupportedError);
       final blue = load(zip);
       expect(pixel(blue), 0xff0000ff);
-      final green = load(zip, const FastLottieOptions(themeId: 'green'));
+      final green = load(
+        zip,
+        FastLottieOptions(style: FastLottieStyle(themeId: 'green')),
+      );
       expect(pixel(green), 0xff00ff00);
       expect(
         pixel(
           load(
             zip,
-            const FastLottieOptions(animationId: 'two', themeId: 'green'),
+            FastLottieOptions(
+              animationId: 'two',
+              style: FastLottieStyle(themeId: 'green'),
+            ),
           ),
         ),
         0xffff0000,
       );
       expect(blue.contentKey, isNot(green.contentKey));
       final raw = {'ink': 0xff0000};
-      final app = FastLottieOptions(colors: FastLottieColors(raw));
+      final app = FastLottieOptions(style: palette(raw));
       raw.clear();
-      expect(
-        app,
-        FastLottieOptions(colors: FastLottieColors({'ink': 0xff0000})),
-      );
+      expect(app, FastLottieOptions(style: palette({'ink': 0xff0000})));
       final red = await LottieScene.fromBytesAsync(zip, options: app);
       addTearDown(red.dispose);
       expect(pixel(red), 0xffff0000);
@@ -245,14 +260,20 @@ void main() {
       expect(fork.needsVectorWorker, isTrue);
       expect(blue.contentKey, load(decodeLottieBytes(zip)).contentKey);
       expect(
-        () => load(zip, const FastLottieOptions(themeId: 'unknown')),
+        () => load(
+          zip,
+          FastLottieOptions(style: FastLottieStyle(themeId: 'unknown')),
+        ),
         throwsArgumentError,
       );
       expect(
-        () => load(zip, const FastLottieOptions(themeId: 'broken')),
+        () => load(
+          zip,
+          FastLottieOptions(style: FastLottieStyle(themeId: 'broken')),
+        ),
         throwsFormatException,
       );
-      expect(() => FastLottieColors({'ink': -1}), throwsRangeError);
+      expect(() => palette({'ink': -1}), throwsRangeError);
     },
   );
 
@@ -324,7 +345,7 @@ void main() {
     }
     final overridden = load(
       zip,
-      FastLottieOptions(colors: FastLottieColors({'ink': 0x123456})),
+      FastLottieOptions(style: palette({'ink': 0x123456})),
     );
     expect(overridden.isStatic, isTrue);
     expect(pixel(overridden), 0xff123456);
@@ -411,14 +432,12 @@ void main() {
           expect(scene.contentKey, map.contentKey);
           expect(pixel(scene), 0xff00ff00);
           expect(pixel(scene, 3, 16), 0xff00ff00);
-          final blue = scene.withStyle(colors: FastLottieColors({id: 255}));
+          final blue = scene.withStyle(palette({id: 255}));
           addTearDown(blue.dispose);
           expect(pixel(blue), 0xff0000ff);
           expect(pixel(blue, 3, 16), 0xff0000ff);
           expect(blue.withStyle().contentKey, scene.contentKey);
-          final template = scene.styledTemplate(
-            colors: FastLottieColors({id: 255}),
-          );
+          final template = scene.styledTemplate(palette({id: 255}));
           final playback = template.reuseVectorFork(scene.fork())!;
           addTearDown(template.dispose);
           addTearDown(playback.dispose);

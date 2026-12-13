@@ -28,7 +28,7 @@ FastLottieComposition _compile(
   final json = decodeLottieBytes(
     bundle,
     animationId: options.animationId,
-    themeId: options.themeId,
+    themeId: options.style.themeId,
   );
   final result = FastLottieComposition.fromBytes(json, options: options);
   result.contentKey;
@@ -92,9 +92,9 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
     for (final b in widget.sources)
       FastLottieComposition.fromBytes(
         b,
-        options: const FastLottieOptions(
+        options: FastLottieOptions(
           animationId: 'Orbit',
-          themeId: 'Coral',
+          style: FastLottieStyle(themeId: 'Coral'),
         ),
       ),
   ];
@@ -147,16 +147,17 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
     );
   }
 
-  FastLottieOptions _options(String theme, Map<String, Color>? colors) =>
-      FastLottieOptions(
-        animationId: 'Orbit',
+  FastLottieStyle _values(String theme, Map<String, Color>? colors) =>
+      FastLottieStyle(
         themeId: theme,
-        colors: colors == null
-            ? null
-            : FastLottieColors(
-                colors.map((k, v) => MapEntry(k, v.toARGB32() & 0xffffff)),
-              ),
+        values: [
+          if (colors != null)
+            for (final e in colors.entries)
+              LottieTarget.slot(e.key).color(e.value),
+        ],
       );
+  FastLottieOptions _options(String theme, Map<String, Color>? colors) =>
+      FastLottieOptions(animationId: 'Orbit', style: _values(theme, colors));
 
   void _tick(Duration elapsed) {
     final i = _index++;
@@ -201,7 +202,7 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
       return;
     }
     final next = _method == _Method.live
-        ? _current!.withStyle(themeId: theme, colors: colors)
+        ? _current!.withStyle(_values(theme, colors))
         : _compile(widget.sources[_source], _options(theme, colors), true);
     _latencies[i] = _clock.elapsedMicroseconds - start;
     _accepted++;
@@ -233,7 +234,7 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
         last = now;
       }
 
-      current = current.withStyle(themeId: theme, colors: colors);
+      current = current.withStyle(_values(theme, colors));
       mark('style');
       current.canonicalFrame(25);
       mark('sample');
@@ -280,7 +281,7 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
           _slots = n;
           for (var i = 0; i < 3; i++) {
             final (theme, colors) = _style(i);
-            final a = base.withStyle(themeId: theme, colors: colors);
+            final a = base.withStyle(_values(theme, colors));
             final b = _compile(
               widget.sources[j],
               _options(theme, colors),
