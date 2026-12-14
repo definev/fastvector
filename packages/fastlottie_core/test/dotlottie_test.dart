@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -215,6 +216,84 @@ void main() {
       {'id': 'ok'},
     ],
   };
+
+  group('large dotLottie entries', () {
+    const boundary = 2 * 1024 * 1024;
+    // A valid animation with enough incompressible input to span multiple
+    // native input chunks, followed by highly compressible whitespace.
+    final random = Random(42);
+    final name = String.fromCharCodes(
+      List.generate(128 * 1024, (_) => 65 + random.nextInt(26)),
+    );
+    final prefix = jsonEncode({...animation(32), 'nm': name});
+    final large = utf8.encode(prefix.padRight(boundary + 17));
+    Uint8List pack(Uint8List bytes, {bool store = false}) => bundleBytes({
+      'a/ok.json': bytes,
+      'manifest.json': manifest,
+    }, store: store);
+
+    test('decodes at and above the threshold with an exact budget', () {
+      for (final size in [boundary, boundary + 1, large.length]) {
+        final source = Uint8List.sublistView(large, 0, size);
+        final zip = pack(source);
+        expect(zip.length, greaterThan(64 * 1024));
+        final input = Uint8List(zip.length + 7)..setAll(7, zip);
+        final view = Uint8List.sublistView(input, 7);
+        final json = decodeLottieBytes(view, maximumBytes: size);
+        expect(json.length, size);
+        expect(getCrc32(json), getCrc32(source));
+        if (const bool.fromEnvironment('dart.library.io')) {
+          expect(json.buffer.lengthInBytes, size);
+        }
+        expect(
+          () => decodeLottieBytes(view, maximumBytes: size - 1),
+          throwsFormatException,
+        );
+      }
+    });
+
+    test('scene path owns the result for both stored and deflated data', () {
+      for (final store in [false, true]) {
+        final zip = pack(large, store: store);
+        final (json, _) = readDotLottieAnimation(zip, null, large.length);
+        zip.fillRange(0, zip.length, 0);
+        expect(getCrc32(json), getCrc32(large));
+      }
+    });
+
+    test('rejects bad CRCs, forged lengths and broken deflate streams', () {
+      final zip = pack(large);
+      final directory = ZipDirectory()..read(InputMemoryStream(zip));
+      final central = directory.centralDirectoryOffset;
+      final header = directory.fileHeaders.first;
+      final local = header.localHeaderOffset;
+      final payload =
+          header.file!.getRawContent().offsetInBytes - zip.offsetInBytes;
+      expect(header.compressionMethod, ZipFile.zipCompressionDeflate);
+      expect(header.generalPurposeBitFlag & 8, 0);
+      for (final change in <void Function(ByteData)>[
+        (b) => b.setUint32(central + 16, 0, Endian.little),
+        (b) => b.setUint32(local + 14, 0, Endian.little),
+        (b) {
+          b.setUint32(central + 16, 0, Endian.little);
+          b.setUint32(local + 14, 0, Endian.little);
+        },
+        for (final delta in [-1, 1])
+          (b) => b.setUint32(central + 24, large.length + delta, Endian.little),
+        (b) => b.setUint32(
+          central + 20,
+          header.compressedSize ~/ 2,
+          Endian.little,
+        ),
+        (b) => b.setUint8(payload, 0xff),
+      ]) {
+        final damaged = Uint8List.fromList(zip);
+        change(ByteData.sublistView(damaged));
+        expect(() => decodeLottieBytes(damaged), throwsFormatException);
+      }
+    });
+  });
+
   test('rejects invalid manifests, unsafe entries and missing JSON', () {
     for (final data in <Object>[
       [0xff],
