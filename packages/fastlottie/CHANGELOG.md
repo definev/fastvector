@@ -1,3 +1,10 @@
+## Unreleased
+
+- Load dotLottie v1/v2 bundles directly from assets, bytes or URLs. Select a vector animation with `FastLottieOptions.animationId` or list IDs with `DotLottieManifest.fromBytes` (#63). Image layers and state machines remain unsupported.
+- Apply static and keyframed dotLottie v2 Color rules to solid fills and strokes. Use `FastLottieStyle` for color, gradient, opacity, stroke width and transform overrides in JSON, TGS and dotLottie. Indexing for path and original-color selectors is opt-in.
+- Change themes and slot colors without reloading the source or restarting playback. Use `FastLottieComposition.withStyle` for independent variants of one compiled animation.
+- Render animated Round Corners and static Repeaters in software and on Flutter Canvas.
+
 ## 2.0.0
 
 ### Breaking Changes

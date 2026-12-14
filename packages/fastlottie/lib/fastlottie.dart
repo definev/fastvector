@@ -1,4 +1,4 @@
-/// A fast 2D Lottie (`.json`) and Telegram sticker (`.tgs`) renderer for Flutter.
+/// A fast 2D Lottie, dotLottie and Telegram sticker renderer for Flutter.
 ///
 /// Start with [FastLottie.asset], [FastLottie.bytes], or [FastLottie.network]
 /// for single widgets, share a [FastLottieComposition] across repeated icons,
@@ -13,6 +13,14 @@ library;
 
 export 'package:fastlottie_core/fastlottie_core.dart'
     show
+        FastLottieStyle,
+        LottieTarget,
+        LottieBinding,
+        LottieProperty,
+        LottieValue,
+        LottieKeyframe,
+        LottieOperation,
+        LottieSelector,
         FastLottieCompliance,
         FastLottieOptions,
         FastLottieWarning,
@@ -26,8 +34,10 @@ export 'package:fastlottie_core/network.dart'
         FastLottieNetworkException,
         FastLottieNetworkFetchResult;
 export 'package:fastvector/fastvector.dart' show isSimdSupported;
+
 export 'decoding.dart';
-export 'src/flutter/composition.dart' show FastLottieComposition;
+export 'src/flutter/composition.dart'
+    show FastLottieComposition, FlutterLottieTarget;
 export 'src/flutter/player.dart'
     show
         FastLottieCache,

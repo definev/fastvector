@@ -180,17 +180,18 @@ class FastLottie extends _FastLottieWidget {
   /// Uses the nearest [DefaultAssetBundle] unless a bundle is supplied.
   static const asset = FastLottieAsset.new;
 
-  /// Decodes JSON or gzip/TGS bytes and plays the resulting composition.
-  /// Equal byte contents reuse the existing decoded composition across rebuilds.
+  /// Decodes JSON, gzip/TGS or dotLottie bytes and plays the resulting composition.
+  /// Equal bytes and options reuse the existing decoded composition across rebuilds.
   static const bytes = FastLottieBytes.new;
 
-  /// Loads and plays a remote `.tgs` or Lottie `.json` resource with automatic
+  /// Loads and plays a remote `.tgs`, `.json` or `.lottie` resource with automatic
   /// in-flight request cancellation on disposal or URI change.
   static Widget network(
     Uri uri, {
     Key? key,
     Map<String, String>? headers,
     FastLottieOptions options = const FastLottieOptions(),
+    FastLottieStyle style = FastLottieStyle.empty,
     String? sourceCacheDirectory,
     int maximumNetworkBytes = 16 * 1024 * 1024,
     int? maximumSourceCacheBytes,
@@ -213,6 +214,7 @@ class FastLottie extends _FastLottieWidget {
     uri: uri,
     headers: headers,
     options: options,
+    style: style,
     sourceCacheDirectory: sourceCacheDirectory,
     maximumNetworkBytes: maximumNetworkBytes,
     maximumSourceCacheBytes: maximumSourceCacheBytes,
@@ -315,8 +317,14 @@ class _FastLottieState extends State<FastLottie>
         ? widget.mode.asPoster()
         : widget.mode;
     final previous = _playerInstance;
-    _playerInstance = FastLottiePlayer(widget.composition, mode: effectiveMode);
-    previous?.dispose();
+    final next = FastLottiePlayer(widget.composition, mode: effectiveMode);
+    _playerInstance = next;
+    if (previous != null) {
+      if (previous.composition != widget.composition) {
+        next.inheritVectorScene(previous);
+      }
+      previous.dispose();
+    }
   }
 
   @override
@@ -412,7 +420,7 @@ class _FastLottieState extends State<FastLottie>
     if (oldWidget.composition != widget.composition ||
         oldWidget.mode != widget.mode) {
       _updatePlayer();
-      if (oldWidget.composition != widget.composition) {
+      if (!oldWidget.composition.sharesAnimationWith(widget.composition)) {
         _sharedAnimation?.reset(widget.composition.duration);
         if (_controllerInstance != null) {
           _controllerInstance!.stop();

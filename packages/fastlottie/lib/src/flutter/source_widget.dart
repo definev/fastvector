@@ -22,12 +22,22 @@ abstract class _FastLottieSource extends _FastLottieWidget {
     super.semanticLabel,
     super.excludeFromSemantics,
     this.options = const FastLottieOptions(),
+    this.style = FastLottieStyle.empty,
     this.placeholderBuilder,
     this.errorBuilder,
   });
 
-  /// Options used to compile the source.
+  /// Animation selection, compiler settings and style. Changing only
+  /// the theme or indexed values reuses the loaded animation.
   final FastLottieOptions options;
+
+  /// Rules applied after the style from [options].
+  final FastLottieStyle style;
+
+  FastLottieOptions get _effectiveOptions =>
+      identical(style, FastLottieStyle.empty)
+      ? options
+      : options.withStyle(options.style.merge(style));
 
   /// Builds the content displayed while the source loads.
   final WidgetBuilder? placeholderBuilder;
@@ -38,6 +48,7 @@ abstract class _FastLottieSource extends _FastLottieWidget {
   Future<FastLottieComposition> _load(
     AssetBundle bundle,
     FastLottieCancelToken token,
+    FastLottieOptions options,
   );
   bool _hasSameSource(_FastLottieSource other);
   bool get _usesDefaultBundle => false;
@@ -46,7 +57,7 @@ abstract class _FastLottieSource extends _FastLottieWidget {
   State<_FastLottieSource> createState() => _FastLottieSourceState();
 }
 
-/// Loads and plays a declared Flutter asset containing JSON or gzip/TGS.
+/// Loads and plays a declared Flutter asset containing JSON, gzip/TGS or dotLottie.
 ///
 /// {@category User Guide}
 class FastLottieAsset extends _FastLottieSource {
@@ -67,6 +78,7 @@ class FastLottieAsset extends _FastLottieSource {
     super.excludeFromSemantics,
     this.bundle,
     super.options,
+    super.style,
     super.placeholderBuilder,
     super.errorBuilder,
   });
@@ -84,6 +96,7 @@ class FastLottieAsset extends _FastLottieSource {
   Future<FastLottieComposition> _load(
     AssetBundle ambientBundle,
     FastLottieCancelToken token,
+    FastLottieOptions options,
   ) async {
     final bytes = await loadAssetBytes(bundle ?? ambientBundle, name);
     if (token.isCancelled) throw const _SourceLoadCancelled();
@@ -110,12 +123,12 @@ bool _bytesEqual(List<int> a, List<int> b) {
   return true;
 }
 
-/// Decodes and plays caller-supplied JSON or gzip/TGS bytes.
+/// Decodes and plays caller-supplied JSON, gzip/TGS or dotLottie bytes.
 ///
 /// {@category User Guide}
 class FastLottieBytes extends _FastLottieSource {
   /// Compiles [bytes] asynchronously on native platforms.
-  /// Rebuilds with equal byte contents reuse the decoded composition.
+  /// Rebuilds with equal bytes and options reuse the decoded composition.
   const FastLottieBytes(
     this.bytes, {
     super.key,
@@ -131,17 +144,19 @@ class FastLottieBytes extends _FastLottieSource {
     super.semanticLabel,
     super.excludeFromSemantics,
     super.options,
+    super.style,
     super.placeholderBuilder,
     super.errorBuilder,
   });
 
-  /// Encoded JSON or gzip/TGS source.
+  /// Encoded JSON, gzip/TGS or dotLottie source.
   final List<int> bytes;
 
   @override
   Future<FastLottieComposition> _load(
     AssetBundle bundle,
     FastLottieCancelToken token,
+    FastLottieOptions options,
   ) => FastLottieComposition.fromBytesAsync(
     bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
     options: options,
@@ -152,7 +167,7 @@ class FastLottieBytes extends _FastLottieSource {
       other is FastLottieBytes && _bytesEqual(other.bytes, bytes);
 }
 
-/// Fetches and plays a remote JSON or gzip/TGS composition.
+/// Fetches and plays a remote JSON, gzip/TGS or dotLottie composition.
 /// Cancels an active request when removed or when its source changes.
 ///
 /// {@category User Guide}
@@ -178,6 +193,7 @@ class FastLottieNetwork extends _FastLottieSource {
     super.semanticLabel,
     super.excludeFromSemantics,
     super.options,
+    super.style,
     super.placeholderBuilder,
     super.errorBuilder,
   });
@@ -205,6 +221,7 @@ class FastLottieNetwork extends _FastLottieSource {
   Future<FastLottieComposition> _load(
     AssetBundle bundle,
     FastLottieCancelToken token,
+    FastLottieOptions options,
   ) => FastLottieComposition.loadNetwork(
     uri,
     headers: headers,
@@ -236,6 +253,7 @@ class _FastLottieSourceState extends State<_FastLottieSource> {
   FastLottieComposition? _composition;
   Object? _error;
   AssetBundle? _bundle;
+  FastLottieOptions? _loadedOptions;
 
   @override
   void didChangeDependencies() {
@@ -252,34 +270,77 @@ class _FastLottieSourceState extends State<_FastLottieSource> {
   @override
   void didUpdateWidget(_FastLottieSource oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.options != widget.options ||
+    final previous = _loadedOptions;
+    final options = widget._effectiveOptions;
+    if (previous == null ||
+        previous.animationId != options.animationId ||
+        previous.compliance != options.compliance ||
+        previous.useSimd != options.useSimd ||
         !widget._hasSameSource(oldWidget)) {
-      // Build follows didUpdateWidget, so loading state is visible immediately.
-      // A newly ambient asset source must establish its inherited dependency.
       _bundle = widget._usesDefaultBundle
           ? DefaultAssetBundle.of(context)
           : rootBundle;
       _startLoad();
+      return;
+    }
+    if (!previous.needsIndex && options.needsIndex) {
+      _startLoad(keepVisible: true);
+      return;
+    }
+    // A visible fallback cannot accept indexed edits. The new load reads
+    // the latest style on completion, including changes during a drag.
+    if (previous.needsIndex && _composition?.options.needsIndex == false) {
+      return;
+    }
+    if (_composition != null) {
+      _applyStyle(options);
+    } else if (_error != null && previous != options) {
+      _startLoad();
     }
   }
 
-  void _startLoad() {
+  void _applyStyle(FastLottieOptions next) {
+    try {
+      _composition = _composition!.restyled(next);
+      _error = null;
+    } catch (error) {
+      // Retain the last valid composition for recovery without another fetch.
+      _error = error;
+    }
+  }
+
+  void _startLoad({bool keepVisible = false}) {
     _cancelToken?.cancel();
     final token = _cancelToken = FastLottieCancelToken();
-    _composition = null;
+    _loadedOptions = null;
+    if (!keepVisible || _error != null) _composition = null;
     _error = null;
     unawaited(
-      Future<FastLottieComposition>.sync(() => widget._load(_bundle!, token))
-          .then<void>(
-            (composition) {
-              if (!mounted || token.isCancelled) return;
-              setState(() => _composition = composition);
-            },
-            onError: (Object error, StackTrace stack) {
-              if (!mounted || token.isCancelled) return;
-              setState(() => _error = error);
-            },
-          ),
+      Future<FastLottieComposition>.sync(() {
+        final options = widget._effectiveOptions;
+        _loadedOptions = options;
+        return widget._load(_bundle!, token, options);
+      }).then<void>(
+        (composition) {
+          if (!mounted || token.isCancelled) return;
+          setState(() {
+            _composition = composition;
+            _applyStyle(widget._effectiveOptions);
+          });
+        },
+        onError: (Object error, StackTrace stack) {
+          if (!mounted || token.isCancelled) return;
+          if (_loadedOptions != null &&
+              _loadedOptions != widget._effectiveOptions) {
+            _startLoad(keepVisible: true);
+            return;
+          }
+          setState(() {
+            _composition = null;
+            _error = error;
+          });
+        },
+      ),
     );
   }
 
@@ -296,7 +357,7 @@ class _FastLottieSourceState extends State<_FastLottieSource> {
   @override
   Widget build(BuildContext context) {
     final composition = _composition;
-    if (composition != null) {
+    if (composition != null && _error == null) {
       return FastLottie(
         composition: composition,
         controller: widget.controller,

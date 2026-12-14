@@ -10,9 +10,9 @@ animations in Flutter across mobile, desktop, and Web.
 
 For a standalone animation, start with the source constructors on `FastLottie`:
 
-- `FastLottie.asset('assets/sticker.tgs')` — loads declared `.json` or gzip `.tgs` assets from the ambient `DefaultAssetBundle` (or an explicit `bundle`).
-- `FastLottie.bytes(bytes)` — decodes in-memory JSON/TGS bytes and reuses the compiled composition across widget rebuilds when byte contents match.
-- `FastLottie.network(uri)` — downloads remote `.json`/`.tgs` payloads, coalesces concurrent requests for the same resource, and cancels in-flight fetches automatically on widget disposal or URI change.
+- `FastLottie.asset('assets/sticker.tgs')` — loads declared `.json`, `.tgs` or `.lottie` assets from the ambient `DefaultAssetBundle` (or an explicit `bundle`).
+- `FastLottie.bytes(bytes)` — decodes in-memory JSON, TGS or dotLottie bytes and reuses the compiled composition across widget rebuilds when bytes and options match.
+- `FastLottie.network(uri)` — downloads remote `.json`/`.tgs`/`.lottie` payloads, coalesces concurrent requests for the same resource, and cancels in-flight fetches automatically on widget disposal or URI change.
 
 All three accept `placeholderBuilder` and `errorBuilder(context, error, retry)`:
 
@@ -29,6 +29,123 @@ FastLottie.network(
   ),
 );
 ```
+
+### Choosing an animation in a dotLottie bundle
+
+```dart
+final defaultAnimation = FastLottie.asset('assets/anim.lottie');
+final success = FastLottie.asset(
+  'assets/status.lottie',
+  options: const FastLottieOptions(animationId: 'success'),
+);
+```
+
+Use the same options with bytes, network or composition loaders. To build a
+picker, read `DotLottieManifest.fromBytes(bytes).animationIds` in manifest order.
+An explicit ID takes precedence over v1 `activeAnimationId` or v2
+`initial.animation`. Without a default, the first animation plays. If the
+bundle starts with only a state machine, specify an animation ID explicitly.
+
+The decoder reads the root manifest, selected animation and optional selected
+theme. It accepts up to 1,024 ZIP entries, 256 KiB each for the manifest and
+theme, and 16 MiB of decoded animation JSON by default, including theme edits.
+An unknown or incompatible ID raises `ArgumentError`. Malformed bundles raise
+`FormatException`. Image layers, fonts and state machine playback are unsupported.
+Flutter controls playback.
+
+### Color slots and dotLottie v2 themes
+
+A slot is a named property in the source JSON. For example, a solid fill with
+`"c": {"sid": "accent", "a": 0, "k": [1, 0, 0]}` accepts the following override.
+
+```dart
+FastLottie.asset(
+  'assets/status.lottie',
+  options: const FastLottieOptions(animationId: 'success'),
+  style: FastLottieStyle(themeId: 'dark', values: [
+    LottieTarget.slot('accent').color(const Color(0xff3168ff)),
+  ]),
+);
+```
+
+Use `DotLottieManifest.fromBytes(bytes).themeIdsFor('success')` to list
+compatible themes. Omit `themeId` to use the animation's `initialTheme`, if
+declared. A theme can supply static or keyframed `Color` rules, including hold
+frames and a shared RGB easing curve. Rules can target specific animations.
+A theme listed under an animation is scoped to the animations listing it.
+Other declared themes are global.
+
+Color slots work in JSON, TGS and dotLottie, including precompositions.
+A property's own value is the fallback. The document slot table overrides
+it, followed by the selected theme, then `options.style`, then the widget's
+`style`. RGB is opaque. Control alpha separately with opacity.
+
+### Dynamic properties
+
+Use one immutable style across an app and merge local rules for each asset.
+A later replacement wins. Relative rules such as `rotateBy` and `scaleBy`
+modify the current value, including authored keyframes.
+
+```dart
+final app = FastLottieStyle(values: [
+  LottieTarget.slot('accent').color(Theme.of(context).colorScheme.primary),
+]);
+final badge = LottieTarget.path(['Badge']);
+final style = app.merge(FastLottieStyle(values: [
+  badge.rotateBy(15),
+  badge.scaleBy(.9),
+  LottieTarget.path(['**', 'Outline']).strokeWidth(2),
+  LottieTarget.originalRgb(0xcc0000).rgb(0x3168ff),
+  LottieTarget.path(['Badge', 'Glow']).opacityKeyframes([
+    (frame: 0, value: .2, hold: false),
+    (frame: 20, value: 1.0, hold: true),
+  ]),
+]));
+final base = await FastLottieComposition.loadAsset(
+  'assets/status.lottie',
+  options: const FastLottieOptions(indexProperties: true),
+);
+final edited = base.withStyle(style);
+assert(edited.sharesAnimationWith(base));
+final restored = edited.withStyle();
+```
+
+- A path includes the names of layers, precomp instances, groups and paints.
+  Use `*` for one level and `**` for any depth. Unnamed levels use an empty
+  string. Inspect `base.bindings` to see actual targets. Unmatched rules do
+  nothing. `LottieTarget.all()` applies to every compatible target, so opacity
+  on nested ancestors can compound.
+- Original RGB matches constant solid colors before theming. Use
+  `gradientRgb` with one RGB per stop to preserve offsets and alpha.
+  Property slots use the exact `sid` on that property.
+- Position and stroke width use composition units, rotation uses degrees,
+  opacity uses 0–1, and scale uses factors. Use `positionXY` to replace split
+  X/Y tracks. Relative translation requires a combined position track.
+- Replacement keyframes use local source frames, linear interpolation or
+  hold. Colors interpolate in linear light. These rules are data that can
+  travel to workers. Per-frame callbacks are unsupported.
+- Ordinary loads skip the property index. Theme and color slot changes
+  also work without it. Other initial rules enable it automatically.
+  If you add such a rule later, a source widget reloads once to build the
+  index. A preloaded composition without an index throws `StateError`.
+  Enable indexing at load time when planning interactive edits.
+- Each `withStyle` call replaces the complete snapshot. Omit the argument
+  to restore the initial theme and authored values. Indexed edits fork
+  playback state from the original template and share unchanged keyframes.
+  The compiler never needs to parse the source again for those edits.
+
+For interactive slot color changes, keep the same vector widget mounted and apply
+the latest color once per frame. When the color keyframes stay the same,
+the widget reuses its own paths, transforms and draw commands. Changing
+the keyframes creates fresh playback state so held frames stay correct.
+Simultaneous widgets keep independent playback state.
+
+Cache keys reflect the resolved paints. Distinct colors can make raster and
+shared picture caches miss on every update. For a color picker, consider
+switching to raster only after the user settles on a color. A browser raster
+worker can reuse its most recent vector template. A cold worker still compiles
+the source once.
+Older worker assets fall back to inline rendering for these features.
 
 ### Compile Once, Share Everywhere
 
@@ -258,5 +375,5 @@ tags are required.
   - `worker-src 'self' blob:`
   - `script-src` / `'wasm-unsafe-eval'` as required by your Flutter Web configuration
   - `connect-src` for `.wasm` fetches and remote `FastLottie.network` origins
-- **CORS:** Remote `.json`/`.tgs` URLs passed to `FastLottie.network` (and cross-origin worker/Wasm assets fetched from a CDN) must return appropriate `Access-Control-Allow-Origin` headers.
+- **CORS:** Remote `.json`/`.tgs`/`.lottie` URLs passed to `FastLottie.network` (and cross-origin worker/Wasm assets fetched from a CDN) must return appropriate `Access-Control-Allow-Origin` headers.
 - **Asset caching:** Use `--web-content-hash` when deploying behind immutable/long `Cache-Control` headers so upgrades never mix mismatched worker and application bundles.

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  A high-performance 2D Lottie (<code>.json</code>) and Telegram sticker (<code>.tgs</code>) renderer for Flutter — powered by a compile-once UTF-8 byte parser, off-UI C/Wasm software rasterization, LZ4 strip caching, and zero PlatformView overhead.
+  A high-performance 2D Lottie (<code>.json</code>), dotLottie (<code>.lottie</code>) and Telegram sticker (<code>.tgs</code>) renderer for Flutter — powered by a compile-once UTF-8 byte parser, off-UI C/Wasm software rasterization, LZ4 strip caching, and zero PlatformView overhead.
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@
 
 Most Lottie players re-evaluate vector trees on the UI thread or wrap native views with heavy PlatformView overhead. **FastLottie** takes a different approach:
 
-- **Compile once, off the UI thread** — Parses `.json` and gzip-compressed `.tgs` directly from UTF-8 bytes into an immutable columnar `TypedData` scene graph with `Float32x4` SIMD interpolation. Multiple widgets share one compiled composition without re-parsing.
+- **Compile once, off the UI thread** — Parses `.json`, `.tgs` and the selected animation in `.lottie` from UTF-8 bytes into an immutable columnar `TypedData` scene graph with `Float32x4` SIMD interpolation. Multiple widgets share one compiled composition without re-parsing.
 - **Off-UI C / Wasm raster pipeline** — Persistent background isolates (with C/NEON/SSE2 kernels via Dart Native Assets) and Web Workers (with bundled C Wasm kernels) rasterize frames into double-buffered **Mini-Strips**. The Flutter UI thread only draws a cached texture (`canvas.drawImageRect`).
 - **Automatic deduplication & bounded memory** — Identical animations share raster buffers and GPU textures automatically. Frames are compressed with LZ4 in bounded RAM and optional `.flcache` disk storage, and duplicate GPU uploads are skipped using a 64-bit content fingerprint with zero host pixel RAM.
 - **Zero PlatformView tax** — Renders directly into Flutter's own compositing pipeline at 90–120 Hz. No `AndroidView`, no `UiKitView`, no extra native setup.
@@ -79,13 +79,14 @@ dependencies:
 
 ### 2. Declare your animation assets
 
-Both standard Lottie `.json` and Telegram gzip-compressed `.tgs` files work out of the box:
+Declare Lottie JSON, Telegram stickers or dotLottie v1/v2 bundles as assets.
 
 ```yaml
 flutter:
   assets:
     - assets/sticker.tgs
     - assets/animation.json
+    - assets/status.lottie
 ```
 
 ### 3. Render in one line
@@ -131,7 +132,13 @@ FastLottie.asset(
   ),
 );
 
-// From in-memory JSON or TGS bytes (equal byte contents reuse the decoded composition)
+// Omit animationId to use the manifest default.
+FastLottie.asset(
+  'assets/status.lottie',
+  options: const FastLottieOptions(animationId: 'success'),
+);
+
+// From in-memory JSON, TGS or dotLottie bytes
 FastLottie.bytes(
   stickerBytes,
   width: 128,
@@ -153,6 +160,14 @@ FastLottie.network(
 ```
 
 > **Note on network loading:** Direct HTTP(S) fetching works out of the box on both native platforms (`dart:io`, with bounded `.flbin` LRU caching via `FastLottieComposition.defaultMaximumNetworkDiskBytes`) and Flutter Web (browser `fetch` + `AbortController`, subject to CORS). Concurrent loads for the same resource are coalesced automatically, and stale results arriving after disposal or source changes are ignored. Pass a custom `loader` (`FastLottieNetworkByteLoader`) whenever you need custom auth or HTTP middleware.
+
+For dotLottie bundles, `DotLottieManifest.fromBytes(bytes).animationIds` lists
+the available animations. Use `themeIdsFor(animationId)` on the manifest to list
+compatible v2 themes. Pass a style to any source widget. For example,
+`style: FastLottieStyle(themeId: 'dark', values: [LottieTarget.slot('accent').rgb(0x3168ff)])`.
+See the [dynamic property guide](doc/user-guide.md#dynamic-properties)
+and [supported features](doc/supported-features.md). Image layers, fonts and
+state machine playback remain unsupported.
 
 ### 2. Controlling Playback
 
@@ -336,10 +351,10 @@ Maintainers can run `node tool/test_web_worker.cjs` to test a worker compiled in
 FastLottie supports a comprehensive 2D Lottie & Telegram TGS subset:
 
 - **Layers:** Shape, null, solid, precomp (with start offset, stretch, and animated time remapping), parenting, 17 layer blend modes, alpha/luma track mattes (normal & inverted), and layer masks (Add, Subtract, Intersect, Difference, inverted, opacity, expansion).
-- **Shapes & Modifiers:** Cubic Bézier paths (with morphing), rectangles, ellipses, stars/polygons, nested groups, simultaneous & individual trim paths, and boolean merge paths.
+- **Shapes & Modifiers:** Cubic Bézier paths (with morphing), rectangles, ellipses, stars/polygons, nested groups, animated round corners, static repeaters, simultaneous & individual trim paths, and boolean merge paths.
 - **Paint & Effects:** Solid fills/strokes, linear & radial gradients (with animated stops & focal points), animated stroke dashes, sharp Inner Shadow, `ADBE Fill`, `ADBE Set Matte3`, `ADBE Layer Control`, and compiled property/path expressions.
 
-Out-of-scope features (such as text/fonts, embedded raster images, 3D layers, repeaters, and arbitrary JavaScript expressions) fail fast with `UnsupportedLottieException` so you can catch them explicitly:
+Out-of-scope features (such as text/fonts, embedded raster images, 3D layers, animated repeater parameters, and arbitrary JavaScript expressions) fail fast with `UnsupportedLottieException` so you can catch them explicitly:
 
 ```dart
 try {
@@ -397,7 +412,7 @@ dart analyze
 (cd example && flutter test)
 ```
 
-A standalone Dart application can use `package:fastlottie_core/fastlottie_core.dart` to decode JSON or TGS and render without Flutter.
+A standalone Dart application can use `package:fastlottie_core/fastlottie_core.dart` to decode JSON, TGS or dotLottie and render without Flutter.
 
 ```dart
 import 'package:fastlottie_core/fastlottie_core.dart';

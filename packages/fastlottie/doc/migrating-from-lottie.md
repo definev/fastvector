@@ -7,7 +7,7 @@ Step-by-step guide for migrating existing Flutter apps from `package:lottie` to
 
 | `package:lottie` | `package:fastlottie` | Notes |
 | :--- | :--- | :--- |
-| `Lottie.asset('assets/anim.json')` | `FastLottie.asset('assets/anim.json')` | Supports both `.json` and gzip `.tgs` out of the box. |
+| `Lottie.asset('assets/anim.json')` | `FastLottie.asset('assets/anim.json')` | Accepts `.json`, `.tgs` and dotLottie v1/v2 bundles. |
 | `Lottie.asset('assets/anim.json', package: 'pkg')` | `FastLottie.asset('packages/pkg/assets/anim.json')` | Prefix asset keys from dependency packages with `packages/<pkg>/`. |
 | `Lottie.memory(bytes)` | `FastLottie.bytes(bytes)` | Reuses decoded compositions across rebuilds when bytes match. |
 | `Lottie.network(url)` | `FastLottie.network(Uri.parse(url))` | Accepts `Uri`; coalesces concurrent fetches and cancels on dispose. |
@@ -125,7 +125,7 @@ Row(
 1. **Strict validation (`UnsupportedLottieException`):**
    `fastlottie` targets a high-performance 2D Lottie & Telegram TGS subset.
    Features outside that subset (such as text/font layers, embedded bitmap
-   images, 3D layers, repeaters, or arbitrary JS expressions) throw
+   images, 3D layers, animated repeater parameters, or arbitrary JS expressions) throw
    `UnsupportedLottieException` with `error.jsonPath` during loading instead of
    silently skipping layers or falling back. See the **Supported Features**
    topic before migrating complex After Effects exports.
@@ -134,15 +134,16 @@ Row(
    `MediaQuery.disableAnimationsOf(context)` is `true` (unless driven by an
    external `controller`).
 3. **Features without a direct equivalent in `fastlottie`:**
-   - **Runtime `delegates` / `ValueDelegate`:** Not supported; dynamic color or
-     property overrides should be baked into separate assets or controlled in
-     Flutter UI around the animation.
+   - **Runtime `delegates` / `ValueDelegate`** — Use `FastLottieStyle` with
+     `LottieTarget.path(['**', 'Fill']).color(color)` or a named slot.
+     Use `composition.withStyle(style)` on an indexed composition for live
+     updates. See [dynamic properties](user-guide.md#dynamic-properties)
+     for supported properties and keyframes. Per-frame callbacks are unsupported.
    - **Embedded images & fonts (`imageProviderFactory`, text layers):** Outside
      the 2D vector subset.
-   - **Custom archive `decoder` / `.lottie` zip bundles:** `fastlottie` decodes
-     raw Lottie `.json` and gzip-compressed `.tgs` directly; if you load `.lottie`
-     archives, extract the inner JSON entry first and pass its bytes to
-     `FastLottie.bytes`.
+   - **Archive decoders** — Load dotLottie v1/v2 bundles directly. Replace a
+     ZIP file picker with `FastLottieOptions(animationId: 'success')`. Generic
+     ZIP archives without a dotLottie manifest require manual extraction.
    - **`onWarning` callback:** Replaced by deterministic compile-time
      `UnsupportedLottieException` errors.
 4. **Explicit disposal of caller-owned caches & players:**

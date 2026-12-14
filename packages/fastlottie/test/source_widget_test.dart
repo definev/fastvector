@@ -63,6 +63,48 @@ void main() {
   });
 
   testWidgets(
+    'late indexing keeps the current animation and applies the latest style',
+    (tester) async {
+      final bundle = _Bundle();
+      Widget view(double? opacity) => _host(
+        FastLottie.asset(
+          'one.json',
+          bundle: bundle,
+          animate: false,
+          mode: const FastLottieRenderMode.vector(),
+          placeholderBuilder: _placeholder,
+          style: FastLottieStyle(
+            values: [
+              if (opacity != null) LottieTarget.path(['*']).opacity(opacity),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpWidget(view(null));
+      bundle.requests.single.$2.complete(_data(80));
+      await _waitFor(tester, find.byType(FastLottie));
+      FastLottieComposition visible() =>
+          tester.widget<FastLottie>(find.byType(FastLottie)).composition;
+      final initial = visible();
+      for (final value in [.1, .2, .3]) {
+        await tester.pumpWidget(view(value));
+        expect(visible(), same(initial));
+        expect(find.byKey(_loading), findsNothing);
+      }
+      expect(bundle.requests, hasLength(2));
+      bundle.requests.last.$2.complete(_data(80));
+      for (var i = 0; i < 200 && identical(visible(), initial); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump();
+      }
+      expect(visible().options.style.values.single.samples.single, .3);
+      expect(visible().bindings, isNotEmpty);
+    },
+  );
+
+  testWidgets(
     'asset follows the ambient bundle and ignores superseded results',
     (tester) async {
       final oldBundle = _Bundle();

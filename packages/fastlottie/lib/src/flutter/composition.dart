@@ -3,12 +3,28 @@ import 'dart:math' as math;
 import 'dart:typed_data' show Uint16List;
 
 import 'package:fastlottie_core/fastlottie_core.dart';
+import 'package:fastlottie_core/playback.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 Future<Uint8List> loadAssetBytes(AssetBundle bundle, String name) async {
   final data = await bundle.load(name);
   return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+}
+
+/// Flutter units for immutable, worker-safe property rules.
+extension FlutterLottieTarget on LottieTarget {
+  /// Override an opaque sRGB color. Use opacity for alpha.
+  LottieValue color(Color value) {
+    if (value.a != 1.0) {
+      throw ArgumentError.value(value, 'value', 'Expected an opaque color');
+    }
+    return rgb(value.toARGB32() & 0xffffff);
+  }
+
+  LottieValue position(Offset value) => positionXY(value.dx, value.dy);
+  LottieValue translate(Offset delta) => translateXY(delta.dx, delta.dy);
+  LottieValue scale(Offset factors) => scaleXY(factors.dx, factors.dy);
 }
 
 final _jsonBytesCodec = json.fuse(utf8);
@@ -77,47 +93,54 @@ class FastLottieComposition {
     Uint8List? sourceBytes,
   }) {
     final compiler = RasterScene.compile(owned, options);
-    return FastLottieComposition._(
-      compiler.width,
-      compiler.height,
-      compiler.start,
-      compiler.end,
-      compiler.fps,
-      compiler,
-      options,
-      compiler.isStatic,
-      sourceBytes,
-    );
+    return FastLottieComposition._fromScene(compiler, sourceBytes);
   }
 
-  /// Decodes JSON or gzip/TGS bytes and compiles synchronously.
+  /// Decodes JSON, gzip/TGS or dotLottie bytes and compiles synchronously.
   /// Use [fromBytesAsync] to move native compilation off the UI isolate.
   factory FastLottieComposition.fromBytes(
     List<int> bytes, {
     FastLottieOptions options = const FastLottieOptions(),
   }) {
-    final utf8Bytes = decodeLottieBytes(bytes);
-    final source = kIsWeb
-        ? (identical(utf8Bytes, bytes)
-              ? Uint8List.fromList(utf8Bytes)
-              : utf8Bytes)
-        : null;
-    final compiler = RasterScene.compileBytes(utf8Bytes, options);
-    return FastLottieComposition._(
-      compiler.width,
-      compiler.height,
-      compiler.start,
-      compiler.end,
-      compiler.fps,
-      compiler,
-      options,
-      compiler.isStatic,
-      source,
+    final scene = RasterScene.fromBytes(
+      bytes,
+      options: options,
+      retainWorkerSource: kIsWeb,
     );
+    return FastLottieComposition._fromScene(scene, scene.workerSource);
   }
 
-  /// Decode gzip/TGS, parse UTF-8 JSON and compile the model off the UI isolate
-  /// using a reusable persistent compile worker pool.
+  factory FastLottieComposition._fromScene(
+    RasterScene scene,
+    Uint8List? source,
+  ) => FastLottieComposition._(
+    scene.width,
+    scene.height,
+    scene.start,
+    scene.end,
+    scene.fps,
+    scene,
+    scene.options,
+    scene.isStatic,
+    source,
+  );
+
+  /// Applies a complete style without reloading or recompiling the animation.
+  ///
+  /// Pass no argument to reset to the initial theme and authored values.
+  FastLottieComposition withStyle([
+    FastLottieStyle style = FastLottieStyle.empty,
+  ]) => restyled(options.withStyle(style));
+
+  /// Discover named targets when compiled with indexProperties.
+  Iterable<LottieBinding> get bindings => _template.bindings;
+
+  /// Whether both compositions use the same compiled animation.
+  bool sharesAnimationWith(FastLottieComposition other) =>
+      _template.sharesAnimationWith(other._template);
+
+  /// Decodes the source and compiles JSON using a persistent pool on native.
+  /// Web compilation runs inline.
   ///
   /// Set [prepareForVector] true to eagerly pre-fork the first Tier-C vector
   /// scene on the compile worker; default `false` avoids wasted forks when
@@ -154,7 +177,7 @@ class FastLottieComposition {
     _network.defaultMaximumNetworkDiskBytes = value;
   }
 
-  /// Fetches raw JSON or TGS bytes over HTTP(S) or from the disk cache.
+  /// Fetches raw JSON, TGS or dotLottie bytes over HTTP(S) or from the disk cache.
   static Future<FastLottieNetworkFetchResult> fetchNetworkBytes(
     Uri uri, {
     Map<String, String>? headers,
@@ -175,7 +198,7 @@ class FastLottieComposition {
   static Future<void> clearNetworkDiskCache(String directoryPath) =>
       _network.clearNetworkDiskCache(directoryPath);
 
-  /// Downloads and compiles a remote Lottie or TGS composition.
+  /// Downloads and compiles a remote Lottie, TGS or dotLottie composition.
   static Future<FastLottieComposition> loadNetwork(
     Uri uri, {
     Map<String, String>? headers,
@@ -211,7 +234,7 @@ class FastLottieComposition {
   /// Authored frames per second.
   final double frameRate;
 
-  /// Options used when compiling this composition.
+  /// Animation, compiler settings and current style.
   final FastLottieOptions options;
 
   /// Read-only diagnostics for data omitted during lenient compilation.
@@ -226,7 +249,7 @@ class FastLottieComposition {
   // Ordinary vector draws can look up one source sample on the template.
   late final _FrameSlots _frameSlots = _FrameSlots(this);
   // The compiler can normalize the JSON it consumes. Keep the original input
-  // for independent compilation in a Web Worker, compressed for TGS files.
+  // for independent compilation in a Web Worker as decoded UTF-8 JSON.
   final Uint8List? _workerSource;
 
   String? _contentKey;
@@ -306,6 +329,12 @@ final class _FrameSlots {
 
 // The player and worker pool use distinct scene ownership paths.
 extension CompositionPlayback on FastLottieComposition {
+  FastLottieComposition restyled(FastLottieOptions next) {
+    if (options.style == next.style) return this;
+    final scene = _template.styledTemplate(next.style);
+    return FastLottieComposition._fromScene(scene, _workerSource);
+  }
+
   RasterScene get sceneTemplate => _template;
   // Playback clamps before quantizing. A 10.5-frame span ends at 9.5,
   // so only integer samples 0 through 9 can be displayed.

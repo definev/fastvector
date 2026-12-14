@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:fastlottie_core/cache.dart' show formatBitstreamEntryKey;
 import 'package:fastlottie_core/fastlottie_core.dart';
+import 'package:fastlottie_core/playback.dart';
 import 'package:fastlottie_core/workers.dart' show isFlutterTestEnvironment;
 import 'package:fastvector/kernels.dart' show fastlottieTelemetryEnabled;
 import 'package:fastvector_flutter/fastvector_flutter.dart';
@@ -747,9 +748,13 @@ class FastLottiePlayer extends ChangeNotifier {
       canvas.drawPicture(picture);
     } else {
       _misses++;
+      // Only a transferred player already owns a scene before its first
+      // private miss. Wait one draw before recording a possibly transient
+      // style. Shared preset caches have already been handled above.
       if (useFrameRate &&
           shared == null &&
           cache.maximumFrames > 0 &&
+          (_misses != 1 || _sceneState == null) &&
           _scene.commands <= cache.maximumCommands) {
         final recorder = ui.PictureRecorder();
         _scene.draw(FlutterVectorCanvas(Canvas(recorder)), frame);
@@ -895,8 +900,33 @@ class FastLottiePlayer extends ChangeNotifier {
   }
 }
 
-// Widget repaint filtering and drawing must use the same sample.
 extension PlaybackSampling on FastLottiePlayer {
+  // Move only the private vector scene. Pictures, warm-up requests and
+  // shared cache leases stay with the old player until it is disposed.
+  bool inheritVectorScene(FastLottiePlayer previous) {
+    final scene = previous._sceneState;
+    if (scene == null ||
+        mode is! _VectorRenderMode ||
+        previous.mode is! _VectorRenderMode ||
+        _sceneState != null) {
+      return false;
+    }
+    final reused = composition.sceneTemplate.reuseVectorFork(scene);
+    if (reused == null) return false;
+    previous._sceneState = null;
+    _sceneState = reused;
+    if (previous._layoutDestinationSize != null) {
+      _layoutDestinationSize = previous._layoutDestinationSize;
+      _layoutFit = previous._layoutFit;
+      _layoutAlignment = previous._layoutAlignment;
+      _layoutFitted = previous._layoutFitted;
+      _layoutSource = previous._layoutSource;
+      _layoutTargetLocal = previous._layoutTargetLocal;
+    }
+    return true;
+  }
+
+  // Widget repaint filtering and drawing must use the same sample.
   double sampleForRepaint(double progress, bool useFrameRate) =>
       _relativeSample(progress, useFrameRate);
 }
