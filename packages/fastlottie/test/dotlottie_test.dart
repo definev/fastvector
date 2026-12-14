@@ -250,6 +250,32 @@ void main() {
     },
   );
 
+  test('private vector cache waits one draw after each transfer', () async {
+    final base = FastLottieComposition.fromBytes(_themedBundle());
+    var current = base;
+    var player = FastLottiePlayer(base);
+    addTearDown(() => player.dispose());
+    await _pixels(player);
+    expect(player.cachedFrames, 1);
+    for (final rgb in [0x123456, 0xabcdef, 0xff0000]) {
+      current = current.withStyle(
+        FastLottieStyle(values: [LottieTarget.slot('primary').rgb(rgb)]),
+      );
+      final next = FastLottiePlayer(current)..inheritVectorScene(player);
+      player.dispose();
+      player = next;
+      expect(await _pixels(player), await _draw(current));
+      expect(player.cachedFrames, 0);
+      expect(player.cacheMisses, 1);
+    }
+    final cached = await _pixels(player);
+    expect(player.cachedFrames, 1);
+    expect(await _pixels(player), cached);
+    expect(player.cacheHits, 1);
+    player.clearCache();
+    expect(player.cachedFrames, 0);
+  });
+
   test(
     'root layer opacity and scale transfer private geometry across resets',
     () async {
