@@ -6,10 +6,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 const suite = process.argv[3] ?? 'all';
 if (
   !process.argv[2] ||
-  !['all', 'smoke', 'timing', 'memory', 'continuous', 'control', 'stages', 'vector'].includes(suite)
+  !['all', 'smoke', 'timing', 'memory', 'continuous', 'control', 'stages', 'vector', 'properties', 'stress', 'stress-control', 'properties-raster', 'soak'].includes(suite)
 ) {
   throw Error(
-    'Usage: node benchmark/style.mjs <VM service URI> [all|smoke|timing|memory|continuous|control|stages|vector]',
+    'Usage: node benchmark/style.mjs <VM service URI> [all|smoke|timing|memory|continuous|control|stages|vector|properties|stress|stress-control|properties-raster|soak]',
   );
 }
 const url = new URL(process.argv[2]);
@@ -54,8 +54,9 @@ const log = (record) => console.log(JSON.stringify(record));
 const { isolates } = await rpc('getVM');
 const isolateId = isolates.find((i) => i.name === 'main')?.id ?? isolates[0].id;
 const bench = (args) => rpc('ext.fastlottie.bench', { isolateId, ...args });
-const info = await bench({ action: 'info' });
-log({ info });
+const properties = ['properties', 'stress', 'stress-control', 'properties-raster', 'soak'].includes(suite);
+const info = await bench({ action: properties ? 'propertiesInfo' : 'info' });
+log({ info, suite });
 if (!info.profile) throw Error('Run with --profile');
 async function memory() {
   const { memoryUsage, members } = await rpc('getAllocationProfile', {
@@ -73,6 +74,9 @@ async function memory() {
         '_Compiler',
         'Track',
         '_ColorSlot',
+        '_PropertyIndex',
+        'LottieValue',
+        'FastLottieStyle',
         '_RasterEntry',
       ].includes(name)
     ) {
@@ -87,24 +91,52 @@ async function memory() {
     ...(await bench({ action: 'memory' })),
   };
 }
-async function run(method, slots, frames, source = 0, mode = 'vector') {
+async function run(method, slots, frames, source = 0, mode = 'vector', extra = {}) {
   const test = {
     method,
     slots: String(slots),
     frames: String(frames),
     source: String(source),
     mode,
+    ...extra,
   };
   const result = await bench(test);
   log({ test, ...result, postGC: await memory() });
   if (result.timings !== frames || result.uniqueIds !== frames)
     throw Error('Incomplete frame timing sample');
+  if (method === 'properties') {
+    const idle = ['none', 'indexed'].includes(extra.change);
+    if (result.accepted !== (idle ? 0 : frames))
+      throw Error('Unexpected number of applied styles');
+    const index = !['none', 'color'].includes(extra.change);
+    if ((result.bindings > 0) !== index)
+      throw Error('Unexpected property index');
+  }
 }
 async function clear() {
   await bench({ action: 'clear' });
   log({ cleared: await memory() });
 }
 await clear();
+if (properties) {
+  const source = suite.startsWith('stress') ? 1 : 0;
+  const mode = suite === 'properties-raster' ? 'raster' : 'vector';
+  const variants = ['none', 'indexed', 'color', 'opacity', 'scale', 'combined'];
+  const order = suite === 'stress-control' ? ['none'] :
+    suite === 'soak' ? ['none', 'combined'] :
+    mode === 'raster' ? variants.filter(v => v !== 'indexed') : variants;
+  const frames = suite === 'soak' ? 3600 : 900;
+  for (const change of order) {
+    const play = (ticks, phase) =>
+      run('properties', 0, ticks, source, mode, { change, phase });
+    await play(120, 'warmup');
+    await play(frames, 'measure');
+    if (suite !== 'soak') await play(frames, 'repeat');
+    await delay(1000);
+    log({ change, idle: await memory() });
+    await clear();
+  }
+}
 if (suite === 'stages') {
   for (const source of ['0', '1']) {
     log({ source, stagesUs: await bench({ action: 'stages', source }) });
