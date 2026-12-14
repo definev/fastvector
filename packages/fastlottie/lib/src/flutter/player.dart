@@ -305,10 +305,7 @@ class FastLottiePlayer extends ChangeNotifier {
   @visibleForTesting
   /// Whether this player has constructed its mutable vector scene.
   bool get debugHasScene => _sceneState != null;
-  // Defer the first private recording on transfer without adding per-player
-  // state. Null means the cache has not been allocated yet.
-  static const Map<double, ui.Picture> _deferRecording = {};
-  Map<double, ui.Picture>? _pictures;
+  final _pictures = <double, ui.Picture>{};
   bool _disposed = false;
 
   /// Whether this player has been disposed.
@@ -470,7 +467,10 @@ class FastLottiePlayer extends ChangeNotifier {
       // Fractional DPR/size can leave a padded final pixel; don't stretch it.
       _rasterSize = contentSize;
       images.clear();
-      _clearPictures();
+      for (final picture in _pictures.values) {
+        picture.dispose();
+      }
+      _pictures.clear();
       _sceneState = null;
       if (!_disposed) {
         notifyListeners();
@@ -483,19 +483,8 @@ class FastLottiePlayer extends ChangeNotifier {
     }
   }
 
-  void _clearPictures() {
-    final pictures = _pictures;
-    if (pictures != null) {
-      for (final picture in pictures.values) {
-        picture.dispose();
-      }
-    }
-    _pictures = null;
-  }
-
   /// Number of retained vector pictures.
-  int get cachedFrames =>
-      _pictureEntry?.pictures.length ?? _pictures?.length ?? 0;
+  int get cachedFrames => _pictureEntry?.pictures.length ?? _pictures.length;
 
   /// Cumulative hits in this player's picture or prepared raster cache.
   int get cacheHits => _hits;
@@ -752,33 +741,28 @@ class FastLottiePlayer extends ChangeNotifier {
       canvas.restore();
       return;
     }
-    final pictures = _pictures;
-    if (identical(pictures, _deferRecording)) {
-      _pictures = null;
-      _misses++;
-      _scene.draw(FlutterVectorCanvas(canvas), frame);
-      canvas.restore();
-      return;
-    }
-    var picture = pictures?.remove(key);
+    var picture = _pictures.remove(key);
     if (picture != null) {
       _hits++;
-      pictures![key] = picture;
+      _pictures[key] = picture;
       canvas.drawPicture(picture);
     } else {
       _misses++;
+      // Only a transferred player already owns a scene before its first
+      // private miss. Wait one draw before recording a possibly transient
+      // style. Shared preset caches have already been handled above.
       if (useFrameRate &&
           shared == null &&
           cache.maximumFrames > 0 &&
+          (_misses != 1 || _sceneState == null) &&
           _scene.commands <= cache.maximumCommands) {
         final recorder = ui.PictureRecorder();
         _scene.draw(FlutterVectorCanvas(Canvas(recorder)), frame);
         picture = recorder.endRecording();
-        final targetCache = _pictures ??= <double, ui.Picture>{};
-        targetCache[key] = picture;
-        while (targetCache.length > cache.maximumFrames ||
+        _pictures[key] = picture;
+        while (_pictures.length > cache.maximumFrames ||
             estimatedCachedCommands > cache.maximumCommands) {
-          targetCache.remove(targetCache.keys.first)!.dispose();
+          _pictures.remove(_pictures.keys.first)!.dispose();
         }
         canvas.drawPicture(picture);
       } else {
@@ -889,7 +873,10 @@ class FastLottiePlayer extends ChangeNotifier {
     _rasterSize = null;
     _layoutDestinationSize = null;
     _layoutPixels = null;
-    _clearPictures();
+    for (final picture in _pictures.values) {
+      picture.dispose();
+    }
+    _pictures.clear();
     _sceneState?.dispose();
     _sceneState = null;
   }
@@ -928,11 +915,6 @@ extension PlaybackSampling on FastLottiePlayer {
     if (reused == null) return false;
     previous._sceneState = null;
     _sceneState = reused;
-    // Shared caches can already have a hit for a preset. Only defer the
-    // private cache, whose first picture would be thrown away on the next edit.
-    if (pictureCache == null && cache.maximumFrames > 0 && _pictures == null) {
-      _pictures = FastLottiePlayer._deferRecording;
-    }
     if (previous._layoutDestinationSize != null) {
       _layoutDestinationSize = previous._layoutDestinationSize;
       _layoutFit = previous._layoutFit;
