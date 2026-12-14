@@ -1,5 +1,9 @@
 import 'package:meta/meta.dart';
 
+import 'properties.dart';
+
+export 'properties.dart';
+
 /// A feature outside fastlottie's supported subset, with its JSON location.
 ///
 /// {@category User Guide}
@@ -35,13 +39,15 @@ final class FastLottieWarning {
   String toString() => '$message at $jsonPath';
 }
 
-/// Compile-time controls. SIMD is opt-out.
+/// Animation selection, initial style and compilation controls.
 ///
 /// {@category User Guide}
 @immutable
 class FastLottieOptions {
   const FastLottieOptions({
     this.animationId,
+    this.style = FastLottieStyle.empty,
+    this.indexProperties = false,
     this.useSimd = true,
     this.compliance = FastLottieCompliance.strict,
   });
@@ -51,6 +57,25 @@ class FastLottieOptions {
   /// Defaults to the manifest selection or the first animation. Ignored for
   /// JSON and TGS inputs. Unknown IDs throw [ArgumentError] during decoding.
   final String? animationId;
+
+  /// Initial runtime overrides. This snapshot also participates in request coalescing.
+  final FastLottieStyle style;
+
+  /// Keep property names for discovery and future path-based edits.
+  /// Automatically enabled for initial styles requiring the index.
+  final bool indexProperties;
+  bool get needsIndex => indexProperties || style.needsIndex;
+
+  /// Keep indexing enabled once requested so a reset remains editable.
+  FastLottieOptions withStyle(FastLottieStyle next) => style == next
+      ? this
+      : FastLottieOptions(
+          animationId: animationId,
+          style: next,
+          indexProperties: needsIndex,
+          useSimd: useSimd,
+          compliance: compliance,
+        );
 
   /// Whether to use supported SIMD optimizations.
   final bool useSimd;
@@ -64,10 +89,18 @@ class FastLottieOptions {
       other is FastLottieOptions &&
           other.runtimeType == runtimeType &&
           other.animationId == animationId &&
+          other.style == style &&
+          other.indexProperties == indexProperties &&
           other.useSimd == useSimd &&
           other.compliance == compliance;
 
   @override
-  int get hashCode =>
-      Object.hash(runtimeType, animationId, useSimd, compliance);
+  int get hashCode => Object.hash(
+    runtimeType,
+    animationId,
+    style,
+    indexProperties,
+    useSimd,
+    compliance,
+  );
 }

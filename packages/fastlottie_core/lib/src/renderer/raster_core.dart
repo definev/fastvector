@@ -12,6 +12,7 @@ import 'package:fastvector/fastvector.dart'
 import 'package:fastvector/kernels.dart';
 
 import '../../decoding.dart';
+import '../dotlottie/decoder.dart';
 import '../network/network_loader.dart';
 import '../platform/compile_pool_stub.dart'
     if (dart.library.io) '../platform/compile_pool_io.dart';
@@ -21,6 +22,8 @@ import '../scene/track.dart';
 
 export 'package:fastvector/fastvector.dart' show RasterProfiler;
 
+part '../scene/color_slots.dart';
+part '../scene/property_bindings.dart';
 part '../scene/compiler.dart';
 part '../scene/content_key.dart';
 part '../scene/expressions.dart';
@@ -29,6 +32,7 @@ part '../scene/fork.dart';
 part '../scene/frame_changes.dart';
 part '../scene/gradient.dart';
 part '../scene/path_ops.dart';
+part '../scene/round_corners.dart';
 part '../scene/scene.dart';
 part '../scene/scene_census.dart';
 part '../scene/streaming_compiler.dart';
@@ -68,26 +72,160 @@ const _useNativeBezier =
 const int rasterSemanticsVersion = 5;
 
 final class LottieScene {
-  LottieScene._(this._compiler, [this.warnings = const []]);
+  LottieScene._(
+    this._base, [
+    this.warnings = const [],
+    this._themes,
+    this._theme,
+    Object? identity,
+    this.workerSource,
+    this._colors,
+    FastLottieOptions? styleOptions,
+  ]) : _identity = identity ?? Object(),
+       options = styleOptions ?? _base.options;
+
+  final _ThemeCache? _themes;
+  final _ColorTheme? _theme;
+  final Object _identity;
+
+  /// Selected, unmodified JSON retained only for Flutter browser workers.
+  final Uint8List? workerSource;
+
+  /// Theme properties sent separately from the reusable browser worker source.
+  String? get workerTheme => _theme?.workerProperties;
+
+  /// True for style variants and forks of this compiled animation.
+  bool sharesAnimationWith(LottieScene other) =>
+      identical(_identity, other._identity);
+
+  /// Bindings are available only on scenes compiled with indexing enabled.
+  Iterable<LottieBinding> get bindings => _identity is _PropertyIndex
+      ? _identity._entries.map((e) => e.$2)
+      : const [];
+
+  /// Replaces the complete style. Omit it to restore the initial theme.
+  LottieScene withStyle([FastLottieStyle style = FastLottieStyle.empty]) {
+    final next = options.withStyle(style);
+    if (next == options) return this;
+    return _restyle(next, _themes?.select(next));
+  }
+
+  LottieScene _styledTemplate(FastLottieOptions next) {
+    final theme = _themes?.select(next);
+    if (next.style.needsIndex || options.style.needsIndex) {
+      final index = _identity;
+      if (index is _PropertyIndex && index.supportsLayerEdits(next.style)) {
+        final colors = _colorOverrides(theme, next.style);
+        if (_sameColorTiming(index.template.slotPaints, colors)) {
+          final base = next.style.needsIndex
+              ? index.layerVariant(next)
+              : index.template;
+          return LottieScene._(
+            base,
+            warnings,
+            _themes,
+            theme,
+            index,
+            workerSource,
+            colors,
+            next,
+          );
+        }
+      }
+      return _restyle(next, theme);
+    }
+    final colors = _colorOverrides(theme, next.style);
+    if (_sameColorTiming(_base.slotPaints, colors)) {
+      return LottieScene._(
+        _base,
+        warnings,
+        _themes,
+        theme,
+        _identity,
+        workerSource,
+        colors,
+        next,
+      );
+    }
+    return _restyle(next, theme, colors);
+  }
+
+  LottieScene _restyle(
+    FastLottieOptions next,
+    _ColorTheme? theme, [
+    Map<String, Track>? colors,
+  ]) {
+    if (next.style.needsIndex || options.style.needsIndex) {
+      final index = _identity;
+      if (index is! _PropertyIndex) {
+        throw StateError(
+          'Compile with FastLottieOptions(indexProperties: true) before binding properties',
+        );
+      }
+      return LottieScene._(
+        index.apply(next, theme),
+        warnings,
+        _themes,
+        theme,
+        index,
+        workerSource,
+      );
+    }
+    final fork = _Fork(
+      options: next,
+      overrides: colors ?? _colorOverrides(theme, next.style),
+    );
+    return LottieScene._(
+      fork.scene(_base),
+      warnings,
+      _themes,
+      theme,
+      _identity,
+      workerSource,
+    );
+  }
+
+  /// Drops the theme library before transferring a resolved scene to a worker.
+  LottieScene get workerScene =>
+      _themes == null && _colors == null && _identity is! _PropertyIndex
+      ? this
+      : LottieScene._(_compiler, warnings);
 
   factory LottieScene.compile(
     Map<String, dynamic> document,
     FastLottieOptions options, {
     bool collectWarnings = true,
-  }) {
+  }) => _compile(document, options, collectWarnings, null, null);
+
+  static LottieScene _compile(
+    Map<String, dynamic> document,
+    FastLottieOptions options,
+    bool collectWarnings,
+    _ThemeCache? themes,
+    _ColorTheme? theme,
+  ) {
     final warnings =
         collectWarnings && options.compliance == FastLottieCompliance.lenient
         ? <String, String>{}
         : null;
-    final compiler = _Compiler(options)..compile(document, warnings: warnings);
+    final index = options.needsIndex ? _PropertyIndex() : null;
+    final compiler = _Compiler(options, _colorOverrides(theme, options.style))
+      ..compile(document, warnings: warnings, index: index);
+    if (index != null) {
+      index.template = compiler;
+      index._ranges.clear();
+    }
     return LottieScene._(
-      compiler,
+      options.style.needsIndex ? index!.apply(options, theme) : compiler,
       warnings == null || warnings.isEmpty
           ? const []
           : List.unmodifiable([
               for (final entry in warnings.entries)
                 FastLottieWarning(entry.key, entry.value),
             ]),
+      themes,
+      theme,
+      index,
     );
   }
 
@@ -97,24 +235,77 @@ final class LottieScene {
     Uint8List utf8Json,
     FastLottieOptions options, {
     bool collectWarnings = true,
-  }) {
-    final streamed = _tryCompileLottieBytesStreaming(utf8Json, options);
-    if (streamed != null) return streamed;
-    return RasterScene.compile(
-      parseLottieJsonBytes(utf8Json, skipUnusedNames: true),
+  }) => _compileBytes(utf8Json, options, collectWarnings, null, null);
+
+  static LottieScene _compileBytes(
+    Uint8List utf8Json,
+    FastLottieOptions options,
+    bool collectWarnings,
+    _ThemeCache? themes,
+    _ColorTheme? theme,
+  ) {
+    final streamed = options.needsIndex
+        ? null
+        : _tryCompileLottieBytesStreaming(utf8Json, options);
+    if (streamed != null) {
+      if (themes == null && theme == null) return streamed;
+      return LottieScene._(streamed._compiler, const [], themes, theme);
+    }
+    return _compile(
+      parseLottieJsonBytes(utf8Json, skipUnusedNames: !options.needsIndex),
       options,
-      collectWarnings: collectWarnings,
+      collectWarnings,
+      themes,
+      theme,
     );
+  }
+
+  /// Resolves a browser registration against an already compiled worker template.
+  static LottieScene forWorker(
+    Uint8List bytes,
+    FastLottieOptions options,
+    String? properties,
+    LottieScene? template,
+  ) {
+    final theme = properties == null
+        ? null
+        : _ColorTheme(jsonDecode(properties) as Map<String, dynamic>, options);
+    return template?._restyle(options, theme) ??
+        _compileBytes(bytes, options, false, null, theme);
   }
 
   /// Decodes JSON, gzip/TGS or dotLottie and compiles the scene for headless use.
   factory LottieScene.fromBytes(
     List<int> bytes, {
     FastLottieOptions options = const FastLottieOptions(),
-  }) => LottieScene.compileBytes(
-    decodeLottieBytes(bytes, animationId: options.animationId),
-    options,
-  );
+    bool retainWorkerSource = false,
+  }) {
+    final Uint8List json;
+    _ThemeCache? themes;
+    if (bytes.length >= 2 && bytes[0] == 0x50 && bytes[1] == 0x4b) {
+      final (source, library) = readDotLottieAnimation(
+        bytes,
+        options.animationId,
+        16 * 1024 * 1024,
+        themeId: options.style.themeId,
+      );
+      json = source;
+      themes = _ThemeCache(library);
+    } else {
+      json = decodeLottieBytes(bytes);
+    }
+    final theme = themes?.select(options);
+    final result = _compileBytes(json, options, true, themes, theme);
+    if (!_isWeb || !retainWorkerSource) return result;
+    return LottieScene._(
+      result._compiler,
+      result.warnings,
+      themes,
+      theme,
+      result._identity,
+      identical(json, bytes) ? Uint8List.fromList(json) : json,
+    );
+  }
 
   /// Compiles JSON, TGS or dotLottie bytes on the native compile pool when available.
   static Future<LottieScene> fromBytesAsync(
@@ -134,19 +325,31 @@ final class LottieScene {
     bool prepareForVector,
   ) => LottieScene.fromBytes(bytes, options: options);
 
-  final _Compiler _compiler;
+  // A variant retains one template, never a chain of earlier variants.
+  // Software rendering, workers and content hashing need resolved paints.
+  // Vector forks can apply the overrides while copying the template once.
+  final _Compiler _base;
+  final Map<String, Track>? _colors;
+  _Compiler? _resolved;
+  _Compiler get _compiler => _colors == null
+      ? _base
+      : _resolved ??= _Fork(options: options, overrides: _colors).scene(_base);
+
   final List<FastLottieWarning> warnings;
-  double get width => _compiler.width;
-  double get height => _compiler.height;
-  double get start => _compiler.start;
-  double get end => _compiler.end;
-  double get fps => _compiler.fps;
-  int get commands => _compiler.commands;
-  FastLottieOptions get options => _compiler.options;
-  bool get isStatic => _compiler.isStatic;
-  bool get hasCanonicalSourceFrames => _compiler.hasCanonicalSourceFrames;
+  double get width => _base.width;
+  double get height => _base.height;
+  double get start => _base.start;
+  double get end => _base.end;
+  double get fps => _base.fps;
+  int get commands => _base.commands;
+  final FastLottieOptions options;
+
+  /// Whether a browser worker must understand slots or vector modifiers.
+  bool get needsVectorWorker => _base.needsVectorWorker || options.needsIndex;
+  bool get isStatic => _base.isStatic;
+  bool get hasCanonicalSourceFrames => _base.hasCanonicalSourceFrames;
   int canonicalSourceFrame(int index, int sourceTotalFrames) =>
-      _compiler.canonicalSourceFrame(index, sourceTotalFrames);
+      _base.canonicalSourceFrame(index, sourceTotalFrames);
   String get contentKey {
     final key = _computeCompositionContentKey(_compiler);
     // Device-space flattening can alter edge pixels, so it uses a separate
@@ -154,9 +357,21 @@ final class LottieScene {
     return defaultFuseFillTransforms ? '${key}_fused1' : key;
   }
 
-  LottieScene fork({bool warm = false}) =>
-      LottieScene._(_Fork(warm: warm).scene(_compiler), warnings);
+  LottieScene fork({bool warm = false}) => LottieScene._(
+    // Cache admission may already have resolved the paints for contentKey.
+    _Fork(
+      warm: warm,
+      options: options,
+      overrides: _resolved == null ? _colors : null,
+    ).scene(_resolved ?? _base),
+    warnings,
+    _themes,
+    _theme,
+    _identity,
+    workerSource,
+  ).._isPlaybackFork = true;
 
+  bool _isPlaybackFork = false;
   VectorPathFactory? _primaryPathFactory;
   Map<VectorPathFactory, _Compiler>? _alternateVectorCompilers;
 
@@ -174,7 +389,7 @@ final class LottieScene {
   }
 
   void dispose() {
-    _compiler.dispose();
+    (_resolved ?? _base).dispose();
     final alternates = _alternateVectorCompilers;
     if (alternates != null) {
       for (final compiler in alternates.values) {
@@ -183,6 +398,63 @@ final class LottieScene {
       alternates.clear();
     }
     _primaryPathFactory = null;
+  }
+}
+
+/// Integration for immutable Flutter templates and their exclusive vector forks.
+/// Kept out of the headless scene API.
+extension VectorPlayback on LottieScene {
+  /// May reuse timing and geometry from an undrawn composition template.
+  LottieScene styledTemplate([FastLottieStyle style = FastLottieStyle.empty]) =>
+      _styledTemplate(options.withStyle(style));
+
+  /// Transfers private paths and paints. Layer edits rebuild root transforms
+  /// and flat draw commands. The caller relinquishes [previous]
+  /// on success. Never pass a template or a software session here.
+  LottieScene? reuseVectorFork(LottieScene previous) {
+    if (!sharesAnimationWith(previous) ||
+        !previous._isPlaybackFork ||
+        previous._alternateVectorCompilers != null ||
+        identical(previous._base, _base)) {
+      return null;
+    }
+    var playback = previous._base;
+    if (options.style.needsIndex || previous.options.style.needsIndex) {
+      final index = _identity;
+      if (index is! _PropertyIndex ||
+          !index.supportsLayerEdits(previous.options.style) ||
+          // _styledTemplate only sets _colors on validated layer variants.
+          (_colors == null && !index.supportsLayerEdits(options.style))) {
+        return null;
+      }
+      final fork = _Fork();
+      playback = _copyLayers(playback, options, (layer) {
+        final target = _base.layers[layer.index];
+        return fork.transform(target.transform, target);
+      });
+    }
+    final colors = _colors ?? _colorOverrides(_theme, options.style);
+    final paints = previous._base.slotPaints;
+    if (!_sameColorTiming(paints, colors)) return null;
+    for (final paint in paints) {
+      // Animated tracks already have the correct keys and a private cursor.
+      if (paint.color.isStatic) {
+        paint.color = paint.colorSlot!.resolve(colors, paint.color);
+      }
+    }
+    previous._isPlaybackFork = false;
+    return LottieScene._(
+        playback,
+        warnings,
+        _themes,
+        _theme,
+        _identity,
+        workerSource,
+        null,
+        options,
+      )
+      .._isPlaybackFork = true
+      .._primaryPathFactory = previous._primaryPathFactory;
   }
 }
 

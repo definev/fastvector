@@ -168,6 +168,10 @@ final class _ContentKeyHasher {
   void _mixSource(_PathSource s) {
     if (s is _Shape) {
       _mixSource(s.content);
+    } else if (s is _RoundedGeometry) {
+      _mixInt(10);
+      _mixTrack(s.radius);
+      _mixSource(s.input);
     } else if (s is _BezierGeometry) {
       _mixInt(s.closed ? 1 : 2);
       _mixInt(s.reverse ? 1 : 0);

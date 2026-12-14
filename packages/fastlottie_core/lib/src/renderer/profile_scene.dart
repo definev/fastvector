@@ -74,7 +74,9 @@ void _classifyPrimitives(
     while (cur is _Shape) {
       cur = cur.content;
     }
-    if (cur is _BezierGeometry) {
+    if (cur is _RoundedGeometry) {
+      visit(cur.input);
+    } else if (cur is _BezierGeometry) {
       profiler.primBezier++;
     } else if (cur is _Primitive) {
       if (cur.ellipse) {

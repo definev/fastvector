@@ -145,6 +145,11 @@ final class RasterWorkerPool<T> {
   final _handles = <WorkerHandle>[];
   final _subs = <StreamSubscription<Object?>>[];
   final _failedShards = <int>{};
+  // Each browser worker retains one recent vector template. Use source
+  // identity, since visually identical animations can have different sids.
+  final _sourceIds = Expando<int>();
+  final _lastSource = <int, int>{};
+  int _nextSourceId = 1;
   final _registeredScenes = <Set<String>>[];
   final _workerRamBytes = <int>[];
   final _workerRamLimits = <int>[];
@@ -363,6 +368,7 @@ final class RasterWorkerPool<T> {
     unawaited(_subs[shard].cancel());
     failed.dispose();
     _registeredScenes[shard].clear();
+    _lastSource.remove(shard);
     _compressedRamBytes -= _workerRamBytes[shard];
     _workerRamBytes[shard] = 0;
     if (browserFallback) {
@@ -410,17 +416,28 @@ final class RasterWorkerPool<T> {
           'Browser raster worker requires composition source bytes',
         );
       }
+      final vector = request.scene.needsVectorWorker;
+      final sourceId = vector ? (_sourceIds[bytes] ??= _nextSourceId++) : null;
+      final reuse =
+          sourceId != null &&
+          _lastSource[request.shard] == sourceId &&
+          !request.retried;
       handle.send((
         opRegisterScene,
         contentKey: request.contentKey,
-        bytes: bytes,
+        bytes: reuse ? Uint8List(0) : bytes,
+        sourceId: sourceId,
+        theme: request.scene.workerTheme,
         options: request.scene.options,
       ));
+      if (sourceId != null) _lastSource[request.shard] = sourceId;
     } else {
       handle.send((
         opRegisterScene,
         contentKey: request.contentKey,
-        scene: isIsolatePoolSupported ? request.scene : request.scene.fork(),
+        scene: isIsolatePoolSupported
+            ? request.scene.workerScene
+            : request.scene.workerScene.fork(),
       ));
     }
     final scenes = _registeredScenes[request.shard];
@@ -1014,6 +1031,7 @@ final class RasterWorkerPool<T> {
     for (var i = 0; i < _handles.length; i++) {
       _handles[i].send(const (opClearMem,));
       _registeredScenes[i].clear();
+      _lastSource.remove(i);
       _workerRamBytes[i] = 0;
     }
     _compressedRamBytes = 0;
@@ -1047,6 +1065,7 @@ final class RasterWorkerPool<T> {
     }
     _handles.clear();
     _registeredScenes.clear();
+    _lastSource.clear();
     _workerRamBytes.clear();
     _workerRamLimits.clear();
     _shardInFlight.clear();

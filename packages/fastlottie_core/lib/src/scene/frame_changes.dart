@@ -245,6 +245,9 @@ final class _SampleClock {
         for (final input in trim.inputs) {
           source(input, lo, hi);
         }
+      case _RoundedGeometry():
+        track(s.radius, lo, hi);
+        source(s.input, lo, hi);
       case _BezierGeometry():
         track(s.track, lo, hi);
       case _Primitive():
