@@ -305,7 +305,10 @@ class FastLottiePlayer extends ChangeNotifier {
   @visibleForTesting
   /// Whether this player has constructed its mutable vector scene.
   bool get debugHasScene => _sceneState != null;
-  final _pictures = <double, ui.Picture>{};
+  // Defer the first private recording on transfer without adding per-player
+  // state. Null means the cache has not been allocated yet.
+  static const Map<double, ui.Picture> _deferRecording = {};
+  Map<double, ui.Picture>? _pictures;
   bool _disposed = false;
 
   /// Whether this player has been disposed.
@@ -467,10 +470,7 @@ class FastLottiePlayer extends ChangeNotifier {
       // Fractional DPR/size can leave a padded final pixel; don't stretch it.
       _rasterSize = contentSize;
       images.clear();
-      for (final picture in _pictures.values) {
-        picture.dispose();
-      }
-      _pictures.clear();
+      _clearPictures();
       _sceneState = null;
       if (!_disposed) {
         notifyListeners();
@@ -483,8 +483,19 @@ class FastLottiePlayer extends ChangeNotifier {
     }
   }
 
+  void _clearPictures() {
+    final pictures = _pictures;
+    if (pictures != null) {
+      for (final picture in pictures.values) {
+        picture.dispose();
+      }
+    }
+    _pictures = null;
+  }
+
   /// Number of retained vector pictures.
-  int get cachedFrames => _pictureEntry?.pictures.length ?? _pictures.length;
+  int get cachedFrames =>
+      _pictureEntry?.pictures.length ?? _pictures?.length ?? 0;
 
   /// Cumulative hits in this player's picture or prepared raster cache.
   int get cacheHits => _hits;
@@ -741,10 +752,18 @@ class FastLottiePlayer extends ChangeNotifier {
       canvas.restore();
       return;
     }
-    var picture = _pictures.remove(key);
+    final pictures = _pictures;
+    if (identical(pictures, _deferRecording)) {
+      _pictures = null;
+      _misses++;
+      _scene.draw(FlutterVectorCanvas(canvas), frame);
+      canvas.restore();
+      return;
+    }
+    var picture = pictures?.remove(key);
     if (picture != null) {
       _hits++;
-      _pictures[key] = picture;
+      pictures![key] = picture;
       canvas.drawPicture(picture);
     } else {
       _misses++;
@@ -755,10 +774,11 @@ class FastLottiePlayer extends ChangeNotifier {
         final recorder = ui.PictureRecorder();
         _scene.draw(FlutterVectorCanvas(Canvas(recorder)), frame);
         picture = recorder.endRecording();
-        _pictures[key] = picture;
-        while (_pictures.length > cache.maximumFrames ||
+        final targetCache = _pictures ??= <double, ui.Picture>{};
+        targetCache[key] = picture;
+        while (targetCache.length > cache.maximumFrames ||
             estimatedCachedCommands > cache.maximumCommands) {
-          _pictures.remove(_pictures.keys.first)!.dispose();
+          targetCache.remove(targetCache.keys.first)!.dispose();
         }
         canvas.drawPicture(picture);
       } else {
@@ -869,10 +889,7 @@ class FastLottiePlayer extends ChangeNotifier {
     _rasterSize = null;
     _layoutDestinationSize = null;
     _layoutPixels = null;
-    for (final picture in _pictures.values) {
-      picture.dispose();
-    }
-    _pictures.clear();
+    _clearPictures();
     _sceneState?.dispose();
     _sceneState = null;
   }
@@ -899,18 +916,32 @@ class FastLottiePlayer extends ChangeNotifier {
 extension PlaybackSampling on FastLottiePlayer {
   // Move only the private vector scene. Pictures, warm-up requests and
   // shared cache leases stay with the old player until it is disposed.
-  void inheritVectorScene(FastLottiePlayer previous) {
+  bool inheritVectorScene(FastLottiePlayer previous) {
     final scene = previous._sceneState;
     if (scene == null ||
         mode is! _VectorRenderMode ||
         previous.mode is! _VectorRenderMode ||
         _sceneState != null) {
-      return;
+      return false;
     }
     final reused = composition.sceneTemplate.reuseVectorFork(scene);
-    if (reused == null) return;
+    if (reused == null) return false;
     previous._sceneState = null;
     _sceneState = reused;
+    // Shared caches can already have a hit for a preset. Only defer the
+    // private cache, whose first picture would be thrown away on the next edit.
+    if (pictureCache == null && cache.maximumFrames > 0 && _pictures == null) {
+      _pictures = FastLottiePlayer._deferRecording;
+    }
+    if (previous._layoutDestinationSize != null) {
+      _layoutDestinationSize = previous._layoutDestinationSize;
+      _layoutFit = previous._layoutFit;
+      _layoutAlignment = previous._layoutAlignment;
+      _layoutFitted = previous._layoutFitted;
+      _layoutSource = previous._layoutSource;
+      _layoutTargetLocal = previous._layoutTargetLocal;
+    }
+    return true;
   }
 
   // Widget repaint filtering and drawing must use the same sample.

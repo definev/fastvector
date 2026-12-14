@@ -46,7 +46,15 @@ final class _RoundedGeometry extends _Geometry {
       source = _starVertices(shape as _PolyStarGeometry, frame);
     }
     final r = radius.scalar(frame);
-    if (r <= 0 || source.length < 12) return _sample = source;
+    if (r <= 0 || source.length < 12) {
+      // Track.at lends its buffer only until the next sample. A bounds query
+      // can evaluate another frame without going through _vertices.
+      if (shape is _BezierGeometry && !shape.track.isStatic) {
+        _sample = null;
+        return source;
+      }
+      return _sample = source;
+    }
     if (_rounded == null || _rounded!.length < source.length * 2) {
       _rounded = Float32List(source.length * 2);
     }

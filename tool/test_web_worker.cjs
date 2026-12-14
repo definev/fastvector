@@ -204,7 +204,8 @@ async function testVectorRegistration(asset) {
     }
     // An indexed worker must retain its original paths through resets.
     for (const [key, source, opacity] of [
-      ['indexed', bytes, null], ['fade', empty, 0.5], ['restore', empty, null],
+      ['indexed', new Uint8Array(zlib.gzipSync(bytes)), null],
+      ['fade', empty, 0.5], ['restore', empty, null],
     ]) {
       const values = opacity === null ? null : JSON.stringify([
         ['path', ['*'], null, 'opacity', 'replace', [opacity], [], []],

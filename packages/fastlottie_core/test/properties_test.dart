@@ -280,6 +280,25 @@ void main() {
     },
   );
 
+  test('overlapping selectors compose relative rules after replacements', () {
+    final base = load(bytes(named()), indexed);
+    final style = FastLottieStyle(
+      values: [
+        const LottieTarget.all().scaleBy(.2),
+        badge.scaleXY(2, 2),
+        LottieTarget.path(['*']).scaleBy(.5),
+        badge.multiplyOpacity(.8),
+        LottieTarget.path(['*']).multiplyOpacity(.5),
+      ],
+    );
+    final expected = base.withStyle(
+      FastLottieStyle(values: [group.scaleBy(.2), badge.opacity(.4)]),
+    );
+    final edited = base.styledTemplate(style);
+    expect(edited.contentKey, expected.contentKey);
+    expect(pixel(edited), pixel(expected));
+  });
+
   test('gradient overrides keep stop offsets and alpha', () {
     Map<String, dynamic> gradient(List<int> rgb) => {
       'ty': 'gf',
