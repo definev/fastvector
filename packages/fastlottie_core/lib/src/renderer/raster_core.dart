@@ -118,7 +118,7 @@ final class LottieScene {
         final colors = _colorOverrides(theme, next.style);
         if (_sameColorTiming(index.template.slotPaints, colors)) {
           final base = next.style.needsIndex
-              ? index.layerVariant(next, theme)
+              ? index.layerVariant(next)
               : index.template;
           return LottieScene._(
             base,
@@ -287,6 +287,7 @@ final class LottieScene {
         bytes,
         options.animationId,
         16 * 1024 * 1024,
+        themeId: options.style.themeId,
       );
       json = source;
       themes = _ThemeCache(library);
@@ -422,7 +423,8 @@ extension VectorPlayback on LottieScene {
       final index = _identity;
       if (index is! _PropertyIndex ||
           !index.supportsLayerEdits(previous.options.style) ||
-          !index.supportsLayerEdits(options.style)) {
+          // _styledTemplate only sets _colors on validated layer variants.
+          (_colors == null && !index.supportsLayerEdits(options.style))) {
         return null;
       }
       final fork = _Fork();

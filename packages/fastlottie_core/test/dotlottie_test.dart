@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:fastlottie_core/fastlottie_core.dart';
+import 'package:fastlottie_core/src/dotlottie/decoder.dart'
+    show readDotLottieAnimation;
 import 'package:test/test.dart';
 
 import 'dotlottie_fixtures.dart';
@@ -73,6 +75,76 @@ void main() {
       );
     });
   }
+
+  test('empty expression metadata does not hide a literal color', () {
+    for (final expression in [null, '', 'value']) {
+      final zip = bundleBytes({
+        'manifest.json': {
+          'version': '2',
+          'animations': [
+            {'id': 'a', 'initialTheme': 'red'},
+          ],
+          'themes': [
+            {'id': 'red'},
+          ],
+        },
+        'a/a.json': raw,
+        't/red.json': {
+          'rules': [
+            {
+              'id': 'ink',
+              'type': 'Color',
+              'expression': expression,
+              'value': [1, 0, 0],
+            },
+          ],
+        },
+      });
+      if (expression == 'value') {
+        expect(
+          () => decodeLottieBytes(zip),
+          throwsA(isA<UnsupportedLottieException>()),
+        );
+      } else {
+        final doc = jsonDecode(utf8.decode(decodeLottieBytes(zip)));
+        expect(doc['slots']['ink']['p']['k'], [1, 0, 0]);
+      }
+    }
+  });
+
+  test('JSON and retained themes share a budget, selected theme first', () {
+    final theme = utf8.encode('{"rules":[]}');
+    final zip = bundleBytes({
+      'manifest.json': {
+        'version': '2',
+        'animations': [
+          {'id': 'a', 'initialTheme': 'second'},
+        ],
+        'themes': [
+          {'id': 'first'},
+          {'id': 'second'},
+        ],
+      },
+      'a/a.json': raw,
+      't/first.json': theme,
+      't/second.json': theme,
+    }, store: true);
+    final limit = raw.length + theme.length;
+    final (_, initial) = readDotLottieAnimation(zip, null, limit);
+    expect(initial.properties('second'), isEmpty);
+    expect(() => initial.properties('first'), throwsFormatException);
+    final (_, explicit) = readDotLottieAnimation(
+      zip,
+      null,
+      limit,
+      themeId: 'first',
+    );
+    expect(explicit.properties('first'), isEmpty);
+    expect(() => explicit.properties('second'), throwsFormatException);
+    final (json, none) = readDotLottieAnimation(zip, null, limit - 1);
+    expect(json, raw);
+    expect(() => none.properties('second'), throwsFormatException);
+  });
 
   test('state machine start requires explicit animation selection', () {
     final bytes = bundleBytes({

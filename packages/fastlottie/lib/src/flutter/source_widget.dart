@@ -275,7 +275,6 @@ class _FastLottieSourceState extends State<_FastLottieSource> {
     if (previous == null ||
         previous.animationId != options.animationId ||
         previous.compliance != options.compliance ||
-        (!previous.needsIndex && options.needsIndex) ||
         previous.useSimd != options.useSimd ||
         !widget._hasSameSource(oldWidget)) {
       _bundle = widget._usesDefaultBundle
@@ -284,7 +283,15 @@ class _FastLottieSourceState extends State<_FastLottieSource> {
       _startLoad();
       return;
     }
-    // Leave an in-flight load alone. Its completion reads the latest style.
+    if (!previous.needsIndex && options.needsIndex) {
+      _startLoad(keepVisible: true);
+      return;
+    }
+    // A visible fallback cannot accept indexed edits. The new load reads
+    // the latest style on completion, including changes during a drag.
+    if (previous.needsIndex && _composition?.options.needsIndex == false) {
+      return;
+    }
     if (_composition != null) {
       _applyStyle(options);
     } else if (_error != null && previous != options) {
@@ -302,11 +309,11 @@ class _FastLottieSourceState extends State<_FastLottieSource> {
     }
   }
 
-  void _startLoad() {
+  void _startLoad({bool keepVisible = false}) {
     _cancelToken?.cancel();
     final token = _cancelToken = FastLottieCancelToken();
     _loadedOptions = null;
-    _composition = null;
+    if (!keepVisible || _error != null) _composition = null;
     _error = null;
     unawaited(
       Future<FastLottieComposition>.sync(() {
@@ -325,10 +332,13 @@ class _FastLottieSourceState extends State<_FastLottieSource> {
           if (!mounted || token.isCancelled) return;
           if (_loadedOptions != null &&
               _loadedOptions != widget._effectiveOptions) {
-            _startLoad();
+            _startLoad(keepVisible: true);
             return;
           }
-          setState(() => _error = error);
+          setState(() {
+            _composition = null;
+            _error = error;
+          });
         },
       ),
     );

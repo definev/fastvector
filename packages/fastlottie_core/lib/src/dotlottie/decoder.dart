@@ -217,7 +217,10 @@ final class _Bundle {
     if (size < 0 || size > limit) {
       throw FormatException('dotLottie entry exceeds decode budget: $name');
     }
-    final file = header.file!;
+    final file = header.file;
+    if (file == null) {
+      throw FormatException('Missing dotLottie local header: $name');
+    }
     final stored = header.compressionMethod == ZipFile.zipCompressionStore;
     if (file.flags & 1 != 0 ||
         file.uncompressedSize != size ||
@@ -311,13 +314,22 @@ final class _ThemeEntry {
 (Uint8List, DotLottieThemes) readDotLottieAnimation(
   List<int> bytes,
   String? animationId,
-  int maximumBytes,
-) {
+  int maximumBytes, {
+  String? themeId,
+}) {
   final (bundle, manifest, id) = _select(bytes, animationId);
   final json = bundle.read('${manifest._directory}/$id.json', maximumBytes);
   final entries = <String, _ThemeEntry>{};
-  var remaining = maximumBytes;
-  for (final theme in manifest.themeIdsFor(id)) {
+  // Bound the selected JSON plus retained compressed themes together.
+  // Reserve space for the requested theme before optional alternatives.
+  var remaining = maximumBytes - json.length;
+  final selected = themeId ?? manifest.initialThemes[id];
+  final compatible = manifest.themeIdsFor(id);
+  for (final theme in [
+    if (selected != null && compatible.contains(selected)) selected,
+    for (final id in compatible)
+      if (id != selected) id,
+  ]) {
     final name = 't/$theme.json';
     try {
       final file = bundle._file(name, 256 * 1024);
@@ -407,7 +419,8 @@ Map<String, dynamic> _themeProperties(
     if (id is! String || id.isEmpty || overrides.containsKey(id)) {
       throw FormatException('Invalid or duplicate $at.id');
     }
-    if (rule['type'] != 'Color' || rule.containsKey('expression')) {
+    final expression = rule['expression'];
+    if (rule['type'] != 'Color' || (expression != null && expression != '')) {
       throw UnsupportedLottieException(
         at,
         'Expected a Color rule without expressions',
