@@ -107,13 +107,16 @@ final class LottieScene {
     );
   }
 
-  /// Decodes JSON or gzip/TGS and compiles the scene for headless use.
+  /// Decodes JSON, gzip/TGS or dotLottie and compiles the scene for headless use.
   factory LottieScene.fromBytes(
     List<int> bytes, {
     FastLottieOptions options = const FastLottieOptions(),
-  }) => LottieScene.compileBytes(decodeLottieBytes(bytes), options);
+  }) => LottieScene.compileBytes(
+    decodeLottieBytes(bytes, animationId: options.animationId),
+    options,
+  );
 
-  /// Compiles JSON or TGS bytes on the native compile pool when available.
+  /// Compiles JSON, TGS or dotLottie bytes on the native compile pool when available.
   static Future<LottieScene> fromBytesAsync(
     List<int> bytes, {
     FastLottieOptions options = const FastLottieOptions(),

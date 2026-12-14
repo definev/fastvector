@@ -7,6 +7,7 @@ import 'package:fastlottie_core/src/network/network_io.dart';
 import 'package:test/test.dart';
 
 import '../../../test/fixture_support.dart' show bytes, fixture;
+import 'dotlottie_fixtures.dart' show twoAnimations;
 
 class _PassthroughHttpOverrides extends HttpOverrides {}
 
@@ -17,6 +18,40 @@ void main() {
     HttpOverrides.global = _PassthroughHttpOverrides();
     addTearDown(() => HttpOverrides.global = previous);
   });
+
+  test(
+    'dotLottie shares raw cache but distinguishes animation choices',
+    () async {
+      final directory = Directory.systemTemp.createTempSync(
+        'fastlottie_bundle_',
+      );
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final bytes = twoAnimations();
+      var hits = 0;
+      server.listen((request) async {
+        hits++;
+        request.response.add(bytes);
+        await request.response.close();
+      });
+      final uri = Uri.parse('http://127.0.0.1:${server.port}/bundle');
+      Future<LottieScene> load(String id) => loader.loadNetwork(
+        uri,
+        sourceCacheDirectory: directory.path,
+        options: FastLottieOptions(animationId: id),
+      );
+      final first = await load('first');
+      addTearDown(first.dispose);
+      final cached = await Future.wait([load('first'), load('second')]);
+      for (final scene in cached) {
+        addTearDown(scene.dispose);
+      }
+      expect(cached.map((scene) => scene.width), [32, 64]);
+      await expectLater(load('missing'), throwsArgumentError);
+      expect(hits, 1);
+    },
+  );
 
   test('rejecting a large response closes only its connection', () async {
     final previous = HttpOverrides.current;

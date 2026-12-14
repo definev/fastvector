@@ -8,4 +8,4 @@ Future<T> runInCompilePool<T>(
   FastLottieOptions options,
   bool prepareForVector,
   T Function(List<int>, FastLottieOptions, bool) compile,
-) => Future<T>.value(compile(bytes, options, prepareForVector));
+) => Future<T>.sync(() => compile(bytes, options, prepareForVector));
