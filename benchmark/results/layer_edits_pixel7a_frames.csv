@@ -1,0 +1,15 @@
+run,change,phase,batch,frames,seconds,flagged,buffer_stuffing,selfjank,late,dropped,missed,shown,gaps,maxGapMs
+repeat,none,measure,2,875,9.999000,1,0,0,1,0,0,875,28,22.320000
+repeat,none,repeat,3,882,10.009000,0,0,0,0,0,0,882,22,22.280000
+repeat,indexed,measure,6,855,9.999000,0,0,0,0,0,0,855,48,22.420000
+repeat,indexed,repeat,7,859,9.999000,0,0,0,0,0,0,859,44,22.260000
+repeat,color,measure,10,900,9.988000,0,0,0,0,0,0,900,2,22.200000
+repeat,color,repeat,11,901,9.989000,0,0,0,0,0,0,901,1,22.180000
+repeat,opacity,measure,14,902,10.000000,0,0,0,0,0,0,902,1,22.010000
+repeat,opacity,repeat,15,902,9.989000,0,0,0,0,0,0,902,0,11.460000
+repeat,scale,measure,18,901,9.989000,195,194,0,1,0,0,901,2,22.180000
+repeat,scale,repeat,19,902,10.001000,0,0,0,0,0,0,902,1,22.220000
+repeat,combined,measure,22,902,9.990000,0,0,0,0,0,0,902,0,11.330000
+repeat,combined,repeat,23,901,9.989000,0,0,0,0,0,0,901,1,22.190000
+soak,none,measure,5,3599,39.933000,0,0,0,0,0,0,3599,4,22.200000
+soak,combined,measure,8,3602,39.929000,292,291,0,1,0,0,3602,2,22.170000
