@@ -6,10 +6,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 const suite = process.argv[3] ?? 'all';
 if (
   !process.argv[2] ||
-  !['all', 'smoke', 'timing', 'memory', 'continuous', 'control', 'stages', 'vector', 'properties', 'stress', 'stress-control', 'properties-raster', 'soak'].includes(suite)
+  !['all', 'smoke', 'timing', 'memory', 'continuous', 'control', 'stages', 'vector', 'properties', 'stress', 'stress-nocache', 'stress-control', 'properties-raster', 'soak'].includes(suite)
 ) {
   throw Error(
-    'Usage: node benchmark/style.mjs <VM service URI> [all|smoke|timing|memory|continuous|control|stages|vector|properties|stress|stress-control|properties-raster|soak]',
+    'Usage: node benchmark/style.mjs <VM service URI> [all|smoke|timing|memory|continuous|control|stages|vector|properties|stress|stress-nocache|stress-control|properties-raster|soak]',
   );
 }
 const url = new URL(process.argv[2]);
@@ -19,9 +19,18 @@ url.protocol = 'ws:';
 if (!url.pathname.endsWith('/ws'))
   url.pathname = url.pathname.replace(/\/?$/, '/ws');
 const socket = new WebSocket(url);
-await once(socket, 'open');
 let serial = 0;
 const pending = new Map();
+function disconnect(error) {
+  for (const request of pending.values()) request.reject(error);
+  pending.clear();
+}
+socket.onclose = ({ code }) => disconnect(Error(`VM service closed (${code})`));
+socket.onerror = () => disconnect(Error('VM service socket failed'));
+await Promise.race([
+  once(socket, 'open'),
+  once(socket, 'close').then(() => { throw Error('VM service closed before opening'); }),
+]);
 socket.onmessage = ({ data }) => {
   const { id, result, error } = JSON.parse(data);
   if (!pending.has(id)) return;
@@ -32,6 +41,7 @@ socket.onmessage = ({ data }) => {
 };
 function rpc(method, params = {}) {
   return new Promise((resolve, reject) => {
+    if (socket.readyState !== WebSocket.OPEN) throw Error('VM service disconnected');
     const id = ++serial;
     const timeout = setTimeout(() => {
       pending.delete(id);
@@ -54,7 +64,7 @@ const log = (record) => console.log(JSON.stringify(record));
 const { isolates } = await rpc('getVM');
 const isolateId = isolates.find((i) => i.name === 'main')?.id ?? isolates[0].id;
 const bench = (args) => rpc('ext.fastlottie.bench', { isolateId, ...args });
-const properties = ['properties', 'stress', 'stress-control', 'properties-raster', 'soak'].includes(suite);
+const properties = ['properties', 'stress', 'stress-nocache', 'stress-control', 'properties-raster', 'soak'].includes(suite);
 const info = await bench({ action: properties ? 'propertiesInfo' : 'info' });
 log({ info, suite });
 if (!info.profile) throw Error('Run with --profile');
@@ -120,7 +130,8 @@ async function clear() {
 await clear();
 if (properties) {
   const source = suite.startsWith('stress') ? 1 : 0;
-  const mode = suite === 'properties-raster' ? 'raster' : 'vector';
+  const mode = suite === 'properties-raster' ? 'raster'
+    : suite === 'stress-nocache' ? 'vector-nocache' : 'vector';
   const variants = ['none', 'indexed', 'color', 'opacity', 'scale', 'combined'];
   const order = suite === 'stress-control' ? ['none'] :
     suite === 'soak' ? ['none', 'combined'] :
@@ -140,6 +151,12 @@ if (properties) {
 if (suite === 'stages') {
   for (const source of ['0', '1']) {
     log({ source, stagesUs: await bench({ action: 'stages', source }) });
+    for (const mode of ['vector', 'vector-nocache']) {
+      for (const change of ['color', 'opacity', 'scale', 'combined']) {
+        const result = await bench({ action: 'stages', source, mode, change });
+        log({ source, mode, change, ...result });
+      }
+    }
   }
 }
 if (suite === 'smoke') {

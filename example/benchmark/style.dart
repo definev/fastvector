@@ -9,6 +9,7 @@ import 'package:archive/archive.dart';
 import 'package:fastlottie/fastlottie.dart';
 import 'package:fastlottie/src/flutter/composition.dart'
     show CompositionPlayback;
+import 'package:fastlottie/src/flutter/player.dart' show PlaybackSampling;
 import 'package:fastlottie_core/fastlottie_core.dart' show runInCompilePool;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
@@ -111,6 +112,10 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
   late final _controller = Animation<double>.fromValueListenable(_progress);
   FastLottieComposition? _current;
   FastLottieRasterCache? _cache;
+  bool _noCache = false;
+  FastLottieRenderMode get _vectorMode => _noCache
+      ? const FastLottieRenderMode.vector(cache: FastLottieCache.none)
+      : const FastLottieRenderMode.vector();
   final _timings = <ui.FrameTiming>[];
   final _clock = Stopwatch()..start();
   late _Method _method;
@@ -184,15 +189,13 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
     return _propertyBase!;
   }
 
-  void _updateProperties(int i) {
-    if (_change == _Change.none || _change == _Change.indexed) return;
-    final start = _clock.elapsedMicroseconds;
+  FastLottieStyle _propertyStyle(int i) {
     // A repeating triangular gesture. Keep consecutive values distinct and
     // the animation visible. RGB remains unique to exercise cache pressure.
     final step = (i + _seed) % 180;
     final t = (step <= 90 ? step : 180 - step) / 90;
     final combined = _change == _Change.combined;
-    final style = FastLottieStyle(
+    return FastLottieStyle(
       values: [
         if (combined || _change == _Change.color)
           _body.rgb(((i + _seed) * 0x9e3779) & 0xffffff),
@@ -201,7 +204,12 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
         if (combined || _change == _Change.scale) _layers.scaleBy(.7 + .3 * t),
       ],
     );
-    final next = _current!.withStyle(style);
+  }
+
+  void _updateProperties(int i) {
+    if (_change == _Change.none || _change == _Change.indexed) return;
+    final start = _clock.elapsedMicroseconds;
+    final next = _current!.withStyle(_propertyStyle(i));
     _latencies[i] = _clock.elapsedMicroseconds - start;
     if (identical(next, _current)) throw StateError('Unchanged style');
     _accepted++;
@@ -304,6 +312,65 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
     return samples.map((k, v) => MapEntry(k, _stats(v)));
   }
 
+  // Exercise the same private scene hand-off as the widget. The second
+  // draw uses the same style and a different sample, after the warm-up draw.
+  Map<String, Object> _transferStages() {
+    var current = _prepareProperties();
+    final samples = <String, List<int>>{
+      for (final name in [
+        'style',
+        'player',
+        'transfer',
+        'dispose',
+        'firstDraw',
+        'nextDraw',
+      ])
+        name: [],
+    };
+    var player = FastLottiePlayer(current, mode: _vectorMode);
+    const rect = ui.Rect.fromLTWH(0, 0, 256, 256);
+    var recorded = 0;
+    try {
+      final warm = ui.PictureRecorder();
+      player.draw(ui.Canvas(warm), rect, 0);
+      warm.endRecording().dispose();
+      for (var i = 0; i < 220; i++) {
+        final recorder = ui.PictureRecorder();
+        final canvas = ui.Canvas(recorder);
+        var last = _clock.elapsedMicroseconds;
+        void mark(String name) {
+          final now = _clock.elapsedMicroseconds;
+          if (i >= 20) samples[name]!.add(now - last);
+          last = now;
+        }
+
+        current = current.withStyle(_propertyStyle(i));
+        mark('style');
+        final previous = player;
+        player = FastLottiePlayer(current, mode: _vectorMode);
+        mark('player');
+        final transferred = player.inheritVectorScene(previous);
+        mark('transfer');
+        previous.dispose();
+        mark('dispose');
+        if (!transferred) throw StateError('Vector scene transfer failed');
+        player.draw(canvas, rect, .25);
+        mark('firstDraw');
+        if (i >= 20) recorded += player.cachedFrames;
+        player.draw(canvas, rect, .5);
+        mark('nextDraw');
+        recorder.endRecording().dispose();
+      }
+      return {
+        'firstDrawPictures': recorded,
+        'samples': samples['firstDraw']!.length,
+        'stagesUs': samples.map((k, v) => MapEntry(k, _stats(v))),
+      };
+    } finally {
+      player.dispose();
+    }
+  }
+
   Map<String, int> _cacheStats() {
     final c = _cache;
     if (c == null) return {};
@@ -364,7 +431,13 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
         'pid': pid,
       };
     }
-    if (args['action'] == 'stages') return _stages(int.parse(args['source']!));
+    if (args['action'] == 'stages') {
+      _source = int.parse(args['source']!);
+      _noCache = args['mode'] == 'vector-nocache';
+      if (args['change'] == null) return _stages(_source);
+      _change = _Change.values.byName(args['change']!);
+      return _transferStages();
+    }
     if (args['action'] == 'clear') {
       setState(() => _current = null);
       await _binding.endOfFrame;
@@ -383,6 +456,7 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
     _source = int.parse(args['source']!);
     _count = int.parse(args['frames']!);
     _seed += _count + 1;
+    _noCache = args['mode'] == 'vector-nocache';
     if (args['mode'] == 'raster') _cache ??= FastLottieRasterCache();
     if ((_cache != null) != (args['mode'] == 'raster')) {
       throw StateError('Clear cache first');
@@ -464,7 +538,7 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
                 width: 256,
                 height: 256,
                 mode: _cache == null
-                    ? const FastLottieRenderMode.vector()
+                    ? _vectorMode
                     : FastLottieRenderMode.raster(cache: _cache),
               ),
       ),
