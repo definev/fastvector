@@ -1,6 +1,6 @@
 # Example Asset Credits & Licenses
 
-This example application bundles 230 open-source Lottie (`.json`) and Telegram sticker (`.tgs`) animations to demonstrate FastLottie's rendering tiers, shared caching pipeline, and visibility lifecycle.
+This example application bundles the original dotLottie file `cosmos.lottie` plus 230 open-source Lottie (`.json`) and Telegram sticker (`.tgs`) animations to demonstrate FastLottie's rendering tiers, shared caching pipeline, and visibility lifecycle.
 
 All third-party assets remain under their original licenses and are credited to their respective authors below:
 
@@ -41,4 +41,4 @@ Bundled files:
 
 - **Author / Creator:** FastLottie Contributors
 - **License:** [Apache License 2.0](../../LICENSE)
-- **Files:** `morph.json`, `many_shapes.json`, `features.json`, `icon.json`, `static.json`.
+- **Files:** `morph.json`, `many_shapes.json`, `features.json`, `icon.json`, `static.json`, `cosmos.lottie` (Orbit, Rocket and Star with Coral, Lagoon and Aurora themes).

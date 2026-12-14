@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'tabs/dotlottie_tab.dart';
 import 'tabs/playback_scope_tab.dart';
 import 'tabs/render_tiers_tab.dart';
 import 'tabs/sticker_grid_tab.dart';
@@ -37,10 +38,11 @@ class _ShowcaseHome extends StatefulWidget {
 }
 
 class _ShowcaseHomeState extends State<_ShowcaseHome> {
-  int _tabIndex = 0;
+  int _tabIndex = const bool.fromEnvironment('DOTLOTTIE_DEMO') ? 3 : 0;
 
   @override
   Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 520;
     return Scaffold(
       appBar: AppBar(
         title: const Text('FastLottie Workbench'),
@@ -56,26 +58,32 @@ class _ShowcaseHomeState extends State<_ShowcaseHome> {
       body: switch (_tabIndex) {
         0 => const StickerGridTab(),
         1 => const RenderTiersTab(),
-        _ => const PlaybackScopeTab(),
+        2 => const PlaybackScopeTab(),
+        _ => const DotLottieTab(),
       },
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tabIndex,
         onDestinationSelected: (index) => setState(() => _tabIndex = index),
-        destinations: const [
+        destinations: [
           NavigationDestination(
-            icon: Icon(Icons.grid_view_outlined),
-            selectedIcon: Icon(Icons.grid_view),
-            label: 'Sticker & UI Grid',
+            icon: const Icon(Icons.grid_view_outlined),
+            selectedIcon: const Icon(Icons.grid_view),
+            label: compact ? 'Grid' : 'Sticker & UI Grid',
           ),
           NavigationDestination(
-            icon: Icon(Icons.layers_outlined),
-            selectedIcon: Icon(Icons.layers),
-            label: 'Render Tiers',
+            icon: const Icon(Icons.layers_outlined),
+            selectedIcon: const Icon(Icons.layers),
+            label: compact ? 'Tiers' : 'Render Tiers',
           ),
           NavigationDestination(
-            icon: Icon(Icons.visibility_outlined),
-            selectedIcon: Icon(Icons.visibility),
-            label: 'Playback Scope',
+            icon: const Icon(Icons.visibility_outlined),
+            selectedIcon: const Icon(Icons.visibility),
+            label: compact ? 'Scope' : 'Playback Scope',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.animation_outlined),
+            selectedIcon: Icon(Icons.animation),
+            label: 'dotLottie',
           ),
         ],
       ),
