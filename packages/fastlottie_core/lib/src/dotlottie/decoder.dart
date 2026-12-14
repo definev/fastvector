@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 
+import '../platform/zip_inflate_stub.dart'
+    if (dart.library.io) '../platform/zip_inflate_io.dart';
 import '../scene/options.dart';
 
 /// Animation choices in a dotLottie v1 or v2 bundle.
@@ -235,6 +237,14 @@ final class _Bundle {
   Uint8List read(String name, int limit) {
     final file = _file(name, limit);
     final stored = file.compressionMethod == CompressionType.none;
+    // Only animation JSON can exceed 2 MiB. Manifest and themes are capped
+    // at 256 KiB. Avoid preallocating from a ZIP header beyond the default
+    // budget even when a caller explicitly allows larger files.
+    final size = file.uncompressedSize;
+    if (!stored && size > 2 * 1024 * 1024 && size <= 16 * 1024 * 1024) {
+      final bytes = tryInflateZipEntry(file);
+      if (bytes != null) return bytes;
+    }
     // archive caps inflation at the validated entry size and checks both CRCs.
     file
       ..verify = true
