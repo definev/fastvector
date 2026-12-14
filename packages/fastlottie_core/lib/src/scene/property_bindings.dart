@@ -144,7 +144,7 @@ final class _PropertyIndex {
   _Compiler apply(FastLottieOptions options, _ColorTheme? theme) => _Fork(
     options: options,
     overrides: theme?.tracks ?? const {},
-    edits: _bind(options.style.values, theme),
+    edits: _bind(options.style.values),
   ).scene(template);
 
   // A layer-only variant can share the template's timing and all descendants.
@@ -177,11 +177,11 @@ final class _PropertyIndex {
     return true;
   }
 
-  _Compiler layerVariant(FastLottieOptions options, _ColorTheme? theme) {
+  _Compiler layerVariant(FastLottieOptions options) {
     final rules = options.style.values.where(
       (r) => r.property != LottieProperty.color,
     );
-    final fork = _Fork(edits: _bind(rules, theme));
+    final fork = _Fork(edits: _bind(rules));
     return _copyLayers(
       template,
       options,
@@ -189,53 +189,49 @@ final class _PropertyIndex {
     );
   }
 
-  Map<_BindingKey, Track> _bind(
-    Iterable<LottieValue> values,
-    _ColorTheme? theme,
-  ) {
+  // Apply rules in declaration order. Each relative rule sees the previous
+  // edit for that binding. A replacement track is shared across its matches.
+  Map<_BindingKey, Track> _bind(Iterable<LottieValue> values) {
     final edits = <_BindingKey, Track>{};
-    final replacements = Map<LottieValue, Track>.identity();
-    final rules = <_BindingKey, List<LottieValue>>{};
-    for (final value in values) {
-      for (final key in _resolve(value.target, value.property)) {
-        (rules[key] ??= []).add(value);
-      }
-    }
-    final colors = theme?.tracks ?? const <String, Track>{};
-    for (final entry in rules.entries) {
-      final (owner, property) = entry.key;
-      final transform = switch (owner) {
-        _Layer l => l.transform,
-        _Group g => g.transform,
-        _ => null,
-      };
-      final paint = owner is _Style ? owner : null;
-      final split = transform?.x != null && property == LottieProperty.position;
-      Track? value = switch (property) {
-        LottieProperty.color =>
-          paint!.colorSlot == null
-              ? paint.color
-              : colors[paint.colorSlot!.id] ?? paint.colorSlot!.fallback,
-        LottieProperty.opacity => paint?.opacity ?? transform!.opacity,
-        LottieProperty.strokeWidth => paint!.width,
-        LottieProperty.gradient => paint!.gradient!.stops,
-        LottieProperty.position => split ? null : transform!.position,
-        LottieProperty.rotation => transform!.rotation,
-        LottieProperty.scale => transform!.scale,
-      };
-      for (final rule in entry.value) {
+    for (final rule in values) {
+      final property = rule.property;
+      Track? replacement;
+      for (final key in _resolve(rule.target, property)) {
         if (property == LottieProperty.gradient) {
-          value = _gradientColors(value!, paint!.gradient!.count, rule.samples);
+          final gradient = (key.$1 as _Style).gradient!;
+          edits[key] = _gradientColors(
+            edits[key] ?? gradient.stops,
+            gradient.count,
+            rule.samples,
+          );
         } else if (rule.operation == LottieOperation.replace) {
-          value = replacements.putIfAbsent(rule, () => _replacement(rule));
+          edits[key] = replacement ??= _replacement(rule);
         } else {
-          if (value == null) {
-            throw ArgumentError(
-              'Relative translation needs a combined position track',
-            );
-          }
+          final owner = key.$1;
+          final transform = switch (owner) {
+            _Layer l => l.transform,
+            _Group g => g.transform,
+            _ => null,
+          };
+          final original =
+              edits[key] ??
+              switch (property) {
+                LottieProperty.opacity =>
+                  owner is _Style ? owner.opacity : transform!.opacity,
+                LottieProperty.position =>
+                  transform!.x == null
+                      ? transform.position
+                      : throw ArgumentError(
+                          'Relative translation needs a combined position track',
+                        ),
+                LottieProperty.rotation => transform!.rotation,
+                LottieProperty.scale => transform!.scale,
+                _ => throw ArgumentError(
+                  'Unsupported relative property: $property',
+                ),
+              };
           final samples = rule.samples;
-          value = _mapSamples(value, (v, offset) {
+          edits[key] = _mapSamples(original, (v, offset) {
             for (var i = 0; i < samples.length; i++) {
               final n = samples[i].toDouble();
               v[offset + i] = rule.operation == LottieOperation.add
@@ -248,7 +244,6 @@ final class _PropertyIndex {
           });
         }
       }
-      edits[entry.key] = value!;
     }
     return edits;
   }
@@ -330,12 +325,19 @@ Track _gradientColors(Track original, int count, List<num> colors) {
   if (colors.length != count) {
     throw ArgumentError('Expected $count gradient colors');
   }
+  final linear = Float32List(count * 3);
+  for (var i = 0; i < count; i++) {
+    final rgb = colors[i] as int;
+    for (var j = 0; j < 3; j++) {
+      linear[i * 3 + j] = Track.srgbToLinear(
+        ((rgb >> (16 - 8 * j)) & 255) / 255,
+      );
+    }
+  }
   return _mapSamples(original, (values, offset) {
     for (var i = 0; i < count; i++) {
-      final rgb = _channels(colors[i] as int);
-      for (var j = 0; j < 3; j++) {
-        values[offset + 4 * i + 1 + j] = Track.srgbToLinear(rgb[j]);
-      }
+      final start = offset + 4 * i + 1;
+      values.setRange(start, start + 3, linear, 3 * i);
     }
   });
 }
