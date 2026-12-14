@@ -234,7 +234,18 @@ class _Fork {
           ..isMatteSource = v.isMatteSource,
   );
   _Compiler scene(_Compiler v) => _copy(v, () {
-    final result = _Compiler(options ?? v.options)
+    final result = _copyMetadata(v, options ?? v.options)
+      ..layers.addAll(v.layers.map(layer));
+    for (var i = 0; i < v.layers.length; i++) {
+      final matte = v.layers[i].matte;
+      if (matte != null) result.layers[i].matte = layer(matte);
+    }
+    return result;
+  });
+}
+
+_Compiler _copyMetadata(_Compiler v, FastLottieOptions options) =>
+    _Compiler(options)
       ..width = v.width
       ..height = v.height
       ..start = v.start
@@ -243,14 +254,47 @@ class _Fork {
       ..commands = v.commands
       ..hasStroke = v.hasStroke
       ..needsVectorWorker = v.needsVectorWorker
-      ..hasSharedParents = v.hasSharedParents
-      ..layers.addAll(v.layers.map(layer));
-    for (var i = 0; i < v.layers.length; i++) {
-      final matte = v.layers[i].matte;
-      if (matte != null) result.layers[i].matte = layer(matte);
-    }
-    return result;
-  });
+      ..hasSharedParents = v.hasSharedParents;
+
+// Share descendants only between undrawn templates, or when the previous
+// player relinquishes ownership. Rebuild root nodes so cached bounds, parent
+// chains and baked matrices/alphas cannot survive a layer transform change.
+_Compiler _copyLayers(
+  _Compiler source,
+  FastLottieOptions options,
+  _Transform Function(_Layer) transform,
+) {
+  final result = _copyMetadata(source, options)..slotPaints = source.slotPaints;
+  for (final v in source.layers) {
+    result.layers.add(
+      _Layer(
+          transform(v),
+          v.group,
+          v.ip,
+          v.op,
+          v.hidden,
+          child: v.child,
+          offset: v.offset,
+          stretch: v.stretch,
+          timeRemap: v.timeRemap,
+          matteType: v.matteType,
+          masks: v.masks,
+          blendMode: v.blendMode,
+          usesSetMatte: v.usesSetMatte,
+          fillEffect: v.fillEffect,
+          innerShadow: v.innerShadow,
+        )
+        ..index = v.index
+        ..hasChildren = v.hasChildren
+        ..isMatteSource = v.isMatteSource,
+    );
+  }
+  for (final v in source.layers) {
+    final layer = result.layers[v.index];
+    if (v.parent != null) layer.parent = result.layers[v.parent!.index];
+    if (v.matte != null) layer.matte = result.layers[v.matte!.index];
+  }
+  return result;
 }
 
 bool _primeSceneNode(Object value) => switch (value) {
