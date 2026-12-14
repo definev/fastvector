@@ -462,7 +462,7 @@ class _Compiler {
   var commands = 1;
   bool hasStroke = false;
   bool needsVectorWorker = false;
-  late final List<_Style> slotPaints = _slotPaints(this);
+  late List<_Style> slotPaints = _slotPaints(this);
   Map<String, Track>? _slotTracks;
   bool hasSharedParents = false;
   late final bool isStatic = isStaticInRange(start, end);

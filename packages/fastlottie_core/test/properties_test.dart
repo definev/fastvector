@@ -170,6 +170,116 @@ void main() {
     },
   );
 
+  test('transferred root transforms follow parents and animated samples', () {
+    final raw = named();
+    raw['layers'][0]['parent'] = 7;
+    raw['layers'].add({
+      'ty': 3,
+      'ind': 7,
+      'nm': 'Parent',
+      'ks': {
+        's': {
+          'a': 1,
+          'k': [
+            {
+              't': 0,
+              's': [100, 100],
+              'h': 1,
+            },
+            {
+              't': 12,
+              's': [70, 90],
+            },
+          ],
+        },
+      },
+    });
+    final parent = LottieTarget.path(['Parent']);
+    final base = load(bytes(raw), indexed);
+    var playback = base.fork(warm: true);
+    for (final factor in [.7, .5, 1.0]) {
+      final style = FastLottieStyle(
+        values: [parent.scaleBy(factor), badge.opacity(factor)],
+      );
+      final target = base.styledTemplate(style);
+      final reference = base.withStyle(style);
+      playback = target.reuseVectorFork(playback)!;
+      expect(target.isStatic, isFalse);
+      expect(target.canonicalSourceFrame(18, 30), 12);
+      expect(playback.contentKey, reference.contentKey);
+      expect(target.workerScene.contentKey, reference.contentKey);
+      final player = session(playback);
+      final expected = session(reference);
+      for (final t in [18.0, 0.0, 12.0]) {
+        expect(player.renderFrame(t), expected.renderFrame(t));
+      }
+    }
+    final frozen = base.styledTemplate(
+      FastLottieStyle(values: [parent.scaleXY(1, 1)]),
+    );
+    expect(frozen.isStatic, isTrue);
+    expect(frozen.reuseVectorFork(playback), isNull);
+    expect(
+      base
+          .styledTemplate(FastLottieStyle(values: [group.opacity(.25)]))
+          .reuseVectorFork(playback),
+      isNull,
+    );
+    expect(base.styledTemplate(blue).reuseVectorFork(playback), isNull);
+    expect(base.reuseVectorFork(playback)!.contentKey, base.contentKey);
+  });
+
+  test(
+    'layer edits restore authored transforms and isolate nested targets',
+    () {
+      final data = doc([])
+        ..['assets'] = [
+          {'id': 'icon', 'layers': named()['layers']},
+        ]
+        ..['layers'] = [
+          for (final (name, x) in [('Left', -8), ('Right', 8)])
+            {
+              'nm': name,
+              'ty': 0,
+              'refId': 'icon',
+              'ks': {
+                'p': prop([x, 0]),
+              },
+            },
+        ];
+      final base = load(bytes(data), indexed);
+      final right = LottieTarget.path(['Right']);
+      final left = LottieTarget.path(['Left']);
+      final first = base.styledTemplate(
+        FastLottieStyle(values: [right.opacity(0)]),
+      );
+      final initial = first.fork();
+      final second = first.styledTemplate(
+        FastLottieStyle(values: [left.scaleBy(.8)]),
+      );
+      final nested = second.styledTemplate(
+        FastLottieStyle(
+          values: [
+            LottieTarget.path(['Right', 'Badge']).opacity(.25),
+          ],
+        ),
+      );
+      expect(nested.reuseVectorFork(initial), isNull);
+      expect(pixel(initial, 24), 0);
+      final playback = second.reuseVectorFork(initial)!;
+      expect(second.reuseVectorFork(initial), isNull);
+      expect(pixel(playback, 24), 0xffff0000);
+      expect(pixel(first, 24), 0);
+      expect(pixel(nested, 24) >>> 24, closeTo(64, 1));
+      expect(pixel(nested, 8), 0xffff0000);
+      expect(
+        playback.contentKey,
+        base.withStyle(second.options.style).contentKey,
+      );
+      expect(base.reuseVectorFork(playback)!.contentKey, base.contentKey);
+    },
+  );
+
   test('gradient overrides keep stop offsets and alpha', () {
     Map<String, dynamic> gradient(List<int> rgb) => {
       'ty': 'gf',

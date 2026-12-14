@@ -113,6 +113,25 @@ final class LottieScene {
   LottieScene _styledTemplate(FastLottieOptions next) {
     final theme = _themes?.select(next);
     if (next.style.needsIndex || options.style.needsIndex) {
+      final index = _identity;
+      if (index is _PropertyIndex && index.supportsLayerEdits(next.style)) {
+        final colors = _colorOverrides(theme, next.style);
+        if (_sameColorTiming(index.template.slotPaints, colors)) {
+          final base = next.style.needsIndex
+              ? index.layerVariant(next, theme)
+              : index.template;
+          return LottieScene._(
+            base,
+            warnings,
+            _themes,
+            theme,
+            index,
+            workerSource,
+            colors,
+            next,
+          );
+        }
+      }
       return _restyle(next, theme);
     }
     final colors = _colorOverrides(theme, next.style);
@@ -388,17 +407,29 @@ extension VectorPlayback on LottieScene {
   LottieScene styledTemplate([FastLottieStyle style = FastLottieStyle.empty]) =>
       _styledTemplate(options.withStyle(style));
 
-  /// Transfers a private playback fork to this template, preserving paths,
-  /// transforms and the flat draw commands. The caller relinquishes [previous]
+  /// Transfers private paths and paints. Layer edits rebuild root transforms
+  /// and flat draw commands. The caller relinquishes [previous]
   /// on success. Never pass a template or a software session here.
   LottieScene? reuseVectorFork(LottieScene previous) {
-    if (options.style.needsIndex ||
-        previous.options.style.needsIndex ||
-        !sharesAnimationWith(previous) ||
+    if (!sharesAnimationWith(previous) ||
         !previous._isPlaybackFork ||
         previous._alternateVectorCompilers != null ||
         identical(previous._base, _base)) {
       return null;
+    }
+    var playback = previous._base;
+    if (options.style.needsIndex || previous.options.style.needsIndex) {
+      final index = _identity;
+      if (index is! _PropertyIndex ||
+          !index.supportsLayerEdits(previous.options.style) ||
+          !index.supportsLayerEdits(options.style)) {
+        return null;
+      }
+      final fork = _Fork();
+      playback = _copyLayers(playback, options, (layer) {
+        final target = _base.layers[layer.index];
+        return fork.transform(target.transform, target);
+      });
     }
     final colors = _colors ?? _colorOverrides(_theme, options.style);
     final paints = previous._base.slotPaints;
@@ -411,7 +442,7 @@ extension VectorPlayback on LottieScene {
     }
     previous._isPlaybackFork = false;
     return LottieScene._(
-        previous._base,
+        playback,
         warnings,
         _themes,
         _theme,
