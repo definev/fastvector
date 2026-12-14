@@ -4,7 +4,6 @@ import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'package:fastlottie_core/browser_worker.dart';
-import 'package:fastlottie_core/fastlottie_core.dart';
 import 'package:fastvector/kernels.dart' show isSimdSupported;
 import 'package:fastvector/wasm.dart';
 import 'package:web/web.dart' as web;
@@ -89,34 +88,20 @@ void main() {
         ]);
         _scope.postMessage(data, transfer);
       } else {
-        Object? decoded = message.decodeRequest();
-        if (decoded
-            case (
-              opRegisterScene,
-              contentKey: final String key,
-              bytes: final Uint8List bytes,
-              options: final FastLottieOptions options,
-            )
-            when bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) {
-          try {
-            final gunzipped = await _gunzipBrowser(bytes, 16 * 1024 * 1024);
-            decoded = (
-              opRegisterScene,
-              contentKey: key,
-              bytes: gunzipped,
-              options: options,
-            );
-          } catch (error) {
-            // Surface decompression failures via normal per-scene isolation.
-            decoded = (
-              opRegisterScene,
-              contentKey: key,
-              bytes: Uint8List.fromList(utf8.encode('!gzip:$error')),
-              options: options,
-            );
+        Uint8List? source;
+        if (message.isSceneRegistration) {
+          final bytes = message.bytes(2);
+          if (bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) {
+            try {
+              source = await _gunzipBrowser(bytes, 16 * 1024 * 1024);
+            } catch (error) {
+              // Surface failures through normal per-scene isolation.
+              source = utf8.encode('!gzip:$error');
+            }
           }
         }
-        endpoint.inbox.add(decoded);
+        // Replace just the payload, preserving source ID, style and theme.
+        endpoint.inbox.add(message.decodeRequest(sceneBytes: source));
       }
     } catch (error) {
       final (data, transfer) = encodeWorkerMessage([workerFailed, '$error']);

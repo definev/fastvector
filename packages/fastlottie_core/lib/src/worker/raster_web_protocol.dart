@@ -257,13 +257,14 @@ final class WorkerMessage {
   bool get isSceneRegistration =>
       op == opRegisterScene ||
       op == _registerLenientScene ||
-      op == _registerVectorScene;
+      op == _registerVectorScene ||
+      op == _registerStyledScene;
 
-  Object decodeRequest() => switch (op) {
+  Object decodeRequest({Uint8List? sceneBytes}) => switch (op) {
     _registerStyledScene => (
       opRegisterScene,
       contentKey: s(1),
-      bytes: bytes(2),
+      bytes: sceneBytes ?? bytes(2),
       sourceId: i(6),
       theme: _fields[7] == null ? null : s(7),
       options: FastLottieOptions(
@@ -287,7 +288,7 @@ final class WorkerMessage {
     opRegisterScene || _registerLenientScene || _registerVectorScene => (
       opRegisterScene,
       contentKey: s(1),
-      bytes: bytes(2),
+      bytes: sceneBytes ?? bytes(2),
       options: FastLottieOptions(
         useSimd: b(3),
         style: op == _registerVectorScene && _fields.length > 5

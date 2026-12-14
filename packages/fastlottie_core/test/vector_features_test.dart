@@ -608,6 +608,82 @@ void main() {
     expect(() => load(bytes(repeated(3, 2))), throwsFormatException);
   });
 
+  test('overlapping repeater copies swap paint order', () {
+    Map<String, dynamic> block(int x, List<int> color) => {
+      'ty': 'gr',
+      'it': [
+        rect(x, 6),
+        {...fill(), 'c': prop(color)},
+      ],
+    };
+    for (final mode in [1, 2]) {
+      final s = load(
+        bytes(
+          doc([
+            block(8, [1, 0, 0]),
+            block(16, [0, 0, 1]),
+            {
+              'ty': 'rp',
+              'c': prop(2),
+              'm': mode,
+              'tr': {
+                'p': prop([8, 0]),
+              },
+            },
+          ]),
+        ),
+      );
+      expect(pixel(s), mode == 1 ? 0xff0000ff : 0xffff0000);
+    }
+  });
+
+  test(
+    'morph with animated zero radius restores the unrounded contour on seek',
+    () {
+      Map<String, dynamic> path(int x) => {
+        'v': [
+          [x, 2],
+          [x + 6, 2],
+          [x + 6, 8],
+          [x, 8],
+        ],
+        'i': List.filled(4, [0, 0]),
+        'o': List.filled(4, [0, 0]),
+        'c': true,
+      };
+      Map<String, dynamic> keys(Object a, Object b) => {
+        'a': 1,
+        'k': [
+          {
+            't': 0,
+            's': [a],
+            'h': 1,
+          },
+          {
+            't': 10,
+            's': [b],
+          },
+        ],
+      };
+      final s = session(
+        load(
+          bytes(
+            doc([
+              {'ty': 'sh', 'ks': keys(path(2), path(16))},
+              fill(),
+              {'ty': 'rd', 'r': keys(0, 2)},
+            ]),
+          ),
+        ),
+      );
+      for (final frame in [0.0, 10.0, 0.0]) {
+        final pixels = s.renderFrame(frame);
+        expect(pixels[5 * 32 + 5], frame == 0 ? 0xffff0000 : 0);
+        expect(pixels[5 * 32 + 19], frame == 0 ? 0 : 0xffff0000);
+      }
+    },
+  );
+
   test('repeater rotates around anchor before non-uniform scale', () {
     final scene = load(
       bytes(
