@@ -251,6 +251,62 @@ void main() {
   );
 
   test(
+    'root layer opacity and scale transfer private geometry across resets',
+    () async {
+      final zip = _themedBundle(outline: true);
+      final base = FastLottieComposition.fromBytes(
+        zip,
+        options: const FastLottieOptions(indexProperties: true),
+      )..prepareForPlayback();
+      final layers = LottieTarget.path(['*']);
+      final body = LottieTarget.slot('primary');
+      final sibling = FastLottiePlayer(base);
+      addTearDown(sibling.dispose);
+      final original = await _pixels(sibling);
+      var current = base;
+      var player = FastLottiePlayer(base);
+      addTearDown(() => player.dispose());
+      expect(await _pixels(player), original);
+      for (final style in [
+        FastLottieStyle(values: [layers.opacity(0)]),
+        FastLottieStyle(
+          values: [layers.opacity(.5), layers.scaleBy(.7), body.rgb(255)],
+        ),
+        FastLottieStyle(themeId: 'green', values: [layers.scaleXY(.8, .6)]),
+        FastLottieStyle(
+          values: [
+            layers.scaleBy(.5),
+            layers.scaleBy(2),
+            layers.multiplyOpacity(.75),
+          ],
+        ),
+        FastLottieStyle.empty,
+      ]) {
+        current = current.withStyle(style);
+        final next = FastLottiePlayer(current)..inheritVectorScene(player);
+        expect(next.debugHasScene, isTrue);
+        expect(player.debugHasScene, isFalse);
+        player.dispose();
+        player = next;
+        final reference = FastLottieComposition.fromBytes(
+          zip,
+          options: current.options,
+        );
+        final expected = await _draw(reference);
+        expect(await _pixels(player), expected);
+        expect(await _draw(current), expected);
+        expect(current.contentKey, reference.contentKey);
+        expect(await _pixels(sibling), original);
+      }
+      expect(await _pixels(player), original);
+      player.dispose();
+      final recycled = current.takeScene();
+      expect(recycled.contentKey, base.contentKey);
+      recycled.dispose();
+    },
+  );
+
+  test(
     'changing slot timing falls back and preserves held samples on seek',
     () async {
       final base = FastLottieComposition.fromBytes(

@@ -83,11 +83,20 @@ class _Bench extends StatefulWidget {
   State<_Bench> createState() => _BenchState();
 }
 
-enum _Method { playback, live, sync, pool }
+enum _Method { playback, live, sync, pool, properties }
+
+enum _Change { none, indexed, color, opacity, scale, combined }
 
 class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
   late final _ticker = createTicker(_tick);
   late final _binding = SchedulerBinding.instance;
+  // Keep just one source alive during the properties suite, including the
+  // unindexed control. The other suites explicitly need both templates.
+  FastLottieComposition? _propertyBase;
+  (int, bool)? _baseKey;
+  late _Change _change;
+  final _layers = LottieTarget.path(['*']);
+  final _body = LottieTarget.slot('body');
   late final _base = [
     for (final b in widget.sources)
       FastLottieComposition.fromBytes(
@@ -159,6 +168,46 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
   FastLottieOptions _options(String theme, Map<String, Color>? colors) =>
       FastLottieOptions(animationId: 'Orbit', style: _values(theme, colors));
 
+  FastLottieComposition _prepareProperties() {
+    final indexed = _change != _Change.none && _change != _Change.color;
+    final key = (_source, indexed);
+    if (_baseKey != key) {
+      _propertyBase = FastLottieComposition.fromBytes(
+        widget.sources[_source],
+        options: FastLottieOptions(
+          animationId: 'Orbit',
+          indexProperties: indexed,
+        ),
+      );
+      _baseKey = key;
+    }
+    return _propertyBase!;
+  }
+
+  void _updateProperties(int i) {
+    if (_change == _Change.none || _change == _Change.indexed) return;
+    final start = _clock.elapsedMicroseconds;
+    // A repeating triangular gesture. Keep consecutive values distinct and
+    // the animation visible. RGB remains unique to exercise cache pressure.
+    final step = (i + _seed) % 180;
+    final t = (step <= 90 ? step : 180 - step) / 90;
+    final combined = _change == _Change.combined;
+    final style = FastLottieStyle(
+      values: [
+        if (combined || _change == _Change.color)
+          _body.rgb(((i + _seed) * 0x9e3779) & 0xffffff),
+        if (combined || _change == _Change.opacity)
+          _layers.opacity(.3 + .7 * t),
+        if (combined || _change == _Change.scale) _layers.scaleBy(.7 + .3 * t),
+      ],
+    );
+    final next = _current!.withStyle(style);
+    _latencies[i] = _clock.elapsedMicroseconds - start;
+    if (identical(next, _current)) throw StateError('Unchanged style');
+    _accepted++;
+    setState(() => _current = next);
+  }
+
   void _tick(Duration elapsed) {
     final i = _index++;
     if (i == _count) {
@@ -171,6 +220,7 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
     _progress.value = (elapsed.inMicroseconds % 4000000) / 4000000;
     if (i % 30 == 0) _rss.add(ProcessInfo.currentRss);
     if (_method == _Method.playback) return;
+    if (_method == _Method.properties) return _updateProperties(i);
     final (theme, colors) = _style(i);
     final start = _clock.elapsedMicroseconds;
     if (_method == _Method.pool) {
@@ -262,6 +312,7 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
       'entries': c.entries,
       'gpu': c.gpuBytes,
       'compressed': c.compressedRamBytes,
+      'rendered': c.renderedFrames,
       'hits': c.hits,
       'misses': c.misses,
       'pending': c.pendingFrames,
@@ -274,6 +325,16 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
     final view = View.of(context);
     final hz = view.display.refreshRate;
     final budget = 1e6 / hz;
+    if (args['action'] == 'propertiesInfo') {
+      return {
+        'hz': hz,
+        'dpr': view.devicePixelRatio,
+        'profile': kProfileMode,
+        'os': Platform.operatingSystemVersion,
+        'dart': Platform.version,
+        'pid': pid,
+      };
+    }
     if (args['action'] == 'info') {
       for (final (j, base) in _base.indexed) {
         _source = j;
@@ -309,6 +370,8 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
       await _binding.endOfFrame;
       _cache?.dispose();
       _cache = null;
+      _baseKey = null;
+      _propertyBase = null;
       await Future<void>.delayed(const Duration(milliseconds: 500));
       return {'rss': ProcessInfo.currentRss};
     }
@@ -324,7 +387,11 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
     if ((_cache != null) != (args['mode'] == 'raster')) {
       throw StateError('Clear cache first');
     }
-    setState(() => _current = _base[_source]);
+    _change = _Change.values.byName(args['change'] ?? 'none');
+    final base = _method == _Method.properties
+        ? _prepareProperties()
+        : _base[_source];
+    setState(() => _current = base);
     await _binding.endOfFrame;
     _index = _inFlight = _accepted = _maxPending = 0;
     _latencies = Int64List(_count);
@@ -345,6 +412,9 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
       for (var i = 1; i < _count; i++) _timestamps[i] - _timestamps[i - 1],
     ];
     final result = <String, Object>{
+      'hz': hz,
+      'endHz': view.display.refreshRate,
+      'bindings': base.bindings.length,
       'timings': times.length,
       'uniqueIds': ids.length,
       'accepted': _accepted,
@@ -353,6 +423,12 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
       'uiUs': _stats(times.map((t) => t.buildDuration.inMicroseconds)),
       'rasterUs': _stats(times.map((t) => t.rasterDuration.inMicroseconds)),
       'spanUs': _stats(times.map((t) => t.totalSpan.inMicroseconds)),
+      'slowUi': times
+          .where((t) => t.buildDuration.inMicroseconds > budget)
+          .length,
+      'slowRaster': times
+          .where((t) => t.rasterDuration.inMicroseconds > budget)
+          .length,
       'slowFrames': times
           .where(
             (t) =>
@@ -369,6 +445,7 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
       'cache': cache,
     };
     _timings.clear();
+    _rss.clear();
     _frames = _timestamps = _latencies = Int64List(0);
     return result;
   }
