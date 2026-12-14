@@ -141,11 +141,62 @@ final class _PropertyIndex {
     return _matches[key] = result;
   }
 
-  _Compiler apply(FastLottieOptions options, _ColorTheme? theme) {
+  _Compiler apply(FastLottieOptions options, _ColorTheme? theme) => _Fork(
+    options: options,
+    overrides: theme?.tracks ?? const {},
+    edits: _bind(options.style.values, theme),
+  ).scene(template);
+
+  // A layer-only variant can share the template's timing and all descendants.
+  // A relative edit preserves the authored keyframe times and hold flags.
+  bool supportsLayerEdits(FastLottieStyle style) {
+    for (final rule in style.values) {
+      if (rule.property == LottieProperty.color &&
+          rule.target.selector == LottieSelector.slot) {
+        continue;
+      }
+      if (rule.property != LottieProperty.opacity &&
+          rule.property != LottieProperty.scale) {
+        return false;
+      }
+      if (rule.frames.length > 1) return false;
+      for (final (owner, property) in _resolve(rule.target, rule.property)) {
+        if (owner is! _Layer ||
+            owner.index >= template.layers.length ||
+            !identical(template.layers[owner.index], owner)) {
+          return false;
+        }
+        final original = property == LottieProperty.opacity
+            ? owner.transform.opacity
+            : owner.transform.scale;
+        if (!original.isStatic && rule.operation == LottieOperation.replace) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  _Compiler layerVariant(FastLottieOptions options, _ColorTheme? theme) {
+    final rules = options.style.values.where(
+      (r) => r.property != LottieProperty.color,
+    );
+    final fork = _Fork(edits: _bind(rules, theme));
+    return _copyLayers(
+      template,
+      options,
+      (l) => fork.transform(l.transform, l),
+    );
+  }
+
+  Map<_BindingKey, Track> _bind(
+    Iterable<LottieValue> values,
+    _ColorTheme? theme,
+  ) {
     final edits = <_BindingKey, Track>{};
     final replacements = Map<LottieValue, Track>.identity();
     final rules = <_BindingKey, List<LottieValue>>{};
-    for (final value in options.style.values) {
+    for (final value in values) {
       for (final key in _resolve(value.target, value.property)) {
         (rules[key] ??= []).add(value);
       }
@@ -199,11 +250,7 @@ final class _PropertyIndex {
       }
       edits[entry.key] = value!;
     }
-    return _Fork(
-      options: options,
-      overrides: colors,
-      edits: edits,
-    ).scene(template);
+    return edits;
   }
 }
 
