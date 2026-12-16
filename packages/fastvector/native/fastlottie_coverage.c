@@ -69,10 +69,12 @@ static inline double fl_fabs(double v) { return v < 0.0 ? -v : v; }
 #include <wasm_simd128.h>
 #endif
 
+#ifndef FL_EXPORT
 #if defined(_WIN32)
 #define FL_EXPORT __declspec(dllexport)
 #else
 #define FL_EXPORT __attribute__((visibility("default")))
+#endif
 #endif
 
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -122,17 +124,72 @@ FL_EXPORT void fl_dense_set_profile(void *s, int64_t *counters) {
   if (r) r->prof = counters;
 }
 
-static uint32_t fl_rcp512[512];
-static int fl_rcp512_ready = 0;
-
-static void fl_init_rcp512(void) {
-  if (FL_LIKELY(fl_rcp512_ready)) return;
-  fl_rcp512[0] = 0;
-  for (uint32_t d = 1; d < 512; ++d) {
-    fl_rcp512[d] = (uint32_t)(((UINT64_C(1) << 31) + d - 1) / d);
-  }
-  fl_rcp512_ready = 1;
-}
+static const uint32_t fl_rcp512[512] = {
+  0u, 2147483648u, 1073741824u, 715827883u, 536870912u, 429496730u, 357913942u, 306783379u,
+  268435456u, 238609295u, 214748365u, 195225787u, 178956971u, 165191050u, 153391690u, 143165577u,
+  134217728u, 126322568u, 119304648u, 113025456u, 107374183u, 102261127u, 97612894u, 93368855u,
+  89478486u, 85899346u, 82595525u, 79536432u, 76695845u, 74051161u, 71582789u, 69273667u,
+  67108864u, 65075263u, 63161284u, 61356676u, 59652324u, 58040099u, 56512728u, 55063684u,
+  53687092u, 52377650u, 51130564u, 49941481u, 48806447u, 47721859u, 46684428u, 45691142u,
+  44739243u, 43826197u, 42949673u, 42107523u, 41297763u, 40518560u, 39768216u, 39045158u,
+  38347923u, 37675152u, 37025581u, 36398028u, 35791395u, 35204650u, 34636834u, 34087043u,
+  33554432u, 33038210u, 32537632u, 32051995u, 31580642u, 31122952u, 30678338u, 30246249u,
+  29826162u, 29417585u, 29020050u, 28633116u, 28256364u, 27889399u, 27531842u, 27183338u,
+  26843546u, 26512144u, 26188825u, 25873297u, 25565282u, 25264514u, 24970741u, 24683721u,
+  24403224u, 24129030u, 23860930u, 23598722u, 23342214u, 23091223u, 22845571u, 22605092u,
+  22369622u, 22139007u, 21913099u, 21691755u, 21474837u, 21262215u, 21053762u, 20849356u,
+  20648882u, 20452226u, 20259280u, 20069941u, 19884108u, 19701685u, 19522579u, 19346700u,
+  19173962u, 19004281u, 18837576u, 18673771u, 18512791u, 18354562u, 18199014u, 18046082u,
+  17895698u, 17747799u, 17602325u, 17459217u, 17318417u, 17179870u, 17043522u, 16909321u,
+  16777216u, 16647161u, 16519105u, 16393005u, 16268816u, 16146494u, 16025998u, 15907287u,
+  15790321u, 15675064u, 15561476u, 15449523u, 15339169u, 15230381u, 15123125u, 15017369u,
+  14913081u, 14810233u, 14708793u, 14608733u, 14510025u, 14412642u, 14316558u, 14221747u,
+  14128182u, 14035841u, 13944700u, 13854734u, 13765921u, 13678240u, 13591669u, 13506187u,
+  13421773u, 13338408u, 13256072u, 13174747u, 13094413u, 13015053u, 12936649u, 12859184u,
+  12782641u, 12707004u, 12632257u, 12558384u, 12485371u, 12413201u, 12341861u, 12271336u,
+  12201612u, 12132676u, 12064515u, 11997116u, 11930465u, 11864551u, 11799361u, 11734884u,
+  11671107u, 11608020u, 11545612u, 11483870u, 11422786u, 11362348u, 11302546u, 11243370u,
+  11184811u, 11126859u, 11069504u, 11012737u, 10956550u, 10900933u, 10845878u, 10791376u,
+  10737419u, 10683999u, 10631108u, 10578738u, 10526881u, 10475530u, 10424678u, 10374318u,
+  10324441u, 10275042u, 10226113u, 10177648u, 10129640u, 10082083u, 10034971u, 9988297u,
+  9942054u, 9896239u, 9850843u, 9805862u, 9761290u, 9717121u, 9673350u, 9629972u,
+  9586981u, 9544372u, 9502141u, 9460281u, 9418788u, 9377658u, 9336886u, 9296467u,
+  9256396u, 9216669u, 9177281u, 9138229u, 9099507u, 9061113u, 9023041u, 8985288u,
+  8947849u, 8910721u, 8873900u, 8837382u, 8801163u, 8765240u, 8729609u, 8694266u,
+  8659209u, 8624433u, 8589935u, 8555712u, 8521761u, 8488078u, 8454661u, 8421505u,
+  8388608u, 8355968u, 8323581u, 8291443u, 8259553u, 8227907u, 8196503u, 8165338u,
+  8134408u, 8103712u, 8073247u, 8043010u, 8012999u, 7983211u, 7953644u, 7924294u,
+  7895161u, 7866241u, 7837532u, 7809032u, 7780738u, 7752649u, 7724762u, 7697075u,
+  7669585u, 7642291u, 7615191u, 7588282u, 7561563u, 7535031u, 7508685u, 7482522u,
+  7456541u, 7430740u, 7405117u, 7379669u, 7354397u, 7329296u, 7304367u, 7279606u,
+  7255013u, 7230585u, 7206321u, 7182220u, 7158279u, 7134498u, 7110874u, 7087405u,
+  7064091u, 7040930u, 7017921u, 6995061u, 6972350u, 6949786u, 6927367u, 6905093u,
+  6882961u, 6860971u, 6839120u, 6817409u, 6795835u, 6774397u, 6753094u, 6731924u,
+  6710887u, 6689981u, 6669204u, 6648557u, 6628036u, 6607642u, 6587374u, 6567229u,
+  6547207u, 6527306u, 6507527u, 6487867u, 6468325u, 6448900u, 6429592u, 6410399u,
+  6391321u, 6372356u, 6353502u, 6334761u, 6316129u, 6297607u, 6279192u, 6260886u,
+  6242686u, 6224591u, 6206601u, 6188714u, 6170931u, 6153249u, 6135668u, 6118188u,
+  6100806u, 6083524u, 6066338u, 6049250u, 6032258u, 6015361u, 5998558u, 5981849u,
+  5965233u, 5948709u, 5932276u, 5915933u, 5899681u, 5883517u, 5867442u, 5851455u,
+  5835554u, 5819739u, 5804010u, 5788366u, 5772806u, 5757329u, 5741935u, 5726624u,
+  5711393u, 5696244u, 5681174u, 5666184u, 5651273u, 5636441u, 5621685u, 5607007u,
+  5592406u, 5577880u, 5563430u, 5549054u, 5534752u, 5520524u, 5506369u, 5492286u,
+  5478275u, 5464335u, 5450467u, 5436668u, 5422939u, 5409279u, 5395688u, 5382165u,
+  5368710u, 5355321u, 5342000u, 5328744u, 5315554u, 5302429u, 5289369u, 5276373u,
+  5263441u, 5250572u, 5237765u, 5225022u, 5212339u, 5199719u, 5187159u, 5174660u,
+  5162221u, 5149841u, 5137521u, 5125260u, 5113057u, 5100912u, 5088824u, 5076794u,
+  5064820u, 5052903u, 5041042u, 5029236u, 5017486u, 5005790u, 4994149u, 4982561u,
+  4971027u, 4959547u, 4948120u, 4936745u, 4925422u, 4914151u, 4902931u, 4891763u,
+  4880645u, 4869578u, 4858561u, 4847593u, 4836675u, 4825806u, 4814986u, 4804214u,
+  4793491u, 4782815u, 4772186u, 4761605u, 4751071u, 4740583u, 4730141u, 4719745u,
+  4709394u, 4699089u, 4688829u, 4678614u, 4668443u, 4658316u, 4648234u, 4638194u,
+  4628198u, 4618245u, 4608335u, 4598467u, 4588641u, 4578857u, 4569115u, 4559414u,
+  4549754u, 4540135u, 4530557u, 4521019u, 4511521u, 4502063u, 4492644u, 4483265u,
+  4473925u, 4464623u, 4455361u, 4446136u, 4436950u, 4427802u, 4418691u, 4409618u,
+  4400582u, 4391583u, 4382620u, 4373694u, 4364805u, 4355951u, 4347133u, 4338351u,
+  4329605u, 4320893u, 4312217u, 4303575u, 4294968u, 4286395u, 4277856u, 4269352u,
+  4260881u, 4252443u, 4244039u, 4235668u, 4227331u, 4219025u, 4210753u, 4202513u,
+};
 
 // 100% bit-exact signed truncation toward zero for |num| <= 65536, 1 <= d <= 511.
 static inline int fl_div_rcp512(int num, int d) {
@@ -142,7 +199,6 @@ static inline int fl_div_rcp512(int num, int d) {
 }
 
 FL_EXPORT void *fl_dense_new(void) {
-  fl_init_rcp512();
   return calloc(1, sizeof(FLDense));
 }
 FL_EXPORT void fl_dense_free(void *s) {
@@ -252,7 +308,7 @@ static void fl_row_wide_ptr(FLDense *r, uint64_t *row_used, FLCell *row_cells,
                             int x1, int y1, int x2, int y2,
                             int ex1, int ex2, int delta) {
   const int dx = x2 - x1;
-  int fx = x1 - (ex1 << 8), fy = y1;
+  int fx = x1 - ex1 * 256, fy = y1;
 
   if (x2 > x1) {
     if (ex1 >= r->x1) return;
@@ -261,7 +317,7 @@ static void fl_row_wide_ptr(FLDense *r, uint64_t *row_used, FLCell *row_cells,
         fl_mark_unchecked(row_used, row_cells, 0, 0, delta);
         return;
       }
-      const int cross = y1 + (int)(((int64_t)((r->x0 << 8) - x1) * delta) / dx);
+      const int cross = y1 + (int)(((int64_t)r->x0 * 256 - x1) * delta / dx);
       fl_mark_unchecked(row_used, row_cells, 0, 0, cross - fy);
       fy = cross;
       ex1 = r->x0;
@@ -272,7 +328,7 @@ static void fl_row_wide_ptr(FLDense *r, uint64_t *row_used, FLCell *row_cells,
     if (span >= 3) {
       const uint32_t mag_d = delta < 0 ? (uint32_t)(-delta) : (uint32_t)delta;
       const int sign_d = delta < 0 ? -1 : 1;
-      const uint32_t first_dx = (uint32_t)(((ex1 + 1) << 8) - x1);
+      const uint32_t first_dx = (uint32_t)((int64_t)(ex1 + 1) * 256 - x1);
       FLStep step = (first_dx <= 0xFFFFFFu)
           ? fl_step32(first_dx * mag_d, 256u * mag_d, (uint32_t)dx)
           : fl_step((uint64_t)first_dx * mag_d, (uint64_t)256 * mag_d, (uint32_t)dx);
@@ -291,7 +347,7 @@ static void fl_row_wide_ptr(FLDense *r, uint64_t *row_used, FLCell *row_cells,
           row_used[idx >> 6] |= UINT64_C(1) << (idx & 63);
           FLCell *const cell = row_cells + idx;
           cell->cover = (int32_t)((uint32_t)cell->cover + d);
-          cell->area = (int32_t)((uint32_t)cell->area + (d << 8));
+          cell->area = (int32_t)((uint32_t)cell->area + ((uint32_t)d << 8));
         }
         fl_advance(&step);
         fy = ny;
@@ -302,8 +358,8 @@ static void fl_row_wide_ptr(FLDense *r, uint64_t *row_used, FLCell *row_cells,
     } else if (span > 0) {
       int idx = ex1 - r->x0;
       while (ex1 < limit) {
-        const int num = (((ex1 + 1) << 8) - x1) * delta;
-        const int ny = y1 + (num / dx);
+        const int64_t num = ((int64_t)(ex1 + 1) * 256 - x1) * delta;
+        const int ny = y1 + (int)(num / dx);
         fl_mark_unchecked(row_used, row_cells, idx++, fx + 256, ny - fy);
         fy = ny;
         fx = 0;
@@ -311,12 +367,12 @@ static void fl_row_wide_ptr(FLDense *r, uint64_t *row_used, FLCell *row_cells,
       }
     }
     if (ex1 < r->x1) {
-      fl_mark_unchecked(row_used, row_cells, ex1 - r->x0, fx + (x2 - (ex2 << 8)), y2 - fy);
+      fl_mark_unchecked(row_used, row_cells, ex1 - r->x0, fx + (x2 - ex2 * 256), y2 - fy);
     }
   } else {
     if (ex2 >= r->x1) return;
     if (ex1 >= r->x1) {
-      fy = y1 + (int)(((int64_t)((r->x1 << 8) - x1) * delta) / dx);
+      fy = y1 + (int)(((int64_t)r->x1 * 256 - x1) * delta / dx);
       ex1 = r->x1 - 1;
       fx = 256;
     }
@@ -326,7 +382,7 @@ static void fl_row_wide_ptr(FLDense *r, uint64_t *row_used, FLCell *row_cells,
       const uint32_t mag_d = delta < 0 ? (uint32_t)(-delta) : (uint32_t)delta;
       const int sign_d = delta < 0 ? -1 : 1;
       const uint32_t neg_dx = (uint32_t)(-dx);
-      const uint32_t first_dx = (uint32_t)(x1 - (ex1 << 8));
+      const uint32_t first_dx = (uint32_t)((int64_t)x1 - (int64_t)ex1 * 256);
       FLStep step = (first_dx <= 0xFFFFFFu)
           ? fl_step32(first_dx * mag_d, 256u * mag_d, neg_dx)
           : fl_step((uint64_t)first_dx * mag_d, (uint64_t)256 * mag_d, neg_dx);
@@ -345,7 +401,7 @@ static void fl_row_wide_ptr(FLDense *r, uint64_t *row_used, FLCell *row_cells,
           row_used[idx >> 6] |= UINT64_C(1) << (idx & 63);
           FLCell *const cell = row_cells + idx;
           cell->cover = (int32_t)((uint32_t)cell->cover + d);
-          cell->area = (int32_t)((uint32_t)cell->area + (d << 8));
+          cell->area = (int32_t)((uint32_t)cell->area + ((uint32_t)d << 8));
         }
         fl_advance(&step);
         fy = ny;
@@ -356,8 +412,8 @@ static void fl_row_wide_ptr(FLDense *r, uint64_t *row_used, FLCell *row_cells,
     } else if (span > 0) {
       int idx = ex1 - r->x0;
       while (ex1 > limit) {
-        const int num = ((ex1 << 8) - x1) * delta;
-        const int ny = y1 + (num / dx);
+        const int64_t num = ((int64_t)ex1 * 256 - x1) * delta;
+        const int ny = y1 + (int)(num / dx);
         fl_mark_unchecked(row_used, row_cells, idx--, fx, ny - fy);
         fy = ny;
         fx = 256;
@@ -367,7 +423,7 @@ static void fl_row_wide_ptr(FLDense *r, uint64_t *row_used, FLCell *row_cells,
     if (ex1 < r->x0) {
       fl_mark_unchecked(row_used, row_cells, 0, 0, y2 - fy);
     } else {
-      fl_mark_unchecked(row_used, row_cells, ex1 - r->x0, fx + (x2 - (ex2 << 8)), y2 - fy);
+      fl_mark_unchecked(row_used, row_cells, ex1 - r->x0, fx + (x2 - ex2 * 256), y2 - fy);
     }
   }
 }
@@ -383,7 +439,7 @@ static inline void fl_row_ptr(FLDense *r, uint64_t *row_used, FLCell *row_cells,
         fl_mark_unchecked(row_used, row_cells, 0, 0, delta);
       } else {
         fl_mark_unchecked(row_used, row_cells, ex1 - r->x0,
-                          (x1 + x2) - (ex1 << 9), delta);
+                          (x1 + x2) - ex1 * 512, delta);
       }
     }
     return;
@@ -1841,7 +1897,7 @@ FL_EXPORT int32_t fl_dense_raster(void *state, const float *x, const float *y,
                                   int32_t x1, int32_t y1, int32_t odd,
                                   int32_t *out, int32_t cap, int32_t *bounds) {
   if (x0 < 0 || y0 < 0 || x1 > 65535 || y1 > 65535 || x0 >= x1 || y0 >= y1 ||
-      !fl_dense_reserve(state, x1 - x0, y1 - y0)) return -2;
+      cap < 1 || !fl_dense_reserve(state, x1 - x0, y1 - y0)) return -2;
   FLDense *r = state;
   if (FL_UNLIKELY(r->prof != NULL)) r->prof[FL_PROF_CALLS_SPANS_UNBOUNDED]++;
   return fl_dense_run(state, x, y, start, end, contours,
@@ -2099,7 +2155,7 @@ static int fl_bezier_cubic_to_edge(
     }
   }
 
-#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
   typedef struct {
     float64x2_t p0, p1, p2, p3;
     int depth;

@@ -22,7 +22,8 @@ final class SoftwareVectorWorkspace {
   }) : preferNative = preferNative && isSimdSupported,
        temporalTiles =
            temporalTiles && preferNative && isSimdSupported && !_isWeb,
-       nativeStroke = nativeStroke && preferNative && !_isWeb;
+       nativeStroke =
+           nativeStroke && preferNative && isSimdSupported && !_isWeb;
 
   final int initialHeight;
   final bool preferNative;
@@ -88,8 +89,8 @@ final class SoftwareVectorWorkspace {
     _tiles = null;
     _coverage?.release();
     _coverage = null;
-    _triedTile = false;
-    _triedNative = false;
+    _triedTile = true;
+    _triedNative = true;
     _scanline = null;
     _strokeNativeScratch = null;
   }

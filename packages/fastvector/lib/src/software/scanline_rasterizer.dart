@@ -131,20 +131,35 @@ final class RleSpans {
   }
 
   void scaleCoverage(int opacity) {
-    if (opacity == 0) {
+    if (opacity <= 0) {
       clear();
       return;
     }
+    if (opacity >= 256) return;
     final d = data;
     var write = 0;
+    var nx0 = 0x7fffffff, ny0 = 0x7fffffff;
+    var nx1 = -0x7fffffff, ny1 = -0x7fffffff;
     for (var read = 0; read < spanCount * 2; read += 2) {
       final w = d[read + 1];
       final coverage = (((w & 255) + 1) * opacity + 128) >> 8;
       if (coverage == 0) continue;
-      d[write++] = d[read];
+      final xy = d[read];
+      final x = xy & 0xFFFF;
+      final y = (xy >>> 16) & 0xFFFF;
+      final len = w >>> 8;
+      if (x < nx0) nx0 = x;
+      if (x + len > nx1) nx1 = x + len;
+      if (y < ny0) ny0 = y;
+      if (y + 1 > ny1) ny1 = y + 1;
+      d[write++] = xy;
       d[write++] = (w & ~255) | (coverage - 1);
     }
     spanCount = write ~/ 2;
+    minX = nx0;
+    minY = ny0;
+    maxX = nx1;
+    maxY = ny1;
   }
 
   bool overlaps(RleSpans other) =>
@@ -348,9 +363,22 @@ final class FtScanlineRasterizer {
   int _denseWords = 0;
   int _denseUsedDirtyLen = 0;
   bool _denseNeedsClear = false;
+  bool _sparseDirty = false;
+  int _sparseDirtyMinY = 0, _sparseDirtyMaxY = -1;
   Uint32List? _cachedDst;
   Int32x4List? _cachedDst4;
   Uint64List? _cachedDst64;
+
+  void _clearSparseRows() {
+    if (_sparseDirty && _rowHead.isNotEmpty) {
+      final clearStart = math.max(0, _sparseDirtyMinY);
+      final clearEnd = math.min(_rowHead.length, _sparseDirtyMaxY + 1);
+      if (clearEnd > clearStart) _rowHead.fillRange(clearStart, clearEnd, -1);
+    }
+    _sparseDirty = false;
+    _sparseDirtyMinY = 0;
+    _sparseDirtyMaxY = -1;
+  }
 
   void trimIfOversized({bool aggressive = false}) {
     _cellCount = 0;
@@ -362,6 +390,9 @@ final class FtScanlineRasterizer {
     _cachedDst64 = null;
     if (aggressive) {
       _rowHead = _emptyInt32;
+      _sparseDirty = false;
+      _sparseDirtyMinY = 0;
+      _sparseDirtyMaxY = -1;
       _cellX = _emptyInt32;
       _cellCover = _emptyInt32;
       _cellArea = _emptyInt32;
@@ -370,6 +401,11 @@ final class FtScanlineRasterizer {
       final rowCap = math.max(_initialRows, _softMaxRows);
       if (_rowHead.length > rowCap) {
         _rowHead = Int32List(_initialRows)..fillRange(0, _initialRows, -1);
+        _sparseDirty = false;
+        _sparseDirtyMinY = 0;
+        _sparseDirtyMaxY = -1;
+      } else {
+        _clearSparseRows();
       }
       if (_cellX.length > _softMaxCells) {
         _cellX = Int32List(_defaultCells);
@@ -395,16 +431,22 @@ final class FtScanlineRasterizer {
   bool _valid = false;
 
   void begin(int clipX0, int clipY0, int clipX1, int clipY1) {
+    // RleSpans stores 16-bit unsigned coordinates [0, 65535].
+    if (clipX0 < 0) clipX0 = 0;
+    if (clipY0 < 0) clipY0 = 0;
+    if (clipX1 > 65535) clipX1 = 65535;
+    if (clipY1 > 65535) clipY1 = 65535;
     if (_rowHead.isEmpty || clipY1 > _rowHead.length) {
       final len = math.max(
         clipY1,
         _rowHead.isEmpty ? _initialRows : _rowHead.length * 2,
       );
       _rowHead = Int32List(len)..fillRange(0, len, -1);
-    } else if (_dirtyMaxY >= _dirtyMinY) {
-      final clearStart = math.max(0, _dirtyMinY);
-      final clearEnd = math.min(_rowHead.length, _dirtyMaxY + 1);
-      if (clearEnd > clearStart) _rowHead.fillRange(clearStart, clearEnd, -1);
+      _sparseDirty = false;
+      _sparseDirtyMinY = 0;
+      _sparseDirtyMaxY = -1;
+    } else {
+      _clearSparseRows();
     }
     if (_cellX.isEmpty) {
       _cellX = Int32List(_defaultCells);
@@ -422,6 +464,9 @@ final class FtScanlineRasterizer {
     _maxBoundY = _shl8(clipY1);
     _dirtyMinY = clipY1;
     _dirtyMaxY = clipY0 - 1;
+    _sparseDirtyMinY = clipY1;
+    _sparseDirtyMaxY = clipY0 - 1;
+    _sparseDirty = false;
     _cellCount = 0;
     _valid = false;
     _curX = 0;
@@ -1551,7 +1596,12 @@ final class FtScanlineRasterizer {
     final lastEndIdx = (endY - dstOriginY) * dstStride + (x1 - dstOriginX);
     final needUsed = (endY - y0 + 1) * words;
     final needCells = ((endY - y0 + 1) * w) << 1;
-    if (firstIdx < 0 || lastEndIdx > dst.length) {
+    if (dstStride <= 0 ||
+        startY < dstOriginY ||
+        x0 < dstOriginX ||
+        x1 - dstOriginX > dstStride ||
+        firstIdx < 0 ||
+        lastEndIdx > dst.length) {
       // The sweep did not consume the dirty bits. The next draw must clear them.
       throw RangeError(
         'Solid raster destination does not contain the draw bounds',
@@ -2069,6 +2119,9 @@ final class FtScanlineRasterizer {
     }
     if (ey < _dirtyMinY) _dirtyMinY = ey;
     if (ey > _dirtyMaxY) _dirtyMaxY = ey;
+    if (ey < _sparseDirtyMinY) _sparseDirtyMinY = ey;
+    if (ey > _sparseDirtyMaxY) _sparseDirtyMaxY = ey;
+    _sparseDirty = true;
 
     var prev = -1;
     var cur = _rowHead[ey];
@@ -2316,5 +2369,8 @@ final class FtScanlineRasterizer {
     }
     _dirtyMaxY = _minEy - 1;
     _dirtyMinY = _maxEy;
+    _sparseDirty = false;
+    _sparseDirtyMaxY = _minEy - 1;
+    _sparseDirtyMinY = _maxEy;
   }
 }

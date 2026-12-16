@@ -15,10 +15,12 @@
 #include <wasm_simd128.h>
 #endif
 
+#ifndef FL_EXPORT
 #if defined(_WIN32)
 #define FL_EXPORT __declspec(dllexport)
 #else
 #define FL_EXPORT __attribute__((visibility("default")))
+#endif
 #endif
 
 static inline uint32_t scale_premul(uint32_t premul, uint32_t factor256) {
@@ -661,7 +663,7 @@ static inline uint32_t fl_premul_advanced(
                       (double)sa * (double)da * overlap) / 255.0;
     long r = lround(v);
     if (r < 0) return 0;
-    if ((uint32_t)r > alpha) return alpha;
+    if (r > (long)alpha) return alpha;
     return (uint32_t)r;
 }
 
@@ -717,6 +719,8 @@ static inline uint32_t blend_pixel(uint32_t src, uint32_t dst, int mode) {
     }
     const uint32_t a = sa + da - blend_div255(sa * da);
     if (mode == 6 || mode == 7 || mode == 9 || (mode >= 12 && mode <= 15)) {
+        if (sa == 0) return dst;
+        if (da == 0) return src;
         return blend_advanced(sr, sg, sb, dr, dg, db, sa, da, a, mode);
     }
     if (mode == 2) {
@@ -2051,6 +2055,7 @@ FL_EXPORT void fastlottie_gradient_spans_v2(
     double sx, double sy, double ex, double ey
 ) {
     if (!dst || dst_len <= 0 || stride <= 0 || !spans || !lut || count <= 0 || opacity == 0) return;
+    if (opacity > 255) opacity = 255;
     if (mode == 0) {
         if (!radial) {
             gradient_linear_src_over(
@@ -2084,6 +2089,7 @@ FL_EXPORT void fastlottie_gradient_spans_tile_v2(
     const uint64_t *dirty_bits, int32_t dirty_words
 ) {
     if (!dst || dst_len <= 0 || stride <= 0 || !spans || !lut || count <= 0 || opacity == 0) return;
+    if (opacity > 255) opacity = 255;
     if (!dirty_bits) {
         if (!radial) {
             gradient_linear_src_over_impl(

@@ -28,7 +28,7 @@ void compositeMatteWithClipMaskDart(
   final count = clipMask.spanCount * 2;
   for (var i = 0; i < count; i += 2) {
     final w0 = data[i];
-    final y = w0 >>> 16;
+    final y = (w0 >>> 16) & 0xFFFF;
     if (y < by0) continue;
     if (y >= by1) break;
     final w1 = data[i + 1];
@@ -91,7 +91,11 @@ void compositeMatteDart(
   final lastDstEnd =
       (by0 + bh - 1 - dstOriginY) * dstStride + dstColOffset + bw;
   final srcCount = bw * bh;
-  if (firstDst < 0 ||
+  if (dstStride <= 0 ||
+      by0 < dstOriginY ||
+      dstColOffset < 0 ||
+      dstColOffset + bw > dstStride ||
+      firstDst < 0 ||
       lastDstEnd > target.length ||
       srcCount > layerBuf.length ||
       srcCount > matteBuf.length) {
@@ -554,9 +558,63 @@ void compositeInnerShadow(
   if (clipMask != null) {
     final data = clipMask.data;
     final count = clipMask.spanCount * 2;
+    if (inPlace) {
+      // Pass 1: tint RGB in-place while preserving original alpha for neighbor lookups.
+      for (var sIdx = 0; sIdx < count; sIdx += 2) {
+        final w0 = data[sIdx];
+        final y = (w0 >>> 16) & 0xFFFF;
+        if (y < y0) continue;
+        if (y >= y1) break;
+        final w1 = data[sIdx + 1];
+        final cx = w0 & 0xFFFF;
+        final len = w1 >>> 8;
+        final xStart = cx < x0 ? x0 : cx;
+        final xEnd = cx + len > x1 ? x1 : cx + len;
+        if (xStart >= xEnd) continue;
+        final row0 = y + stepY;
+        final row1 = row0 + 1;
+        final i0 = row0 >= sy0 && row0 < sy1
+            ? (row0 - sy) * srcStride - sx
+            : null;
+        final i1 = row1 >= sy0 && row1 < sy1
+            ? (row1 - sy) * srcStride - sx
+            : null;
+        final srcRow = (y - sy) * srcStride - sx;
+        final dstRow = (y - dy) * dstStride - dx;
+        for (var x = xStart; x < xEnd; x++) {
+          final p = src[srcRow + x];
+          if (p == 0) continue;
+          dst[dstRow + x] = tintPixel(p, x, i0, i1);
+        }
+      }
+      // Pass 2: apply layer opacity and clip coverage after all alpha reads finish.
+      for (var sIdx = 0; sIdx < count; sIdx += 2) {
+        final w0 = data[sIdx];
+        final y = (w0 >>> 16) & 0xFFFF;
+        if (y < y0) continue;
+        if (y >= y1) break;
+        final w1 = data[sIdx + 1];
+        final cov = (w1 & 0xFF) + 1;
+        if (opacity == 255 && cov == 256) continue;
+        final cx = w0 & 0xFFFF;
+        final len = w1 >>> 8;
+        final xStart = cx < x0 ? x0 : cx;
+        final xEnd = cx + len > x1 ? x1 : cx + len;
+        if (xStart >= xEnd) continue;
+        final dstRow = (y - dy) * dstStride - dx;
+        for (var x = xStart; x < xEnd; x++) {
+          var p = dst[dstRow + x];
+          if (p == 0) continue;
+          if (opacity != 255) p = SwarBlender.scalePremul255(p, opacity);
+          if (cov != 256) p = SwarBlender.scalePremul(p, cov);
+          dst[dstRow + x] = p;
+        }
+      }
+      return;
+    }
     for (var sIdx = 0; sIdx < count; sIdx += 2) {
       final w0 = data[sIdx];
-      final y = w0 >>> 16;
+      final y = (w0 >>> 16) & 0xFFFF;
       if (y < y0) continue;
       if (y >= y1) break;
       final w1 = data[sIdx + 1];
@@ -649,7 +707,7 @@ void fillFocalGradientSpans(
   final data = spans.data;
   for (var i = 0; i < spans.spanCount * 2; i += 2) {
     final xy = data[i], run = data[i + 1];
-    final x = xy & 65535, y = xy >>> 16;
+    final x = xy & 65535, y = (xy >>> 16) & 65535;
     final cov = (run & 255) + 1;
     var dx = (ia * (x + .5) + ic * (y + .5) + itx - cx) / radius - fx;
     var dy = (ib * (x + .5) + id * (y + .5) + ity - cy) / radius - fy;

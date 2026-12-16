@@ -306,7 +306,7 @@ final class RasterProfiler {
         timing: measureTiming,
         stats: analyzeStructure,
       );
-      ws.tileEngine?.attachProfileFrom(native);
+      ws.activeTileEngine?.attachProfileFrom(native);
     } else {
       _cCounters = null;
     }
@@ -385,7 +385,7 @@ final class RasterProfiler {
       cTiles4x4Solid += c[17];
       cSpansEmitted += c[18];
       ws.nativeCoverage?.disableProfile();
-      ws.tileEngine?.detachProfile();
+      ws.activeTileEngine?.detachProfile();
       _cCounters = null;
     }
 

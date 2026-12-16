@@ -5,7 +5,8 @@ import 'package:hooks/hooks.dart';
 void main(List<String> args) async {
   await link(args, (input, output) async {
     if (input.config.buildCodeAssets) {
-      await cLibrary.link(input: input, output: output);
+      await createCLibrary(input.config.code.targetOS)
+          .link(input: input, output: output);
     }
   });
 }

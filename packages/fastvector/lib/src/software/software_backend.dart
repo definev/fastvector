@@ -87,7 +87,7 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
     final pixels = surface.buffer;
     var outline = path;
     if (paint.style == VectorStyle.stroke) {
-      if (paint.strokeWidth <= 0) return;
+      if (!(paint.strokeWidth > 0) || !paint.strokeWidth.isFinite) return;
       _stroke.clear();
       expandStroke(
         path,
@@ -546,12 +546,18 @@ final class SoftwareVectorCanvas
 
   @override
   void drawRoundedRect(Rect2D rect, double radius, VectorPaint paint) {
-    if (rect.isEmpty) return;
-    final r = radius.clamp(0.0, math.min(rect.width, rect.height) * .5);
-    if (r == 0) {
+    if (rect.isEmpty ||
+        !rect.left.isFinite ||
+        !rect.top.isFinite ||
+        !rect.right.isFinite ||
+        !rect.bottom.isFinite) {
+      return;
+    }
+    if (!(radius > 0)) {
       drawRect(rect, paint);
       return;
     }
+    final r = radius.clamp(0.0, math.min(rect.width, rect.height) * .5);
     final l = rect.left, t = rect.top, b = rect.bottom, x = rect.right;
     const quarter = math.pi / 2;
     final path = DartVectorPath()
@@ -660,12 +666,12 @@ final class SoftwareVectorCanvas
     final top = math.min(math.min(a.dy, b.dy), math.min(c.dy, d.dy));
     final right = math.max(math.max(a.dx, b.dx), math.max(c.dx, d.dx));
     final bottom = math.max(math.max(a.dy, b.dy), math.max(c.dy, d.dy));
-    if (left >= x1 ||
-        top >= y1 ||
-        right <= x0 ||
-        bottom <= y0 ||
-        left >= right ||
-        top >= bottom) {
+    if (!(left < x1 &&
+        top < y1 &&
+        right > x0 &&
+        bottom > y0 &&
+        left < right &&
+        top < bottom)) {
       return (0, 0, 0, 0);
     }
     // Reserve the blur output halo around the transformed input bounds.
