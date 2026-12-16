@@ -48,7 +48,7 @@ Declare your `.json`, `.tgs`, or `.lottie` assets in `pubspec.yaml`:
 flutter:
   assets:
     - assets/tgs/emoji_u1f680.tgs
-    - assets/ui/settings.json
+    - assets/icons/compass.json
     - assets/bundle.lottie
 ```
 
@@ -116,48 +116,57 @@ FastLottie.network(
 
 ## Live Styling & Theming (`FastLottieStyle`)
 
-Recolor animated UI icons, switch dotLottie v2 themes, or animate colors, stroke widths, opacity, and transforms at runtime **without reloading the source or restarting playback**.
+Design Lottie icons with semantic color slots (`sid`: `surface`, `fill`, `stroke`, `accent`) and named layers, then recolor palettes, adjust individual stroke weights, or transform specific sub-layers at runtime **without reloading the source or restarting playback**.
 
-### Styled Animated UI Icons (`example/assets/ui/`)
+### Custom Multi-Slot Duotone Icons
 
-| `heart.json` | `notification.json` | `settings.json` | `bookmark.json` |
+Each icon below (`doc/assets/icons/*.json`) exposes four semantic color slots (`surface`, `fill`, `stroke`, `accent`) plus named layers for path targeting:
+
+| `heart.json` | `bell.json` | `spark.json` | `compass.json` |
 | :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-heart.gif" width="128" alt="Animated coral heart icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-bell.gif" width="128" alt="Animated amber notification icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-settings.gif" width="128" alt="Animated blue settings icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-bookmark.gif" width="128" alt="Animated emerald bookmark icon" /> |
-| `rgb(0xF43F5E)` | `rgb(0xF59E0B)` | `rgb(0x0364F7)` | `rgb(0x10B981)` |
+| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-heart.gif" width="132" alt="Animated duotone heart icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-bell.gif" width="132" alt="Animated duotone notification bell icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-spark.gif" width="132" alt="Animated duotone spark bolt icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-compass.gif" width="132" alt="Animated duotone compass icon" /> |
+| `Heart` · `Sparkle` | `Bell` · `Badge` | `Ring` · `Bolt` | `Compass` · `Needle` |
 
-### Progressive & Keyframed Overrides (`settings.json`)
+### Styling One Compiled Icon (`compass.json`)
 
-| Original | Color Override | + Stroke Width | + Transform | Keyframed Style |
+Every variant below is derived from the **same** compiled `compass.json` via `FastLottieStyle`:
+
+| Original | Semantic Color Slots | + Targeted Stroke Width | + Sub-Layer Transform | Keyframed Live Style |
 | :---: | :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-original.png" width="120" alt="Original settings icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-color.png" width="120" alt="Blue settings icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-stroke.png" width="120" alt="Purple bold stroke settings icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-transform.png" width="120" alt="Orange rotated settings icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-live.gif" width="120" alt="Keyframed color and strokeWidth animation" /> |
-| Default source | `rgb(0x0364F7)` | `strokeWidth(2.6)` | `rotateBy(24)` · `scaleBy(1.08)` | `rgbKeyframes` + `strokeWidthKeyframes` |
-
-<sub>Icons from <code>useAnimations</code> (MIT License, bundled in <code>example/assets/ui/</code>).</sub>
+| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-original.png" width="124" alt="Original Indigo compass icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-color.png" width="124" alt="Emerald and Amber slot-styled compass" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-stroke.png" width="124" alt="Purple compass with thick ring stroke" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-transform.png" width="124" alt="Orange compass with rotated scaled needle" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-live.gif" width="124" alt="Keyframed palette and ring stroke animation" /> |
+| Default palette | `slot('surface' / 'fill' / 'stroke' / 'accent')` | `path(['Compass', 'Outline', '**']).strokeWidth(10)` | `path(['Needle']).rotateBy(-82)` · `scaleBy(1.16)` | `rgbKeyframes` + `strokeWidthKeyframes` |
 
 ```dart
-// Pass a style directly to any source widget:
+// 1. Recolor semantic slots (works without indexProperties: true):
 FastLottie.asset(
-  'assets/ui/settings.json',
-  width: 64,
-  height: 64,
+  'assets/icons/compass.json',
+  width: 96,
+  height: 96,
   style: FastLottieStyle(
     values: [
-      LottieTarget.originalRgb(0x000000).rgb(0x7C3AED),
-      const LottieTarget.all().strokeWidth(2.6),
+      LottieTarget.slot('surface').rgb(0xECFDF5),
+      LottieTarget.slot('fill').rgb(0xD1FAE5),
+      LottieTarget.slot('stroke').rgb(0x047857),
+      LottieTarget.slot('accent').rgb(0xF59E0B),
     ],
   ),
 );
 
-// Or derive independent styled variants from one compiled composition:
+// 2. Combine slot colors with targeted path strokeWidth & sub-layer transforms:
 final base = await FastLottieComposition.loadAsset(
-  'assets/ui/settings.json',
+  'assets/icons/compass.json',
   options: const FastLottieOptions(indexProperties: true),
 );
-final accent = base.withStyle(
+final emphasized = base.withStyle(
   FastLottieStyle(
     values: [
-      LottieTarget.originalRgb(0x000000).rgb(0x0364F7),
-      const LottieTarget.all().rotateBy(24),
+      LottieTarget.slot('surface').rgb(0xFFF7ED),
+      LottieTarget.slot('fill').rgb(0xFFEDD5),
+      LottieTarget.slot('stroke').rgb(0xC2410C),
+      LottieTarget.slot('accent').rgb(0xEF4444),
+      LottieTarget.path(['Compass', 'Outline', '**']).strokeWidth(10),
+      LottieTarget.path(['Needle']).rotateBy(-82),
+      LottieTarget.path(['Needle']).scaleBy(1.16),
     ],
   ),
 );

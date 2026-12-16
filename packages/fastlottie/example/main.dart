@@ -21,15 +21,19 @@ class FastLottieExampleApp extends StatelessWidget {
               height: 128,
             ),
             const SizedBox(width: 24),
-            // Live color & stroke styling without recompiling the source.
+            // Live semantic slot & targeted path styling without recompiling.
             FastLottie.asset(
-              'assets/ui/settings.json',
-              width: 64,
-              height: 64,
+              'assets/icons/compass.json',
+              width: 96,
+              height: 96,
               style: FastLottieStyle(
                 values: [
-                  LottieTarget.originalRgb(0x000000).rgb(0x0364F7),
-                  const LottieTarget.all().strokeWidth(2.4),
+                  LottieTarget.slot('surface').rgb(0xECFDF5),
+                  LottieTarget.slot('fill').rgb(0xA7F3D0),
+                  LottieTarget.slot('stroke').rgb(0x065F46),
+                  LottieTarget.slot('accent').rgb(0xF59E0B),
+                  LottieTarget.path(['Compass', 'Outline', '**'])
+                      .strokeWidth(12),
                 ],
               ),
             ),
