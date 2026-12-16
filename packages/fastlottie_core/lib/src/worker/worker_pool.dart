@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../cache/shared_native_cache_stub.dart'
+    if (dart.library.ffi) '../cache/shared_native_cache_io.dart';
 import '../platform/isolate_stub.dart'
     if (dart.library.io) '../platform/isolate_io.dart';
 import '../platform/platform_stub.dart'
@@ -88,6 +90,8 @@ final class _PendingRequest<T> {
     required this.totalFrames,
     required this.poster,
     this.cancelSlot = -1,
+    this.surfaceHandle = 0,
+    this.surfaceJob = false,
   });
 
   final int reqId;
@@ -107,6 +111,8 @@ final class _PendingRequest<T> {
   final int totalFrames;
   final bool poster;
   final int cancelSlot;
+  final int surfaceHandle;
+  final bool surfaceJob;
   bool retried = false;
 }
 
@@ -122,6 +128,7 @@ final class RasterWorkerPool<T> {
     int? workerCount,
     String? diskCacheDirectory,
     this.browserAssets,
+    this.onSurfaceReady,
   }) : _workerCount = _isWeb
            ? browserRasterWorkerCount(workerCount)
            : defaultWorkerCount(workerCount),
@@ -134,6 +141,16 @@ final class RasterWorkerPool<T> {
   }
 
   final RasterWorkerListener<T> listener;
+  final void Function(
+    T context,
+    int dispatchedGen, {
+    required int frameIndex,
+    required bool presented,
+    required int vectorCount,
+    required int compressedCount,
+    required int renderMicros,
+  })?
+  onSurfaceReady;
   final int _workerCount;
   final BrowserRasterAssets? browserAssets;
   final int maximumCompressedMemoryBytes;
@@ -176,12 +193,15 @@ final class RasterWorkerPool<T> {
   bool _diskScanInProgress = false;
   Future<void>? _diskScanFuture;
   int _compressedRamBytes = 0;
+  int _sharedCacheId = 0;
+  int _sharedCacheBudget = 0;
   int _nextReqId = 1;
   int debugDispatchCount = 0;
   bool _started = false;
   bool _disposed = false;
 
   bool get isStarted => _started;
+  int get sharedNativeCacheId => _sharedCacheId;
   Future<void> get debugDiskScanReady =>
       _diskScanFuture ?? Future<void>.value();
 
@@ -189,7 +209,9 @@ final class RasterWorkerPool<T> {
   int get registeredSceneCount =>
       _registeredScenes.fold(0, (count, shard) => count + shard.length);
   int get diskBytes => _diskBytes;
-  int get compressedRamBytes => _compressedRamBytes;
+  int get compressedRamBytes =>
+      _compressedRamBytes +
+      (_sharedCacheId != 0 ? sharedNativeCacheRamBytes(_sharedCacheId) : 0);
   String? get diskCacheDirectory => _diskDir;
   bool get needsDiskBudgetEnforcement =>
       _diskDir != null && maximumDiskBytes > 0 && _diskBytes > maximumDiskBytes;
@@ -217,6 +239,13 @@ final class RasterWorkerPool<T> {
     }
     final perWorkerRam = maximumCompressedMemoryBytes ~/ _handles.length;
     final effectiveDiskDir = maximumDiskBytes > 0 ? _diskDir : null;
+    if (!_isWeb &&
+        isSharedNativeCacheSupported &&
+        maximumCompressedMemoryBytes > 0 &&
+        _sharedCacheId == 0) {
+      _sharedCacheId = sharedNativeCacheCreate(maximumCompressedMemoryBytes);
+      _sharedCacheBudget = maximumCompressedMemoryBytes;
+    }
     for (var shard = 0; shard < _handles.length; shard++) {
       final handle = _handles[shard];
       _registeredScenes.add(<String>{});
@@ -233,6 +262,9 @@ final class RasterWorkerPool<T> {
         maximumRamBytes: perWorkerRam,
         deduplicateUploads: deduplicateImageUploads,
       ));
+      if (_sharedCacheId != 0 && !isBrowserRasterWorker(handle)) {
+        handle.send((opConfigureShared, sharedCacheId: _sharedCacheId));
+      }
     }
   }
 
@@ -405,6 +437,9 @@ final class RasterWorkerPool<T> {
       maximumRamBytes: _workerRamLimits[shard],
       deduplicateUploads: deduplicateImageUploads,
     ));
+    if (_sharedCacheId != 0 && !isBrowserRasterWorker(handle)) {
+      handle.send((opConfigureShared, sharedCacheId: _sharedCacheId));
+    }
   }
 
   void _registerScene(_PendingRequest<T> request) {
@@ -465,7 +500,22 @@ final class RasterWorkerPool<T> {
       scenes.add(request.contentKey);
     }
     final handle = _handles[shard];
-    if (!isBrowserRasterWorker(handle) && request.cancelSlot >= 0) {
+    if (request.surfaceJob) {
+      handle.send((
+        opRenderSurface,
+        requestId: request.reqId,
+        entryKey: request.entryKey,
+        contentKey: request.contentKey,
+        frameIndex: request.stripStart,
+        startFrame: request.startFrame,
+        frameStep: request.frameStep,
+        width: request.width,
+        height: request.height,
+        totalFrames: request.totalFrames,
+        poster: request.poster,
+        surfaceHandle: request.surfaceHandle,
+      ));
+    } else if (!isBrowserRasterWorker(handle) && request.cancelSlot >= 0) {
       handle.send((
         opRenderStripNative,
         requestId: request.reqId,
@@ -814,6 +864,27 @@ final class RasterWorkerPool<T> {
           listener.onStripError(pending.context, error);
         }
       case (
+        repSurfaceReady,
+        requestId: final int reqId,
+        frameIndex: final int frameIndex,
+        presented: final bool presented,
+        vectorCount: final int vectorCount,
+        compressedCount: final int compressedCount,
+        renderMicros: final int renderMicros,
+      ):
+        final pending = _takeRequest(reqId);
+        if (pending == null) return;
+        _forgetIdleShard(pending.entryKey);
+        onSurfaceReady?.call(
+          pending.context,
+          pending.dispatchedGen,
+          frameIndex: frameIndex,
+          presented: presented,
+          vectorCount: vectorCount,
+          compressedCount: compressedCount,
+          renderMicros: renderMicros,
+        );
+      case (
         repStripCancelled,
         requestId: final int reqId,
         workerRamBytes: final int workerRam,
@@ -841,6 +912,19 @@ final class RasterWorkerPool<T> {
     if (shard >= _workerRamBytes.length) return;
     _compressedRamBytes += nextBytes - _workerRamBytes[shard];
     _workerRamBytes[shard] = nextBytes;
+    if (_sharedCacheId != 0 && maximumCompressedMemoryBytes > 0) {
+      final targetShared = math.max(
+        0,
+        maximumCompressedMemoryBytes - _compressedRamBytes,
+      );
+      if ((targetShared - _sharedCacheBudget).abs() >= 131072 ||
+          (targetShared == 0 && _sharedCacheBudget != 0) ||
+          (targetShared == maximumCompressedMemoryBytes &&
+              _sharedCacheBudget != targetShared)) {
+        _sharedCacheBudget = targetShared;
+        sharedNativeCacheSetBudget(_sharedCacheId, targetShared);
+      }
+    }
     _maybeRebalanceShardRam(shard);
   }
 
@@ -851,49 +935,54 @@ final class RasterWorkerPool<T> {
     if (count <= 1 || maximumCompressedMemoryBytes <= 0) return;
     final currentLimit = _workerRamLimits[hotShard];
     final hotUsed = _workerRamBytes[hotShard];
-    if (currentLimit <= 0 || hotUsed * 10 < currentLimit * 8) return;
-    if (_compressedRamBytes * 10 >= maximumCompressedMemoryBytes * 9) return;
+    if (currentLimit <= 0 || hotUsed * 20 < currentLimit * 13) return;
+    if (_compressedRamBytes * 20 >= maximumCompressedMemoryBytes * 19) return;
 
     final floorPerShard = math.min(
-      maximumCompressedMemoryBytes ~/ (count * 2),
-      512 * 1024,
+      maximumCompressedMemoryBytes ~/ (count * 4),
+      256 * 1024,
     );
-    final maxForOne = (maximumCompressedMemoryBytes * 3) ~/ 4;
+    final maxForOne = (maximumCompressedMemoryBytes * 9) ~/ 10;
     if (currentLimit >= maxForOne) return;
 
-    var donor = -1;
-    var bestSpare = 0;
-    for (var i = 0; i < count; i++) {
+    const minTransfer = 256 * 1024;
+    var remainingNeed = maxForOne - currentLimit;
+    var gained = 0;
+    final effectiveDiskDir = maximumDiskBytes > 0 ? _diskDir : null;
+
+    for (var i = 0; i < count && remainingNeed >= minTransfer; i++) {
       if (i == hotShard) continue;
       final minKeep = math.max(floorPerShard, (_workerRamBytes[i] * 5) ~/ 4);
       final spare = _workerRamLimits[i] - minKeep;
-      if (spare > bestSpare) {
-        bestSpare = spare;
-        donor = i;
-      }
-    }
-    const minTransfer = 256 * 1024;
-    if (donor < 0 || bestSpare < minTransfer) return;
-    final transfer = math.min(bestSpare ~/ 2, maxForOne - currentLimit);
-    if (transfer < minTransfer) return;
+      if (spare < minTransfer) continue;
+      // Reclaim aggressively from idle shards (0 bytes used) so single-clip
+      // hero animations claim full RAM before L1 eviction starts.
+      final take = _workerRamBytes[i] == 0 ? spare : spare ~/ 2;
+      final transfer = math.min(take, remainingNeed);
+      if (transfer < minTransfer) continue;
 
-    _workerRamLimits[donor] -= transfer;
-    _workerRamLimits[hotShard] += transfer;
-    final effectiveDiskDir = maximumDiskBytes > 0 ? _diskDir : null;
-    _handles[donor].send((
-      opConfigure,
-      diskDirectory: effectiveDiskDir,
-      maximumDiskBytes: maximumDiskBytes,
-      maximumRamBytes: _workerRamLimits[donor],
-      deduplicateUploads: deduplicateImageUploads,
-    ));
-    _handles[hotShard].send((
-      opConfigure,
-      diskDirectory: effectiveDiskDir,
-      maximumDiskBytes: maximumDiskBytes,
-      maximumRamBytes: _workerRamLimits[hotShard],
-      deduplicateUploads: deduplicateImageUploads,
-    ));
+      _workerRamLimits[i] -= transfer;
+      gained += transfer;
+      remainingNeed -= transfer;
+      _handles[i].send((
+        opConfigure,
+        diskDirectory: effectiveDiskDir,
+        maximumDiskBytes: maximumDiskBytes,
+        maximumRamBytes: _workerRamLimits[i],
+        deduplicateUploads: deduplicateImageUploads,
+      ));
+    }
+
+    if (gained > 0) {
+      _workerRamLimits[hotShard] += gained;
+      _handles[hotShard].send((
+        opConfigure,
+        diskDirectory: effectiveDiskDir,
+        maximumDiskBytes: maximumDiskBytes,
+        maximumRamBytes: _workerRamLimits[hotShard],
+        deduplicateUploads: deduplicateImageUploads,
+      ));
+    }
   }
 
   void _recordDiskWrite(String entryKey, int newSize) {
@@ -939,6 +1028,9 @@ final class RasterWorkerPool<T> {
   }
 
   void _evictKeyOnShard(String entryKey) {
+    if (_sharedCacheId != 0) {
+      sharedNativeCacheEvictEntry(_sharedCacheId, entryKey);
+    }
     if (_diskScanInProgress) _deletedDuringDiskScan.add(entryKey);
     if (_started) {
       final shard =
@@ -1026,7 +1118,73 @@ final class RasterWorkerPool<T> {
     }
   }
 
+  void dispatchSurfaceFrame({
+    required T context,
+    required int shard,
+    required int dispatchedGen,
+    required RasterScene scene,
+    required Uint8List? sourceBytes,
+    required String contentKey,
+    required String entryKey,
+    required int frameIndex,
+    required double startFrame,
+    required double frameStep,
+    required int width,
+    required int height,
+    required int totalFrames,
+    required bool poster,
+    required int surfaceHandle,
+    bool cacheOnlyPrewarm = false,
+  }) {
+    if (_disposed || (!cacheOnlyPrewarm && surfaceHandle == 0)) return;
+    _ensureStarted();
+    if (_failedShards.remove(shard)) _restartShard(shard);
+    final reqId = _nextReqId++;
+    debugDispatchCount++;
+    final request = _pendingRequests[reqId] = _PendingRequest<T>(
+      reqId: reqId,
+      shard: shard,
+      context: context,
+      dispatchedGen: dispatchedGen,
+      entryKey: entryKey,
+      contentKey: contentKey,
+      scene: scene,
+      sourceBytes: sourceBytes,
+      stripStart: frameIndex,
+      stripCount: 1,
+      startFrame: startFrame,
+      frameStep: frameStep,
+      width: width,
+      height: height,
+      totalFrames: totalFrames,
+      poster: poster,
+      surfaceHandle: cacheOnlyPrewarm ? 0 : surfaceHandle,
+      surfaceJob: true,
+    );
+    _pendingByContext[context] = request;
+    _shardInFlight[shard]++;
+    final cachedInShared =
+        _sharedCacheId != 0 &&
+        sharedNativeCacheHasAllFrames(
+          _sharedCacheId,
+          entryKey,
+          poster ? 1 : totalFrames,
+        );
+    try {
+      if (!cachedInShared && !_registeredScenes[shard].contains(contentKey)) {
+        _registerScene(request);
+      }
+      _sendRequest(request);
+    } catch (_) {
+      _takeRequest(reqId);
+      rethrow;
+    }
+  }
+
   void clearMemoryCaches() {
+    if (_sharedCacheId != 0) {
+      sharedNativeCacheClear(_sharedCacheId);
+    }
     if (!_started || _disposed) return;
     for (var i = 0; i < _handles.length; i++) {
       _handles[i].send(const (opClearMem,));
@@ -1060,10 +1218,23 @@ final class RasterWorkerPool<T> {
       sub.cancel();
     }
     _subs.clear();
+    final handlesToWait = List<WorkerHandle>.of(_handles, growable: false);
     for (final h in _handles) {
       h.dispose();
     }
     _handles.clear();
+    final sharedId = _sharedCacheId;
+    _sharedCacheId = 0;
+    if (sharedId != 0) {
+      if (handlesToWait.isEmpty) {
+        sharedNativeCacheDestroy(sharedId);
+      } else {
+        unawaited(
+          Future.wait(handlesToWait.map(workerHandleExited))
+              .whenComplete(() => sharedNativeCacheDestroy(sharedId)),
+        );
+      }
+    }
     _registeredScenes.clear();
     _lastSource.clear();
     _workerRamBytes.clear();

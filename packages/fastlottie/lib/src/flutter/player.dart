@@ -6,16 +6,24 @@ import 'dart:ui' as ui;
 import 'package:fastlottie_core/cache.dart' show formatBitstreamEntryKey;
 import 'package:fastlottie_core/fastlottie_core.dart';
 import 'package:fastlottie_core/playback.dart';
-import 'package:fastlottie_core/workers.dart' show isFlutterTestEnvironment;
+import 'package:fastlottie_core/workers.dart'
+    show
+        isFlutterTestEnvironment,
+        isSharedNativeCacheSupported,
+        nativeSurfaceClose,
+        nativeSurfaceRegister;
 import 'package:fastvector/kernels.dart' show fastlottieTelemetryEnabled;
 import 'package:fastvector_flutter/fastvector_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+import 'android_surface_ffi_stub.dart'
+    if (dart.library.ffi) 'android_surface_ffi_io.dart';
 import 'composition.dart';
 import 'worker_assets.dart';
 
+part 'android_surface_bridge.dart';
 part 'picture_cache.dart';
 part 'raster_cache.dart';
 part 'raster_coordinator.dart';
@@ -361,7 +369,9 @@ class FastLottiePlayer extends ChangeNotifier {
     final entry = _rasterEntry;
     if (entry != null && !entry.retired) {
       return (entry.rendering?.byteSize ?? 0) +
-          (entry.background?.byteSize ?? 0);
+          (entry.background?.byteSize ?? 0) +
+          entry.parkedBytes +
+          entry.surfaceBytes;
     }
     return 0;
   }
@@ -708,12 +718,6 @@ class FastLottiePlayer extends ChangeNotifier {
           !sharedPictures.bypassOversizedLoops ||
           c.quantizedFrameCount <= capacity ||
           (capacity > 0 && c.retainedFrameCount <= capacity);
-      if (!loopFits) {
-        _misses++;
-        _scene.draw(FlutterVectorCanvas(canvas), frame);
-        canvas.restore();
-        return;
-      }
       var entry = _pictureEntry;
       if (entry == null || entry.retired) {
         entry = _pictureEntry = sharedPictures._acquire(
@@ -726,6 +730,36 @@ class FastLottiePlayer extends ChangeNotifier {
       if (picture != null) {
         _hits++;
         canvas.drawPicture(picture);
+      } else if (!loopFits) {
+        _misses++;
+        // Oversized loop: avoid full-loop LRU thrashing, but still share a
+        // 1–2 frame active picture across simultaneous players (e.g. reaction
+        // walls, scrolling lists) and repeated 90/120 Hz scroll repaints.
+        final sharedUsers = entry.users.length > 1;
+        if (entry.lastDirectFrame == key) {
+          entry.directFrameRepeats++;
+        } else {
+          entry.lastDirectFrame = key;
+          entry.directFrameRepeats = 0;
+        }
+        final shouldCacheSingleUser =
+            entry.directFrameRepeats >= 2 ||
+            (entry.directFrameRepeats == 1 && c.frameRate <= 45);
+        if ((sharedUsers || shouldCacheSingleUser) &&
+            commandsPerFrame <= cache.maximumCommands) {
+          final recorder = ui.PictureRecorder();
+          _scene.draw(FlutterVectorCanvas(Canvas(recorder)), frame);
+          picture = recorder.endRecording();
+          sharedPictures._storeActive(
+            entry,
+            key,
+            picture,
+            maxFrames: sharedUsers ? 2 : 1,
+          );
+          canvas.drawPicture(picture);
+        } else {
+          _scene.draw(FlutterVectorCanvas(canvas), frame);
+        }
       } else {
         _misses++;
         if (commandsPerFrame <= cache.maximumCommands) {
@@ -770,6 +804,144 @@ class FastLottiePlayer extends ChangeNotifier {
       }
     }
     canvas.restore();
+  }
+
+  /// Resolves or initializes a zero-copy Android HardwareBuffer surface texture
+  /// for direct compositing via `TextureLayer` in `_RenderFastLottie`.
+  ///
+  /// Returns `(textureId, targetLocal, filterQuality)` once the surface has
+  /// presented its initial frame, or `null` when hardware surfaces are disabled,
+  /// unsupported, cropped by `BoxFit`, or still initializing.
+  ({int textureId, Rect targetLocal, FilterQuality filterQuality})?
+  resolveHardwareSurface({
+    required Size destinationSize,
+    required double progress,
+    BoxFit fit = BoxFit.contain,
+    Alignment alignment = Alignment.center,
+    bool useFrameRate = true,
+    double devicePixelRatio = 1,
+    FilterQuality? filterQuality,
+  }) {
+    final shared = rasterCache;
+    if (_disposed ||
+        shared == null ||
+        !shared.useHardwareSurfaces ||
+        !_AndroidSurfaceBridge.isSupported ||
+        !shared.enabled ||
+        isPoster ||
+        composition.isStatic ||
+        destinationSize.isEmpty ||
+        !destinationSize.isFinite ||
+        composition.size.isEmpty) {
+      return null;
+    }
+    final c = composition;
+    if (_layoutDestinationSize != destinationSize ||
+        _layoutFit != fit ||
+        _layoutAlignment != alignment) {
+      _layoutDestinationSize = destinationSize;
+      _layoutFit = fit;
+      _layoutAlignment = alignment;
+      _layoutFitted = applyBoxFit(fit, c.size, destinationSize);
+      _layoutSource = alignment.inscribe(
+        _layoutFitted.source,
+        Offset.zero & c.size,
+      );
+      _layoutTargetLocal = alignment.inscribe(
+        _layoutFitted.destination,
+        Offset.zero & destinationSize,
+      );
+      _layoutPixels = null;
+    }
+    // Fall back to Canvas draw when BoxFit crops the composition (e.g. cover).
+    if (_layoutFitted.source != c.size) return null;
+
+    final scale = resolutionScale ?? shared.resolutionScale;
+    final Size pixels;
+    if (_layoutPixels != null &&
+        _layoutDpr == devicePixelRatio &&
+        _layoutScale == scale) {
+      pixels = _layoutPixels!;
+    } else {
+      pixels = _layoutPixels = Size(
+        c.width *
+            _layoutTargetLocal.width /
+            _layoutSource.width *
+            devicePixelRatio *
+            scale,
+        c.height *
+            _layoutTargetLocal.height /
+            _layoutSource.height *
+            devicePixelRatio *
+            scale,
+      );
+      _layoutDpr = devicePixelRatio;
+      _layoutScale = scale;
+    }
+
+    final rasterRelative = isPoster || c.isStatic
+        ? 0.0
+        : _relativeSample(progress, useFrameRate);
+    final textureId = shared._coordinator.lookupOrStartHardwareSurface(
+      this,
+      pixels,
+      rasterRelative,
+    );
+    if (textureId == null) return null;
+    _sceneState = null;
+    c.discardPreparedScene();
+    return (
+      textureId: textureId,
+      targetLocal: _layoutTargetLocal,
+      filterQuality:
+          filterQuality ?? (scale < 1 ? FilterQuality.low : FilterQuality.low),
+    );
+  }
+
+  /// Dispatches the next authored frame directly to the entry's bound hardware
+  /// surface without repainting the Flutter widget layer tree.
+  bool advanceHardwareSurface(double progress, bool useFrameRate) {
+    final shared = rasterCache;
+    final entry = _rasterEntry;
+    if (_disposed ||
+        shared == null ||
+        entry == null ||
+        entry.retired ||
+        !entry.surfaceHasFrame ||
+        entry.surfaceHandle == 0) {
+      return false;
+    }
+    final rasterRelative = isPoster || composition.isStatic
+        ? 0.0
+        : _relativeSample(progress, useFrameRate);
+    return shared._coordinator.advanceHardwareSurface(entry, rasterRelative);
+  }
+
+  /// Whether this player currently has a hardware surface initialization
+  /// pending (used to suppress throwaway `ui.Image` strip uploads on frame 0).
+  bool get hasPendingHardwareSurface {
+    final entry = _rasterEntry;
+    return entry != null &&
+        !entry.retired &&
+        entry.useHardwareSurface &&
+        entry.surfaceCreating;
+  }
+
+  /// Whether this player prefers compositing via an Android hardware surface.
+  bool get prefersHardwareSurface {
+    final shared = rasterCache;
+    if (_disposed ||
+        shared == null ||
+        !shared.isHardwareSurfaceActive ||
+        isPoster ||
+        composition.isStatic) {
+      return false;
+    }
+    final entry = _rasterEntry;
+    if (entry != null && !entry.retired) {
+      return entry.useHardwareSurface && !entry.surfaceFailed;
+    }
+    return true;
   }
 
   /// Dispatches an asynchronous request to prepare the initial raster frame

@@ -32,6 +32,8 @@ migrate_working_dir/
 /build/
 /example/build/
 /packages/*/build/
+/packages/*/android/.cxx/
+/packages/*/android/.gradle/
 /packages/*/coverage/
 /coverage/
 

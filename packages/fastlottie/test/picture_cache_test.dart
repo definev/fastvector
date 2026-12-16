@@ -163,4 +163,80 @@ void main() {
     expect(cache.misses, 1);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  test('FastLottiePictureCache shares a bounded active picture across simultaneous players even when loop exceeds maximumFrames', () {
+    // icon has 60 frames > maximumFrames: 2, so full-loop caching is bypassed
+    // (`!loopFits`), yet simultaneous players share an active 1-2 frame window.
+    final comp = FastLottieComposition.fromJson(fixture('icon'));
+    final cache = FastLottiePictureCache(maximumCompositions: 4);
+    addTearDown(cache.dispose);
+
+    final mode = FastLottieRenderMode.vector(
+      cache: const FastLottieCache(maximumFrames: 2),
+      pictureCache: cache,
+    );
+    final players = [
+      for (var i = 0; i < 4; i++) FastLottiePlayer(comp, mode: mode),
+    ];
+    addTearDown(() {
+      for (final p in players) {
+        p.dispose();
+      }
+    });
+
+    // Frame 0: first draw registers user 0; user 1 sees sharedUsers (2+) and
+    // records once; users 2 and 3 hit cache without constructing a scene.
+    for (final p in players) {
+      record(p, 0.0);
+    }
+    expect(cache.cachedFrames, lessThanOrEqualTo(2));
+    expect(cache.hits, greaterThanOrEqualTo(2));
+    expect(players[2].debugHasScene, isFalse);
+    expect(players[3].debugHasScene, isFalse);
+
+    // Advance across 10 frames: each frame is recorded once and shared by the
+    // remaining 3 simultaneous players, while cachedFrames stays <= 2.
+    final hitsBefore = cache.hits;
+    final missesBefore = cache.misses;
+    for (var f = 1; f <= 10; f++) {
+      for (final p in players) {
+        record(p, f / 60);
+      }
+      expect(cache.cachedFrames, lessThanOrEqualTo(2));
+    }
+    expect(cache.misses - missesBefore, 10);
+    expect(cache.hits - hitsBefore, 30);
+    expect(players[2].debugHasScene, isFalse);
+    expect(players[3].debugHasScene, isFalse);
+  });
+
+  test('FastLottiePictureCache deduplicates repeated single-user draws on oversized low-fps loops without bloating', () {
+    final json = fixture('icon')..['fr'] = 30;
+    final comp = FastLottieComposition.fromJson(json);
+    final cache = FastLottiePictureCache(maximumCompositions: 4);
+    addTearDown(cache.dispose);
+
+    final player = FastLottiePlayer(
+      comp,
+      mode: FastLottieRenderMode.vector(
+        cache: const FastLottieCache(maximumFrames: 2),
+        pictureCache: cache,
+      ),
+    );
+    addTearDown(player.dispose);
+
+    // Draw 1: direct draw (no PictureRecorder overhead on single advancing frame).
+    record(player, 0.0);
+    expect(cache.cachedFrames, 0);
+    expect(cache.hits, 0);
+
+    // Draw 2 of same frame on 30fps clip: records into 1-frame active slot.
+    record(player, 0.0);
+    expect(cache.cachedFrames, 1);
+
+    // Draw 3 of same frame: hits shared active slot.
+    record(player, 0.0);
+    expect(cache.hits, 1);
+    expect(cache.cachedFrames, 1);
+  });
 }
