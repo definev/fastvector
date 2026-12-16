@@ -1,9 +1,15 @@
-## Unreleased
+## 2.1.0
 
-- Load dotLottie v1/v2 bundles directly from assets, bytes or URLs. Select a vector animation with `FastLottieOptions.animationId` or list IDs with `DotLottieManifest.fromBytes` (#63). Image layers and state machines remain unsupported.
-- Apply static and keyframed dotLottie v2 Color rules to solid fills and strokes. Use `FastLottieStyle` for color, gradient, opacity, stroke width and transform overrides in JSON, TGS and dotLottie. Indexing for path and original-color selectors is opt-in.
+### Features
+- Load dotLottie v1/v2 bundles directly from assets, bytes, or URLs. Select a vector animation with `FastLottieOptions.animationId` or list IDs and compatible themes with `DotLottieManifest.fromBytes` (#63, #66). Image layers and state machines remain unsupported.
+- Apply static and keyframed dotLottie v2 Color rules to solid fills and strokes. Use `FastLottieStyle` for color, gradient, opacity, stroke width, and transform overrides in JSON, TGS, and dotLottie (#67, #68). Indexing for path and original-color selectors is opt-in (`FastLottieOptions.indexProperties`).
 - Change themes and slot colors without reloading the source or restarting playback. Use `FastLottieComposition.withStyle` for independent variants of one compiled animation.
-- Render animated Round Corners and static Repeaters in software and on Flutter Canvas.
+- Render animated Round Corners and static Repeaters in software and on Flutter Canvas (#67).
+
+### Architecture & Performance
+- Extracted the rendering engine and headless Lottie pipeline into modular packages: `fastvector`, `fastvector_flutter`, and `fastlottie_core` (#48).
+- Accelerated software rendering and playback with span-based gradient shading, bounded layers with reusable blur scratch, fused rectangular clips, reusable path/boolean scratch buffers, short interior edge & ARM64 fixed-point optimizations, static stroke outline reuse, and held-frame picture/image sharing (#50–#65).
+- Hardened native C kernels, FFI/Wasm lifecycle, geometry, and compositing, plus gradient decoding, single-point stroke preservation, and Wasm initialization retry (#49).
 
 ## 2.0.0
 

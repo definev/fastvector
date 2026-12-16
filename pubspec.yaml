@@ -1,5 +1,6 @@
 name: fastlottie_workspace
 publish_to: none
+repository: https://github.com/definev/fastvector
 
 environment:
   sdk: ^3.14.0
@@ -12,8 +13,107 @@ workspace:
   - example
 
 dev_dependencies:
-  fastlottie_core: ^2.0.0
-  fastvector: ^2.0.0
+  fastlottie_core: ^2.1.0
+  fastvector: ^0.1.0
   ffi: ^2.2.0
   lints: ^6.0.0
+  melos: ^8.11.0
   web: ^1.1.1
+
+melos:
+  repository: https://github.com/definev/fastvector
+
+  categories:
+    fastvector:
+      - packages/fastvector
+      - packages/fastvector_flutter
+    fastlottie:
+      - packages/fastlottie_core
+      - packages/fastlottie
+
+  command:
+    version:
+      branch: main
+      mode: independent
+      linkToCommits: true
+      workspaceChangelog: true
+      includeScopes: true
+      changelogFormat:
+        includeDate: true
+        groupByType: true
+      message: |
+        chore(release): publish packages
+
+        {new_package_versions}
+    publish:
+      branch: main
+
+  scripts:
+    analyze:
+      description: Run dart analyze across publishable packages.
+      run: dart analyze packages/
+
+    format:
+      description: Format Dart files across publishable packages.
+      run: dart format packages/
+
+    format:check:
+      description: Verify Dart formatting across publishable packages.
+      run: dart format --output=none --set-exit-if-changed packages/
+
+    test:dart:
+      description: Run pure-Dart package tests.
+      exec: dart test
+      packageFilters:
+        flutter: false
+        noPrivate: true
+        dirExists: test
+
+    test:flutter:
+      description: Run Flutter package tests (excluding example).
+      exec: flutter test
+      packageFilters:
+        flutter: true
+        noPrivate: true
+        dirExists: test
+
+    test:web_worker:
+      description: Run browser worker protocol and C-Wasm parity tests in Node.
+      run: node tool/test_web_worker.cjs
+
+    test:
+      description: Run all Dart, Flutter, and Web Worker tests.
+      steps:
+        - test:dart
+        - test:flutter
+        - test:web_worker
+
+    build:wasm:
+      description: Rebuild checked-in fastlottie_simd.wasm for release (requires Zig).
+      run: dart run tool/build_wasm.dart --release
+
+    build:web_worker:
+      description: Rebuild checked-in fastlottie_worker.js for release.
+      run: dart run tool/build_web_worker.dart --release
+
+    check:web_worker:
+      description: Verify checked-in fastlottie_worker.js is up to date.
+      run: dart run tool/build_web_worker.dart --check
+
+    release:assets:
+      description: Regenerate checked-in Wasm and Web Worker release assets.
+      steps:
+        - build:wasm
+        - build:web_worker
+
+    release:check:
+      description: Run release verification checks across all publishable packages.
+      steps:
+        - format:check
+        - analyze
+        - check:web_worker
+        - test
+
+    publish:dry-run:
+      description: Validate all publishable packages with pub publish --dry-run.
+      run: dart run melos publish --dry-run

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="176" viewBox="0 0 820 176" fill="none">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <rect width="820" height="176" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <rect x="28" y="61" width="164" height="54" rx="10" fill="#FFFFFF" stroke="#0364F7" stroke-width="1.8"/>
+  <text x="110" y="93" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="13.5" font-weight="700" fill="#0F172A">VectorCanvas</text>
+
+  <rect x="234" y="61" width="218" height="54" rx="10" fill="#FFFBEB" stroke="#E6A40C" stroke-width="1.6"/>
+  <text x="343" y="93" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700" fill="#92400E">VectorCommandRecorder</text>
+
+  <rect x="502" y="24" width="290" height="52" rx="10" fill="#FFFFFF" stroke="#10B981" stroke-width="1.6"/>
+  <text x="647" y="47" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700" fill="#065F46">SoftwareVectorBackend</text>
+  <text x="647" y="64" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#047857">PixelBufferSurface (BGRA)</text>
+
+  <rect x="502" y="100" width="290" height="52" rx="10" fill="#FFFFFF" stroke="#0EA5E9" stroke-width="1.6"/>
+  <text x="647" y="123" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700" fill="#0C4A6E">FlutterVectorCanvas</text>
+  <text x="647" y="140" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11" fill="#0369A1">ui.Canvas / ui.Picture</text>
+
+  <line x1="192" y1="88" x2="232" y2="88" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr)"/>
+  <path d="M 452 76 C 476 76, 476 50, 500 50" stroke="#64748B" stroke-width="1.6" fill="none" marker-end="url(#arr)"/>
+  <path d="M 452 100 C 476 100, 476 126, 500 126" stroke="#64748B" stroke-width="1.6" fill="none" marker-end="url(#arr)"/>
+</svg>

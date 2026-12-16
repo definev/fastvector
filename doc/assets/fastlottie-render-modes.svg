@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="220" viewBox="0 0 820 220" fill="none">
+  <defs>
+    <marker id="arr3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <rect width="820" height="220" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Source -->
+  <rect x="24" y="83" width="152" height="54" rx="10" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.5"/>
+  <text x="100" y="106" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700" fill="#0F172A">LottieScene</text>
+  <text x="100" y="123" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#64748B">.json · .tgs · .lottie</text>
+
+  <!-- Mode 1: raster() -->
+  <rect x="224" y="20" width="144" height="44" rx="9" fill="#EFF6FF" stroke="#0364F7" stroke-width="1.8"/>
+  <text x="296" y="47" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700" fill="#1D4ED8">.raster()</text>
+
+  <rect x="404" y="20" width="186" height="44" rx="9" fill="#FFFFFF" stroke="#93C5FD"/>
+  <text x="497" y="47" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="12" font-weight="600" fill="#1E40AF">Worker + Strip Cache</text>
+
+  <rect x="626" y="20" width="170" height="44" rx="9" fill="#DCFCE7" stroke="#86EFAC"/>
+  <text x="711" y="47" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="#166534">drawImageRect()</text>
+
+  <!-- Mode 2: poster() -->
+  <rect x="224" y="88" width="144" height="44" rx="9" fill="#F0F9FF" stroke="#0EA5E9" stroke-width="1.5"/>
+  <text x="296" y="115" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700" fill="#0369A1">.poster()</text>
+
+  <rect x="404" y="88" width="186" height="44" rx="9" fill="#FFFFFF" stroke="#7DD3FC"/>
+  <text x="497" y="115" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="12" font-weight="600" fill="#075985">Single Frame Cache</text>
+
+  <rect x="626" y="88" width="170" height="44" rx="9" fill="#DCFCE7" stroke="#86EFAC"/>
+  <text x="711" y="115" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="#166534">Still ui.Image</text>
+
+  <!-- Mode 3: vector() -->
+  <rect x="224" y="156" width="144" height="44" rx="9" fill="#F5F3FF" stroke="#8B5CF6" stroke-width="1.5"/>
+  <text x="296" y="183" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700" fill="#6D28D9">.vector()</text>
+
+  <rect x="404" y="156" width="186" height="44" rx="9" fill="#FFFFFF" stroke="#C4B5FD"/>
+  <text x="497" y="183" text-anchor="middle" font-family="-apple-system, sans-serif" font-size="12" font-weight="600" fill="#5B21B6">ui.Picture Cache</text>
+
+  <rect x="626" y="156" width="170" height="44" rx="9" fill="#FAF5FF" stroke="#D8B4FE"/>
+  <text x="711" y="183" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="#6B21A8">FlutterVectorCanvas</text>
+
+  <!-- Connecting Arrows -->
+  <path d="M 176 96 C 200 96, 200 42, 222 42" stroke="#64748B" stroke-width="1.5" fill="none" marker-end="url(#arr3)"/>
+  <line x1="176" y1="110" x2="222" y2="110" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr3)"/>
+  <path d="M 176 124 C 200 124, 200 178, 222 178" stroke="#64748B" stroke-width="1.5" fill="none" marker-end="url(#arr3)"/>
+
+  <line x1="368" y1="42" x2="402" y2="42" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr3)"/>
+  <line x1="590" y1="42" x2="624" y2="42" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr3)"/>
+
+  <line x1="368" y1="110" x2="402" y2="110" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr3)"/>
+  <line x1="590" y1="110" x2="624" y2="110" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr3)"/>
+
+  <line x1="368" y1="178" x2="402" y2="178" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr3)"/>
+  <line x1="590" y1="178" x2="624" y2="178" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr3)"/>
+</svg>

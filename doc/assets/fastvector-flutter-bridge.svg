@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="176" viewBox="0 0 820 176" fill="none">
+  <defs>
+    <marker id="arr2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <rect width="820" height="176" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Row 1: VectorCanvas -> FlutterVectorCanvas -> ui.Canvas -->
+  <rect x="28" y="24" width="210" height="50" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <text x="133" y="54" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700" fill="#0F172A">VectorCanvas</text>
+
+  <rect x="294" y="24" width="232" height="50" rx="10" fill="#E0F2FE" stroke="#0EA5E9" stroke-width="1.6"/>
+  <text x="410" y="54" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700" fill="#0C4A6E">FlutterVectorCanvas</text>
+
+  <rect x="582" y="24" width="210" height="50" rx="10" fill="#F0FDF4" stroke="#22C55E" stroke-width="1.5"/>
+  <text x="687" y="54" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700" fill="#14532D">ui.Canvas</text>
+
+  <line x1="238" y1="49" x2="292" y2="49" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr2)"/>
+  <line x1="526" y1="49" x2="580" y2="49" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr2)"/>
+
+  <!-- Row 2: PixelBufferSurface <-> FlutterPixelBridge <-> ui.Image -->
+  <rect x="28" y="102" width="210" height="50" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <text x="133" y="132" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700" fill="#0F172A">PixelBufferSurface</text>
+
+  <rect x="294" y="102" width="232" height="50" rx="10" fill="#E0E7FF" stroke="#6366F1" stroke-width="1.6"/>
+  <text x="410" y="132" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700" fill="#312E81">FlutterPixelBridge</text>
+
+  <rect x="582" y="102" width="210" height="50" rx="10" fill="#FAF5FF" stroke="#A855F7" stroke-width="1.5"/>
+  <text x="687" y="132" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700" fill="#581C87">ui.Image</text>
+
+  <line x1="242" y1="127" x2="290" y2="127" stroke="#64748B" stroke-width="1.6" marker-start="url(#arr2)" marker-end="url(#arr2)"/>
+  <line x1="530" y1="127" x2="578" y2="127" stroke="#64748B" stroke-width="1.6" marker-start="url(#arr2)" marker-end="url(#arr2)"/>
+</svg>
