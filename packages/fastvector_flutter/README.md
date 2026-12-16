@@ -28,9 +28,9 @@ flutter pub add fastvector fastvector_flutter
 
 Use `FlutterVectorCanvas` inside a `CustomPainter`, `RenderObject.paint`, or `ui.PictureRecorder` — or replay a portable `VectorCommandRecorder` recorded in pure Dart:
 
-| Rounded Rect & Gradient | Cubic Bézier & Radial | Clip & Blend Modes | Gaussian Blur Layer |
+| Linear gradient | Radial gradient | Clip and multiply | Gaussian blur |
 | :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-rounded-gradient.png" width="128" alt="Rounded rect with linear gradient" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bezier-radial.png" width="128" alt="Bezier with radial gradient" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-clip-blend.png" width="128" alt="Clip path with blend mode" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-blur-layer.png" width="128" alt="Gaussian blur layer" /> |
+| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-rounded-gradient.png" width="132" alt="Three overlapping rounded cards" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bezier-radial.png" width="132" alt="A droplet drawn with cubic curves" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-clip-blend.png" width="132" alt="Sun and hills clipped to a circle" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-blur-layer.png" width="132" alt="Two blurred discs" /> |
 
 ```dart
 import 'package:fastvector/fastvector.dart';

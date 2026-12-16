@@ -29,10 +29,9 @@ dart pub add fastvector
 
 Every visual below is rendered directly by `SoftwareVectorBackend` into a premultiplied BGRA8888 `PixelBufferSurface`:
 
-| Rounded Rect & Linear Gradient | Cubic Bézier & Radial Gradient | Clip Path & Blend Modes | Gaussian Blur Layer |
+| Linear gradient | Radial gradient | Clip and multiply | Gaussian blur |
 | :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-rounded-gradient.png" width="144" alt="Rounded rect with linear gradient and stroke" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bezier-radial.png" width="144" alt="Cubic Bezier path with radial gradient" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-clip-blend.png" width="144" alt="Circular clip path with multiply blend mode" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-blur-layer.png" width="144" alt="Gaussian blur glow layer behind star badge" /> |
-| `drawRoundedRect`<br>`VectorGradient.linear`<br>`VectorStyle.stroke` | `DartVectorPath.cubicTo`<br>`VectorGradient.radial`<br>`StrokeCap2D.round` | `clipPath`<br>`BlendMode2D.multiply`<br>`save()` / `restore()` | `saveBlurLayer(bounds, 15, 15)`<br>`drawBezierPath` |
+| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-rounded-gradient.png" width="132" alt="Three overlapping rounded cards" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bezier-radial.png" width="132" alt="A droplet drawn with cubic curves" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-clip-blend.png" width="132" alt="Sun and hills clipped to a circle" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-blur-layer.png" width="132" alt="Two blurred discs" /> |
 
 ### Quick Start: Software Rendering
 
@@ -85,25 +84,20 @@ void main() {
 
 Bounded offscreen layers (`saveBlurLayer`, `saveLayer`) reuse scratch buffers across frames, making animated glows and blend-mode compositing fast on CPU:
 
-| Animated Blur + Multiply Blend | Code Pattern |
-| :---: | :--- |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-anim-blur-blend.gif" width="156" alt="Animated blur halo and multiply blend orbs" /> | `saveBlurLayer(bounds, 12, 12)` isolates and blurs the background halo; foreground circles compose over it with `BlendMode2D.multiply`. |
+<img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-anim-blur-blend.gif" width="154" alt="Coral and amber discs crossing over a blurred copy" />
+
+Draw both discs into a blur layer. After restoring the canvas, draw their sharp edges again. Multiply darkens the overlap.
 
 ```dart
-// Bounded Gaussian blur halo
-canvas.saveBlurLayer(const Rect2D.fromLTWH(8, 8, 164, 164), 12, 12);
-canvas.drawBezierPath(cyanGlow, VectorPaint()..color = const Color32(0xFF1FE0F4));
-canvas.drawBezierPath(violetGlow, VectorPaint()..color = const Color32(0xFF8B5CF6));
+final coral = VectorPaint()..color = const Color32(0xFFF25053);
+final amber = VectorPaint()..color = const Color32(0xFFFFBB46);
+canvas.saveBlurLayer(const Rect2D.fromLTWH(0, 0, 192, 192), 12, 12);
+canvas.drawBezierPath(a, coral);
+canvas.drawBezierPath(b, amber);
 canvas.restore();
 
-// Foreground shapes composited with BlendMode2D
-canvas.drawBezierPath(orb1, VectorPaint()..color = const Color32(0xEE0EA5E9));
-canvas.drawBezierPath(
-  orb2,
-  VectorPaint()
-    ..color = const Color32(0xEEF43F5E)
-    ..blendMode = BlendMode2D.multiply,
-);
+canvas.drawBezierPath(a, coral);
+canvas.drawBezierPath(b, amber..blendMode = BlendMode2D.multiply);
 ```
 
 ---
@@ -112,13 +106,18 @@ canvas.drawBezierPath(
 
 Combine arbitrary paths with `canvas.paths.combine(PathOp2D.*, pathA, pathB)` — or call `PolygonBoolean.combine` directly on `PolyPath` with a reusable `PolygonBooleanScratch` for zero-churn per-frame updates:
 
-| Inputs (`A`, `B`) | `PathOp2D.union` | `PathOp2D.intersect` | `PathOp2D.difference` | `PathOp2D.xor` | Live `xor` Motion |
+A is the left circle and B is the right. Thin outlines show the original paths. The dark fill shows the result.
+
+| A and B | Union | Intersect | A − B | B − A | XOR |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-inputs.png" width="112" alt="Boolean inputs rounded rect and circle" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-union.png" width="112" alt="PathOp2D.union output" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-intersect.png" width="112" alt="PathOp2D.intersect output" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-difference.png" width="112" alt="PathOp2D.difference output" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-xor.png" width="112" alt="PathOp2D.xor output" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-anim-boolean.gif" width="112" alt="Animated polygon boolean xor" /> |
-| Rounded rect + circle | `A ∪ B` | `A ∩ B` | `A \ B` | `A ⊕ B` | Per-frame `combine` |
+| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-inputs.png" width="100" alt="Teal A and coral B" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-union.png" width="100" alt="Both circles" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-intersect.png" width="100" alt="Only the overlap" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-difference.png" width="100" alt="Left crescent" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-reverseDifference.png" width="100" alt="Right crescent" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-xor.png" width="100" alt="Both crescents" /> |
+
+Use `difference` for A − B and `reverseDifference` for B − A. With `xor`, only the areas covered by exactly one circle remain filled as B moves.
+
+<img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-anim-boolean.gif" width="144" alt="Moving circle alternately cuts out and reveals parts of the stationary circle" />
 
 ```dart
-final combined = canvas.paths.combine(PathOp2D.xor, rectPath, circlePath);
+final combined = canvas.paths.combine(PathOp2D.xor, a, b);
 canvas.drawBezierPath(combined, fillPaint);
 ```
 

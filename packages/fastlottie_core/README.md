@@ -43,7 +43,7 @@ void main() {
     session.renderFrame(scene.start);
     // Premultiplied BGRA8888 pixels (256 * 256 * 4 bytes).
     final bgra = session.copyBgraBytes();
-    print('Rendered ${bgra.length} bytes (${scene.width}x${scene.height} @ ${scene.frameRate} fps)');
+    print('Rendered ${bgra.length} bytes (${scene.width}x${scene.height} @ ${scene.fps} fps)');
   } finally {
     session.dispose();
     scene.dispose();
@@ -59,10 +59,11 @@ You can also draw a `LottieScene` directly into any `fastvector` `VectorCanvas` 
 
 `fastlottie_core` compiles standard Lottie `.json`, gzip-compressed `.tgs`, and `.lottie` (dotLottie v1/v2) archives — including animated **Round Corners (`rd`)**, static **Repeaters (`rp`)**, **Trim Paths (`tm`) & animated dashes**, **Merge Paths**, **gradients**, **masks**, **track mattes**, and **precompositions**:
 
-| Animated Round Corners (`rd`) | Repeater (`rp`) | Trim Paths & Dashes (`tm`) | Telegram Sticker (`.tgs`) |
-| :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-round-corners.gif" width="140" alt="Animated round corners polystar" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-repeater.gif" width="140" alt="Rotating 12-copy radial repeater" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-trim.gif" width="140" alt="Animated trim paths and dashed stroke" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-noto-rocket.gif" width="140" alt="Animated Noto Emoji rocket TGS" /> |
-| Keyframed corner radius | 12× copies · rotation + opacity ramp | Animated start/end/offset + dashes | Gzipped Lottie (Noto Emoji) |
+| [Round corners (`rd`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/round-corners.json) | [Repeater (`rp`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/repeater.json) | [Trim paths (`tm`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/trim.json) |
+| :---: | :---: | :---: |
+| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-round-corners.gif" width="124" alt="Corner radius from 0 to 48 px" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-repeater.gif" width="124" alt="Rotating group of 12 static copies" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-trim.gif" width="124" alt="Arc from 22% to 88% of a circle" /> |
+
+The square changes its corner radius. The wheel rotates as one layer with 12 fixed copies. The arc animates the end of a path from 22% to 88%. Select a heading to inspect the JSON.
 
 Features outside the supported 2D vector subset (such as image layers, text layers, 3D layers, or dotLottie state machines) fail fast with `UnsupportedLottieException` including the exact JSON path. Opt in to `FastLottieOptions(compliance: FastLottieCompliance.lenient)` to tolerate extra metadata and omit unsupported optional layer effects while inspecting `scene.warnings`.
 
@@ -72,12 +73,10 @@ Features outside the supported 2D vector subset (such as image layers, text laye
 
 Override semantic color slots (`sid`), gradients, opacity, stroke widths, and sub-layer transforms — including **keyframed dynamic overrides** (`rgbKeyframes`, `strokeWidthKeyframes`, `opacityKeyframes`, `rotationKeyframes`, `positionXYKeyframes`, `scaleXYKeyframes`) — without re-parsing the source.
 
-Below is a single compiled duotone icon (`doc/assets/icons/compass.json`) with four semantic color slots (`surface`, `fill`, `stroke`, `accent`) and named layers (`Compass`, `Needle`):
+The [pocket compass](https://github.com/definev/fastvector/blob/main/doc/assets/icons/compass.json) exposes four slots. The example below changes the dial, markings and rim width over a two-second loop.
 
-| Original | Semantic Color Slots | + Ring Stroke Width | + Needle Transform | Keyframed Live Style |
-| :---: | :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-original.png" width="124" alt="Original Indigo compass icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-color.png" width="124" alt="Emerald and Amber slot-styled compass" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-stroke.png" width="124" alt="Purple compass with thick ring stroke" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-transform.png" width="124" alt="Orange compass with rotated scaled needle" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-live.gif" width="124" alt="Keyframed palette and ring stroke animation" /> |
-| Default palette | `slot('surface' / 'fill' / 'stroke' / 'accent')` | `path(['Compass', 'Outline', '**']).strokeWidth(10)` | `path(['Needle']).rotateBy(-82)` · `scaleBy(1.16)` | `rgbKeyframes` + `strokeWidthKeyframes` |
+<img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-compass.gif" width="120" alt="Original pocket compass" />
+<img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-live.gif" width="120" alt="Animated dial colors and rim width" />
 
 ```dart
 import 'package:fastlottie_core/fastlottie_core.dart';
@@ -89,30 +88,21 @@ final base = LottieScene.fromBytes(
 
 final styled = base.withStyle(
   FastLottieStyle(
-    themeId: 'dark', // Applied for dotLottie v2 bundles; ignored on JSON/TGS
     values: [
-      LottieTarget.slot('surface').rgbKeyframes(const [
-        (frame: 0, value: 0xEEF2FF, hold: false),
-        (frame: 20, value: 0xFFF1F2, hold: false),
-        (frame: 40, value: 0xECFDF5, hold: false),
-        (frame: 60, value: 0xEEF2FF, hold: false),
+      LottieTarget.slot('fill').rgbKeyframes(const [
+        (frame: 0, value: 0xFFFBEF, hold: false),
+        (frame: 30, value: 0x243F50, hold: false),
+        (frame: 60, value: 0xFFFBEF, hold: false),
       ]),
       LottieTarget.slot('stroke').rgbKeyframes(const [
-        (frame: 0, value: 0x312E81, hold: false),
-        (frame: 20, value: 0x9F1239, hold: false),
-        (frame: 40, value: 0x065F46, hold: false),
-        (frame: 60, value: 0x312E81, hold: false),
-      ]),
-      LottieTarget.slot('accent').rgbKeyframes(const [
-        (frame: 0, value: 0x06B6D4, hold: false),
-        (frame: 20, value: 0xF59E0B, hold: false),
-        (frame: 40, value: 0x10B981, hold: false),
-        (frame: 60, value: 0x06B6D4, hold: false),
+        (frame: 0, value: 0x244452, hold: false),
+        (frame: 30, value: 0xBFE7DE, hold: false),
+        (frame: 60, value: 0x244452, hold: false),
       ]),
       LottieTarget.path(['Compass', 'Outline', '**']).strokeWidthKeyframes(const [
-        (frame: 0, value: 7.5, hold: false),
-        (frame: 30, value: 13.5, hold: false),
-        (frame: 60, value: 7.5, hold: false),
+        (frame: 0, value: 4, hold: false),
+        (frame: 30, value: 10, hold: false),
+        (frame: 60, value: 4, hold: false),
       ]),
     ],
   ),

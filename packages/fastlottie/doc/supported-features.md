@@ -13,6 +13,12 @@ for unsupported features. Opt-in lenient compilation can omit extra metadata
 and unsupported optional layer effects and record their locations in
 `FastLottieComposition.warnings`. See the [user guide](user-guide.md#4-handling-unsupported-features).
 
+| [Round corners (`rd`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/round-corners.json) | [Repeater (`rp`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/repeater.json) | [Trim paths (`tm`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/trim.json) |
+| :---: | :---: | :---: |
+| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-round-corners.gif" width="124" alt="Corner radius from 0 to 48 px" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-repeater.gif" width="124" alt="Rotating group of 12 static copies" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-trim.gif" width="124" alt="Arc from 22% to 88% of a circle" /> |
+
+The square changes its corner radius. The wheel rotates as one layer with 12 fixed copies. The arc animates the end of a path from 22% to 88%. Select a heading to inspect the JSON.
+
 | Category | Supported Features & Constraints |
 | :--- | :--- |
 | **Layers** | Shape (`ty: 4`), Null (`ty: 3`), Solid (`ty: 1`), Precomp (`ty: 0`); parenting, hidden flag (`hd`), `ip`/`op` ranges; 17 layer blend modes (`bm: 0..16`); normal and inverted alpha/luma track mattes from the immediately preceding layer (`tt: 1..4`); layer masks (`Add`, `Subtract`, `Intersect`, `Difference`, `None`, `inv`, opacity, and expansion `x`). |
