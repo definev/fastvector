@@ -1,45 +1,45 @@
-# Báo cáo Benchmark Software Renderer: `fastlottie` vs `ThorVG 1.2` vs `rlottie (TG)` vs `tlottie (Rust)`
+# Software Renderer Benchmark Report: `fastlottie` vs `ThorVG 1.2` vs `rlottie (TG)` vs `tlottie (Rust)`
 
-## 1. Môi trường & Cấu hình đo (Fairness Protocol)
+## 1. Environment & Measurement Configuration (Fairness Protocol)
 
-- **Thiết bị:** Apple M5 (10 cores, 16.0 GB RAM)
-- **Hệ điều hành:** macOS-27.2.1-arm64-arm-64bit-Mach-O (arm64)
-- **Thời điểm đo:** 2026-12-16T14:15:58
+- **Device:** Apple M5 (10 cores, 16.0 GB RAM)
+- **OS:** macOS-27.2.1-arm64-arm-64bit-Mach-O (arm64)
+- **Timestamp:** 2026-12-16T14:15:58
 - **fastlottie (Dart SDK AOT):** `3.15.0-256.0.dev (dev) (Mon Dec 14 16:09:18 2026 -0800) on "macos_arm64"` + `libfastvector_simd.dylib` (`-O3`, NEON)
 - **ThorVG (upstream HEAD):** v1.2.0, commit `036cc46` (2026-12-16 15:08:58 +0900), Meson Release `-O3`, `simd=true` (NEON), `engines=cpu`, `loaders=lottie`
 - **rlottie (Telegram `desktop-app/rlottie`):** commit `cbfdcdd` (2025-05-11 10:10:42 +0400), CMake Release `-O3`, `LOTTIE_THREAD=OFF`, `LOTTIE_CACHE=OFF`
 - **tlottie (`dkaraush/tlottie` Rust):** v1.0.7, commit `b648861` (2026-12-04 02:45:30 +0400), `rustc -C opt-level=3 -C lto=fat -C codegen-units=1`, NEON SIMD, `TLOTTIE_CHANNEL_BGRA`
-- **Giao thức đo chính (Primary — Pure 1T Uncached):** 1 luồng duy nhất, không dùng partial/dirty-rect (`ThorVG EngineOption::None`, `draw(true)`), không cache coverage (`fastlottie retainCoverage=false`), cùng chuỗi frame nguyên (24 frame mẫu/animation), 3 vòng warmup + 15 vòng đo, pixel format 32-bit premultiplied `ARGB8888`/`BGRA8888`.
+- **Primary Protocol (Pure 1T Uncached):** single thread, no partial/dirty-rect (`ThorVG EngineOption::None`, `draw(true)`), no coverage caching (`fastlottie retainCoverage=false`), identical integer frame sequence (24 sample frames/animation), 3 warmup + 15 timed rounds, 32-bit premultiplied `ARGB8888`/`BGRA8888` pixel format.
 
-## 2. Tóm tắt điều hành (Executive Summary — 100% Visual Parity)
+## 2. Executive Summary (100% Visual Parity)
 
-### Toàn bộ 16/16 fixture (100% 4-Way Visual Parity)
+### All 16/16 Fixtures (100% 4-Way Visual Parity)
 
-| Kích thước | `FL Retained` *(opt-in)* (µs) | `FL Uncached` (µs) | `tlottie (Rust)` (µs) | `ThorVG 1T` (µs) | `rlottie (TG)` (µs) | `FL` vs `tlottie` | `FL` vs `ThorVG` | `FL` vs `rlottie` |
+| Size | `FL Retained` *(opt-in)* (µs) | `FL Uncached` (µs) | `tlottie (Rust)` (µs) | `ThorVG 1T` (µs) | `rlottie (TG)` (µs) | `FL` vs `tlottie` | `FL` vs `ThorVG` | `FL` vs `rlottie` |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **128x128** | **16.3** | **37.7** | 38.5 | 91.0 | 130.2 | **1.02×** | **2.41×** | **3.45×** |
 | **256x256** | **32.2** | **60.6** | 102.1 | 159.6 | 215.3 | **1.68×** | **2.63×** | **3.55×** |
 | **512x512** | **92.0** | **120.2** | 257.8 | 317.6 | 425.0 | **2.15×** | **2.64×** | **3.54×** |
 
-### Nhóm 6 Core JSON (UI, Features, Many Shapes, Morph)
+### 6 Core JSON Fixtures (UI, Features, Many Shapes, Morph)
 
-| Kích thước | `FL Retained` *(opt-in)* (µs) | `FL Uncached` (µs) | `tlottie (Rust)` (µs) | `ThorVG 1T` (µs) | `rlottie (TG)` (µs) | `FL` vs `tlottie` | `FL` vs `ThorVG` | `FL` vs `rlottie` |
+| Size | `FL Retained` *(opt-in)* (µs) | `FL Uncached` (µs) | `tlottie (Rust)` (µs) | `ThorVG 1T` (µs) | `rlottie (TG)` (µs) | `FL` vs `tlottie` | `FL` vs `ThorVG` | `FL` vs `rlottie` |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **128x128** | **2.1** | **3.9** | 5.6 | 16.4 | 18.0 | **1.44×** | **4.18×** | **4.60×** |
 | **256x256** | **3.6** | **4.8** | 14.1 | 28.1 | 32.4 | **2.94×** | **5.86×** | **6.75×** |
 | **512x512** | **6.9** | **8.7** | 38.6 | 56.6 | 68.3 | **4.44×** | **6.53×** | **7.87×** |
 
-### Nhóm 10 Telegram TGS chuẩn (42–64KB)
+### 10 Standard Telegram TGS Stickers (42–64KB)
 
-| Kích thước | `FL Retained` *(opt-in)* (µs) | `FL Uncached` (µs) | `tlottie (Rust)` (µs) | `ThorVG 1T` (µs) | `rlottie (TG)` (µs) | `FL` vs `tlottie` | `FL` vs `ThorVG` | `FL` vs `rlottie` |
+| Size | `FL Retained` *(opt-in)* (µs) | `FL Uncached` (µs) | `tlottie (Rust)` (µs) | `ThorVG 1T` (µs) | `rlottie (TG)` (µs) | `FL` vs `tlottie` | `FL` vs `ThorVG` | `FL` vs `rlottie` |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **128x128** | **55.6** | **146.9** | 122.2 | 254.6 | 426.9 | **0.83×** | **1.73×** | **2.91×** |
 | **256x256** | **120.1** | **277.8** | 335.0 | 452.2 | 671.5 | **1.21×** | **1.63×** | **2.42×** |
 | **512x512** | **433.8** | **581.5** | 806.2 | 893.7 | 1273.4 | **1.39×** | **1.54×** | **2.19×** |
 
-## 3.1. Chi tiết Pure 1T Uncached — `128x128` (Median µs/frame, nhỏ hơn là nhanh hơn)
+## 3.1. Detailed Pure 1T Uncached — `128x128` (Median µs/frame, lower is faster)
 
-| Fixture | Nhóm | `fastlottie` (µs) | `rlottie (TG)` (µs) | `ThorVG 1T` (µs) | vs `rlottie (TG)` | vs `ThorVG` | `fastlottie` FPS |
+| Fixture | Category | `fastlottie` (µs) | `rlottie (TG)` (µs) | `ThorVG 1T` (µs) | vs `rlottie (TG)` | vs `ThorVG` | `fastlottie` FPS |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `icon` | Simple UI | **12.7** | 18.2 | 9.8 | **1.44×** | **0.78×** | 78969 |
 | `ui_loading2` | Simple UI | **3.3** | 6.2 | 5.4 | **1.89×** | **1.65×** | 305892 |
@@ -58,9 +58,9 @@
 | `tg_vicat_1` | Telegram TGS | **344.2** | 900.6 | 586.4 | **2.62×** | **1.70×** | 2905 |
 | `tg_vicat_2` | Telegram TGS | **327.0** | 997.2 | 530.8 | **3.05×** | **1.62×** | 3058 |
 
-## 3.2. Chi tiết Pure 1T Uncached — `256x256` (Median µs/frame, nhỏ hơn là nhanh hơn)
+## 3.2. Detailed Pure 1T Uncached — `256x256` (Median µs/frame, lower is faster)
 
-| Fixture | Nhóm | `fastlottie` (µs) | `rlottie (TG)` (µs) | `ThorVG 1T` (µs) | vs `rlottie (TG)` | vs `ThorVG` | `fastlottie` FPS |
+| Fixture | Category | `fastlottie` (µs) | `rlottie (TG)` (µs) | `ThorVG 1T` (µs) | vs `rlottie (TG)` | vs `ThorVG` | `fastlottie` FPS |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `icon` | Simple UI | **10.5** | 33.4 | 18.6 | **3.20×** | **1.78×** | 95650 |
 | `ui_loading2` | Simple UI | **4.8** | 10.4 | 9.3 | **2.15×** | **1.93×** | 206601 |
@@ -79,9 +79,9 @@
 | `tg_vicat_1` | Telegram TGS | **620.2** | 1441.3 | 1078.2 | **2.32×** | **1.74×** | 1612 |
 | `tg_vicat_2` | Telegram TGS | **595.8** | 1546.5 | 867.3 | **2.60×** | **1.46×** | 1678 |
 
-## 3.3. Chi tiết Pure 1T Uncached — `512x512` (Median µs/frame, nhỏ hơn là nhanh hơn)
+## 3.3. Detailed Pure 1T Uncached — `512x512` (Median µs/frame, lower is faster)
 
-| Fixture | Nhóm | `fastlottie` (µs) | `rlottie (TG)` (µs) | `ThorVG 1T` (µs) | vs `rlottie (TG)` | vs `ThorVG` | `fastlottie` FPS |
+| Fixture | Category | `fastlottie` (µs) | `rlottie (TG)` (µs) | `ThorVG 1T` (µs) | vs `rlottie (TG)` | vs `ThorVG` | `fastlottie` FPS |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `icon` | Simple UI | **23.9** | 70.9 | 43.1 | **2.97×** | **1.81×** | 41924 |
 | `ui_loading2` | Simple UI | **9.6** | 22.1 | 21.2 | **2.31×** | **2.22×** | 104329 |
@@ -100,7 +100,7 @@
 | `tg_vicat_1` | Telegram TGS | **1413.0** | 2950.2 | 2406.3 | **2.09×** | **1.70×** | 708 |
 | `tg_vicat_2` | Telegram TGS | **1297.9** | 3051.4 | 1543.3 | **2.35×** | **1.19×** | 770 |
 
-## 4. So sánh các chế độ tối ưu, đa luồng & `medz/dartc` (256×256, Median µs/frame)
+## 4. Optimized, Multi-Threaded & `medz/dartc` Modes (256×256, Median µs/frame)
 
 | Fixture | FL SDK FFI 1T | FL SDK Retained | FL SDK Pure Dart | rlottie (TG) 1T | tlottie (Rust) 1T | ThorVG 1T | ThorVG 1T Smart | ThorVG 4T Smart |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -122,7 +122,7 @@
 | `tg_vicat_2` | 595.8 | 406.5 | 1163.6 | 1546.5 | 689.9 | 867.3 | 1127.1 | 439.4 |
 | **Geomean** | **60.6** | **32.2** | **112.9** | **215.3** | **102.1** | **159.6** | **157.9** | **119.7** |
 
-## 5. Thời gian Load / Parse / Compile (Median µs, từ buffer JSON trong RAM)
+## 5. Load / Parse / Compile Time (Median µs, from JSON buffer in RAM)
 
 | Fixture | `fastlottie` Total (µs) | `fastlottie` Compile-only (µs) | `ThorVG` (µs) |
 | :--- | ---: | ---: | ---: |
@@ -143,7 +143,7 @@
 | `tg_vicat_1` | 4189.0 | 1665.0 | 2621.1 |
 | `tg_vicat_2` | 3722.0 | 1511.0 | 2016.2 |
 
-## 6. Bộ nhớ (Peak RSS) & Kích thước Binary
+## 6. Memory (Peak RSS) & Binary Size
 
 | Engine / Mode | Peak RSS (MiB) | Binary Size (MiB) |
 | :--- | ---: | ---: |
@@ -154,11 +154,11 @@
 | rlottie Telegram (C++ -O3) | 18.4 | 0.47 |
 | tlottie (Rust LTO + NEON) | 18.1 | 0.96 |
 
-## 7. Kết quả thử nghiệm biên dịch với `medz/dartc`
+## 7. Experimental Compilation with `medz/dartc`
 
-- **Trạng thái biên dịch `bench_fastlottie.dart`:** `skipped` (exit code: `-`, thời gian: `0s`)
+- **Build status (`bench_fastlottie.dart`):** `skipped` (exit code: `-`, time: `0s`)
 
-## 8. Kiểm chứng độ chính xác hình ảnh (Visual Parity @ 256×256)
+## 8. Visual Parity Verification (@ 256×256)
 
 | Fixture | Non-Zero Pixels (FL / TVG / RL-TG) | FL vs ThorVG (PSNR / MAE) | FL vs rlottie (TG) (PSNR / MAE) | 3-Way Parity |
 | :--- | ---: | ---: | ---: | :---: |

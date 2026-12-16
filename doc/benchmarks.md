@@ -1,37 +1,134 @@
 # Performance Benchmarks
 
-This document collects standardized software renderer benchmarks and release-build Flutter app comparisons for **FastLottie** and **FastVector**.
+This document summarizes standardized software-renderer benchmarks, end-to-end on-screen display stress tests (`S1–S5`), and real-world Flutter app comparisons for **FastLottie** and **FastVector** (`2.1.0`, through PRs #75–#79).
 
-- Full 16-fixture software renderer report: [`benchmark/results/report.md`](../benchmark/results/report.md)
+- Apple M5 software renderer report (16 fixtures): [`benchmark/results/report.md`](../benchmark/results/report.md)
+- Pixel 7a 6-engine software renderer report: [`benchmark/results/report_pixel7a.md`](../benchmark/results/report_pixel7a.md)
+- Pixel 7a on-screen `S1–S5` stress report: [`benchmark/results/report_onscreen_pixel7a.md`](../benchmark/results/report_onscreen_pixel7a.md) · [`results_onscreen_pixel7a.json`](../benchmark/results/results_onscreen_pixel7a.json)
+- iPhone 16 on-screen `S1–S5` stress report: [`benchmark/results/report_onscreen_iphone16.md`](../benchmark/results/report_onscreen_iphone16.md) · [`results_onscreen_iphone16.json`](../benchmark/results/results_onscreen_iphone16.json)
 - Isolated FastVector CPU microbenchmarks: [`benchmark/fastvector/README.md`](../benchmark/fastvector/README.md)
 
 ---
 
-## 1. Software Renderer Head-to-Head (`FastLottie 2.0.0`, Apple M5, 16 fixtures)
+## 1. Software Renderer Head-to-Head (`FastLottie 2.1.0`, 16-Fixture Suite)
 
-Standardized single-threaded uncached benchmark across 16 fixtures (6 core JSON + 10 Telegram TGS, 24 frames each, 3 warmup + 15 timed rounds) with **100% 4-way visual parity** (35.0–80.1 dB PSNR). Geometric mean median frame time in **µs/frame** (lower is faster):
+Standardized 1-thread uncached benchmark across 16 fixtures (6 core JSON + 10 Telegram TGS, 24 sample frames each, 3 warmup + 15 timed rounds, no partial/dirty-rect, premultiplied 32-bit `BGRA8888`/`ARGB8888`, 35.0–65.6 dB PSNR vs `ThorVG 1.2` / `rlottie`). Geometric mean median frame time in **µs/frame** (lower is faster).
 
-| Resolution | FastLottie 1T Uncached (FFI) | FastLottie 1T Pure Dart | FastLottie 1T Retained *(opt-in)* | `tlottie` (Rust 1T) | `ThorVG 1.2` (C++ 1T) | `rlottie` (TG C++ 1T) | Uncached FFI vs ThorVG / rlottie / tlottie |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
-| **128×128** | **78.8 µs** | 116.8 µs | 22.5 µs | 37.5 µs | 89.4 µs | 129.0 µs | **1.13×** / **1.64×** / 0.48× |
-| **256×256** | **131.4 µs** | 205.2 µs | 51.2 µs | 99.6 µs | 150.7 µs | 208.3 µs | **1.15×** / **1.58×** / 0.76× |
-| **512×512** | **250.5 µs** | 390.2 µs | 177.4 µs | 249.8 µs | 293.6 µs | 399.8 µs | **1.17×** / **1.60×** / **1.00×** *(1.03× on TGS)* |
+> To avoid inflating geomeans with the static `features` fixture, the summary tables below report the **15 dynamic fixtures** (and the **10 Telegram TGS** subset separately). Full `16/16` and per-fixture breakdowns are in [`report.md`](../benchmark/results/report.md) and [`report_pixel7a.md`](../benchmark/results/report_pixel7a.md).
 
-Key takeaways:
+### 1.1 Desktop — Apple M5 *(macOS 27.2.1, Dart 3.15 AOT)*
 
-- **Pure Dart (no FFI/C)** alone outperforms C++ `rlottie (TG)` across all three resolutions (`116.8` vs `129.0 µs` at `128×128`, `205.2` vs `208.3 µs` at `256×256`, `390.2` vs `399.8 µs` at `512×512`).
-- **Opt-in loop coverage cache (`retainLoopCoverage: true`)** reaches `22.5` / `51.2` / `177.4 µs` — outperforming even 4-thread `ThorVG 4T Smart` (`72.6` / `113.9` / `217.0 µs`) and `tlottie (Rust)` across every resolution.
-- **UTF-8 parse & compile (Apple M5, 2.0.0):** **18.0 µs – 5.54 ms** total (`9.0 µs – 1.90 ms` compile-only) across the 16-fixture suite.
+| Subset | Resolution | `FL FFI 1T` *(uncached)* | `FL Pure Dart` | `FL Retained` *(opt-in)* | `tlottie 1.0.7` *(Rust 1T)* | `ThorVG 1.2` *(C++ 1T)* | `ThorVG 4T Smart` | `rlottie` *(TG C++ 1T)* | `FL FFI 1T` vs `tlottie` / `ThorVG 1T` / `rlottie` |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| **15 dynamic** | **128×128** | **64.6** | 118.1 | 26.8 | 50.6 | 106.1 | 85.5 | 172.6 | 0.78× / **1.64×** / **2.67×** |
+| **15 dynamic** | **256×256** | **108.4** | 207.8 | 55.2 | 129.0 | 185.5 | 132.8 | 275.7 | **1.19×** / **1.71×** / **2.54×** |
+| **15 dynamic** | **512×512** | **224.8** | 432.8 | 169.1 | 316.0 | 368.0 | 253.0 | 535.2 | **1.41×** / **1.64×** / **2.38×** |
+| **10 TGS** | **128×128** | **146.9** | 272.7 | 55.6 | 122.2 | 254.6 | 144.7 | 426.9 | 0.83× / **1.73×** / **2.91×** |
+| **10 TGS** | **256×256** | **277.8** | 497.1 | 120.1 | 335.0 | 452.2 | 237.5 | 671.5 | **1.21×** / **1.63×** / **2.42×** |
+| **10 TGS** | **512×512** | **581.5** | 1038.0 | 433.8 | 806.2 | 893.7 | 464.4 | 1273.4 | **1.39×** / **1.54×** / **2.19×** |
+
+- Single-threaded uncached `FL FFI 1T` outperforms even 4-thread `ThorVG 4T Smart` across the 15 dynamic fixtures (`64.6` vs `85.5`, `108.4` vs `132.8`, `224.8` vs `253.0 µs`).
+- **Pure Dart (no FFI/C)** stays faster than C++ `rlottie (TG)` at every resolution (`118.1` vs `172.6`, `207.8` vs `275.7`, `432.8` vs `535.2 µs`).
+- **UTF-8 parse & compile from RAM (16 fixtures):** `26.0 µs – 4.19 ms` total (`14.0 µs – 1.67 ms` compile-only).
+
+### 1.2 Mobile — Google Pixel 7a *(Tensor G2, Cortex-X1 `cpu6` @ 2.85 GHz pinned, Android 17, ART `-m speed`)*
+
+Strict uncached mode (`--temporal-tiles=0` for `FL FFI 1T`, `Thermal Status = 0`):
+
+| Subset | Resolution | `FL FFI 1T` *(strict)* | `FL Pure Dart` | `FL Retained` *(opt-in)* | `tlottie 1.0.7` *(Rust 1T)* | `ThorVG 1.2` *(1T)* | `dotLottie 0.18.1` *(1T)* | `rlottie` *(TG 1T)* | `lottie-android 6.7.1` |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **15 dynamic** | **128×128** | **152.2** | 301.6 | 61.4 | 135.4 | 254.9 | 300.9 | 394.5 | 434.9 |
+| **15 dynamic** | **256×256** | **256.4** | 509.5 | 124.4 | 320.7 | 422.9 | 513.2 | 603.1 | 682.5 |
+| **15 dynamic** | **512×512** | **524.9** | 1047.2 | 392.5 | 751.4 | 830.7 | 1054.0 | 1155.5 | 1164.9 |
+| **10 TGS** | **128×128** | **356.2** | 667.3 | 122.5 | 318.4 | 590.5 | 678.9 | 928.2 | 999.3 |
+| **10 TGS** | **256×256** | **620.0** | 1175.1 | 267.0 | 806.3 | 951.4 | 1198.3 | 1462.3 | 1647.3 |
+| **10 TGS** | **512×512** | **1255.0** | 2401.2 | 1004.0 | 1822.8 | 1787.9 | 2451.2 | 2790.4 | 2852.3 |
+
+- On `10 TGS` at `256×256` / `512×512`, `FL FFI 1T` is **1.30× / 1.45×** faster than `tlottie`, **1.53× / 1.42×** vs `ThorVG 1T`, **1.93× / 1.95×** vs `dotLottie 1T`, **2.36× / 2.22×** vs `rlottie`, and **2.66× / 2.27×** vs `lottie-android`.
+- **Parse & compile geomean (16 fixtures):** `2.72 ms` (`1.10 ms` compile-only) vs `dotLottie` `4.02 ms` and `lottie-android` `5.26 ms` (native C/Rust: `tlottie` `0.78 ms`, `ThorVG` `0.97 ms`, `rlottie` `0.99 ms`).
 
 ---
 
-## 2. Flutter App-Level Head-to-Head *(Release Builds)*
+## 2. End-to-End On-Screen Display Stress (`S1–S5`, `--release` AOT)
 
-End-to-end Flutter frame timings and memory measured on release builds (mobile & Flutter host measurements from 1.1.0 harness; Apple M5 parse/compile updated for 2.0.0):
+Five identical real-world scenarios using the same 16-fixture corpus (`3 s` warmup + `10 s` steady-state, CPU% `100%` = 1 full core across all threads):
 
-| Workload | FastLottie (Flutter) | Native / Alternative Baseline | Result |
-| :--- | :--- | :--- | :--- |
-| **16 unique stickers @ 90 Hz** *(Pixel 7a, 11.11 ms budget)* | **1.19 ms** med · 2.01 ms p95 · **0.0% jank** *(prewarm)* · **257.7 MiB** PSS<br>`1.27 ms` med · `2.21 ms` p95 *(pipeline)* | `dotlottie-android 0.18.0` (C++): 12.5 ms med (`10.9 ms` `ui+rt`), 61.7% jank<br>`lottie-android 6.7.1` (Kotlin HW): 25.5 ms med (`12.0 ms` `ui+rt`), 100% jank, 378.9 MiB PSS<br>`lottie_native` (PlatformView): 521.9 MiB PSS | **10.5×–21.4× faster frames**, lighter than pure Kotlin (incl. Flutter engine) |
-| **24× shared sticker @ 120 Hz** *(Apple M5)* | **221.4 MiB** RAM · **14.0% CPU** · **0.0% jank** *(prewarm)*<br>**0.39 ms** med · 0.84 ms p95 *(pipeline)* | `lottie-ios 4.6.1` (Swift `.automatic` fallback): 3.45 GiB RAM (`3,531 MiB`), 70.2% CPU, 57.5% jank | **15.9× less RAM**, **5× lower CPU** |
-| **24× shared sticker cold load** *(Pixel 7a)* | **82.4 ms** *(24× grid)* · **31.9 ms** *(single)* | `dotlottie-android 0.18.0` (C++): 677.8 ms *(24× grid)* · 112.6 ms *(single)* | **8.2× faster 24× load** *(3.5× single)* |
-| **UTF-8 parse & compile** *(ARM64 release)* | **42 µs – 12.0 ms** *(Pixel 7a)*<br>**18 µs – 5.54 ms** *(Apple M5, 2.0.0)* | `lottie-android 6.7.1` (Kotlin): 320 µs – 39.2 ms *(925 µs icon)*<br>`lottie-ios 4.6.1` (Swift): 94.1 µs – 31.5 ms | **2.0×–22.0× faster** vs Kotlin<br>**3.8×–9.2× faster** vs Swift *(1.1.0 suite)* |
+- **`S1` Chat Sticker Grid:** 16 unique animations, 4×4 grid (`88×88` dp/pt).
+- **`S2` Emoji / Reaction Wall:** 24× shared `tg_vicat_1`, 4×6 grid (`80×80` dp/pt).
+- **`S3` Full-Screen Hero:** 1× `tg_vicat_1` at `380×380` dp/pt (`~929×929` px on Pixel 7a, `1140×1140` px on iPhone 16).
+- **`S4` Continuous Scroll Feed:** 60 rows × 4 = 240 stickers (`88×88` dp/pt), auto-scroll at `600` dp/pt per second.
+- **`S5` Cold Launch Storm:** Cold load, mount, and first rendered frame of all 16 unique animations (TTFF).
+
+### 2.1 Android — Google Pixel 7a *(90 Hz, `11.11 ms` budget, DPR `2.444`, Impeller/Vulkan)*
+
+4-way head-to-head (`Thermal Status = 0`; FPS from `SurfaceFlinger --latency` for native and `FrameTiming` for Flutter; RAM from `dumpsys meminfo` Total PSS):
+
+| Scenario | `FastLottie Raster` *(default)* | `FastLottie Vector` *(GPU)* | `dotlottie-android 0.18.1` | `lottie-android 6.7.1 HW` |
+| :--- | :--- | :--- | :--- | :--- |
+| **S1** (16 unique) | **90.0 FPS** · p95 `4.96 ms` · `0.2%` jank · CPU `190.6%` · `275.2 MiB` | `90.0 FPS` · p95 `21.82 ms` · `83.8%` · CPU `141.0%` · `256.4 MiB` | `79.8 FPS` · p95 `17.32 ms` · `49.7%` · CPU `105.4%` · `151.2 MiB` | `78.5 FPS` · p95 `25.49 ms` · `100.0%` · CPU `135.9%` · `220.4 MiB` |
+| **S2** (24× shared) | **90.0 FPS** · p95 `5.25 ms` · **`0.0%` jank** · **CPU `66.4%`** · `201.2 MiB` | `53.6 FPS` · p95 `41.98 ms` · `100.0%` · CPU `166.9%` · `330.2 MiB` | `22.2 FPS` · p95 `87.77 ms` · `100.0%` · CPU `110.0%` · `191.2 MiB` | `34.5 FPS` · p95 `101.44 ms` · `100.0%` · CPU `193.5%` · `308.7 MiB` |
+| **S3** (Hero 929px) | **90.0 FPS** · p95 `5.51 ms` · **`0.1%` jank** · CPU `92.5%` · `242.3 MiB` | `90.0 FPS` · p95 `14.34 ms` · `23.2%` · CPU `99.7%` · `237.4 MiB` | `28.4 FPS` · p95 `27.31 ms` · `49.2%` · CPU `74.9%` · `122.7 MiB` | `76.8 FPS` · p95 `25.86 ms` · `99.9%` · CPU `143.0%` · `259.4 MiB` |
+| **S4** (240 scroll) | **90.0 FPS** · p95 `6.61 ms` · **`0.2%` jank** · CPU `195.2%` · `281.3 MiB` | `69.9 FPS` · p95 `32.19 ms` · `100.0%` · CPU `156.5%` · `378.0 MiB` | `24.1 FPS` · p95 `125.46 ms` · `100.0%` · CPU `115.8%` · `246.1 MiB` | `37.8 FPS` · p95 `88.99 ms` · `100.0%` · CPU `170.2%` · `449.0 MiB` |
+| **S5** (Cold TTFF) | TTFF **`124.3 ms`** *(load `116.4`)* · `257.4 MiB` | TTFF `133.8 ms` *(load `110.2`)* · `247.8 MiB` | TTFF `56.5 ms` *(lazy parse)* · `156.5 MiB` | TTFF `269.9 ms` *(load `103.1`)* · `250.7 MiB` |
+
+**Round 1 optimization impact — Android (`ui.Image` → `HardwareBuffer` 4-slot sync FFI-JNI + native C shared cache, PR #75 / #76):**
+
+| Scenario | Total PSS (MiB) | Total p95 (ms) | CPU% (all) | TTFF (ms) | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **S1** | 369.0 → **275.2** (`-93.8`) | 5.22 → **4.96** | 215% → **190.6%** | — | `GL mtrack 123 → 30.6 MiB`, `Unknown 67 → 30.0 MiB` *(live `258.4 MiB`)* |
+| **S2** | 346.2 → **201.2** (`-145.0`) | 6.19 → **5.25** | 67% → **66.4%** | — | `0.0%` jank (`0/910`) |
+| **S3** | 290.5 → **242.3** (`-48.2`) | 10.17 → **5.51** | 156% → **92.5%** | — | **-41% CPU**, `0.1%` jank |
+| **S4** | 518.0 → **281.3** (`-236.7`) | 6.63 → **6.61** | 344% → **195.2%** | — | **-149 pp CPU** |
+| **S5** | 320.8 → **257.4** (`-63.4`) | — | — | 1130.3 → **124.3** | **9.1× faster TTFF** |
+
+### 2.2 iOS — iPhone 16 *(60 Hz, `16.67 ms` budget, DPR `3.0`, A18, iOS 27.2.1, Impeller/Metal)*
+
+4-way head-to-head measured identically inside both processes via `task_info(TASK_VM_INFO).phys_footprint` (Xcode Memory Gauge / Jetsam) and `task_info(MACH_TASK_BASIC_INFO + TASK_THREAD_TIMES_INFO)` (`MTL_HUD_ENABLED=0` for `dotlottie-ios` to disable a system-wide Metal Performance HUD overlay; see [`report_onscreen_iphone16.md`](../benchmark/results/report_onscreen_iphone16.md) for thermal details):
+
+| Scenario | `FastLottie Raster` *(default)* | `FastLottie Vector` *(GPU)* | `dotlottie-ios 0.18.0` *(ThorVG)* | `lottie-ios 4.6.1` *(`.automatic`)* |
+| :--- | :--- | :--- | :--- | :--- |
+| **S1** (16 unique) | **60.1 FPS** · UI p95 `0.36 ms` · `0.0%` jank · CPU `92.3%` · `195.2 MiB` | **60.1 FPS** · p95 `10.97 ms` · `0.0%` · CPU `66.5%` · `180.5 MiB` | **60.1 FPS** · UI p95 `19.97 ms` · `0.0%` · CPU `58.2%` · `102.9 MiB` | **60.1 FPS** · UI p95 `8.21 ms` · `0.0%` · CPU `22.4%`\* · `100.6 MiB`\* |
+| **S2** (24× shared) | **60.1 FPS** · UI p95 `0.33 ms` · `0.0%` jank · CPU `12.7%` · **`143.2 MiB`** | **60.1 FPS** · p95 `6.88 ms` · `0.0%` · CPU `56.7%` · `253.0 MiB` | `22.9 FPS` · UI p95 `42.07 ms` · `92.8%` jank · CPU `89.4%` · `173.3 MiB` | **60.1 FPS** · UI p95 `0.07 ms` · `0.0%` · CPU `0.5%`\* · `120.4 MiB`\* |
+| **S3** (Hero 1140px) | **60.1 FPS** · UI p95 `0.18 ms` · `0.0%` jank · CPU `33.2%` · `188.6 MiB` | **60.1 FPS** · p95 `4.86 ms` · `0.0%` · CPU `29.6%` · `163.6 MiB` | **60.1 FPS** · UI p95 `12.91 ms` · `0.0%` · CPU `39.8%` · `72.3 MiB` | **60.1 FPS** · UI p95 `0.10 ms` · `0.0%` · CPU `0.7%`\* · `15.0 MiB`\* |
+| **S4** (240 scroll) | **60.1 FPS** · UI p95 `0.80 ms` · **`0.0%` jank** · CPU `90.5%` · **`194.2 MiB`** | **60.1 FPS** · p95 `12.26 ms` · `0.0%` · CPU `52.9%` · `245.4 MiB` | `17.6 FPS` · UI p95 `131.57 ms` · `65.7%` jank · CPU `97.2%` · `195.9 MiB` *(pk `246.8`)* | `34.2 FPS` · UI p95 `119.10 ms` · `15.4%` jank · CPU `74.4%` · `207.1 MiB` *(pk `224.3`)* |
+| **S5** (Cold TTFF) | **TTFF `54.4 ms`** *(load `42.7`)* · `202.3 MiB` | TTFF `62.4 ms` *(load `39.4`)* · `192.9 MiB` | TTFF `337.9 ms` *(lazy mount)* · `126.4 MiB` | TTFF `269.1 ms` *(load `190.3`)* · `119.1 MiB` |
+
+_\*`lottie-ios` runs `CoreAnimation` for `15/16` views in `S1`, `24/24` in `S2`, and `1/1` in `S3`, offloading interpolation and GPU rendering to `backboardd` outside app-process `phys_footprint` and CPU% counters._
+
+**Round 2 optimization impact — iOS (`ui.Image` → `CVPixelBuffer`/`IOSurface` 3-slot sync FFI + zero-scratch direct `BGRA8888` decode, PR #78 / #79):**
+
+All 10 before/after runs executed at `thermal_state = nominal`, `60.1 FPS`, `0.0%` jank, with `ui.decodeImageFromPixels` swaps dropping `3,612 → 0` and non-internal Metal/`IOAccelerator` footprint flattened to the `~112 MiB` Flutter Impeller baseline across all 5 scenarios:
+
+| Scenario | `phys_footprint` end (MiB) | `phys_footprint` peak (MiB) | CPU% (all) | UI p95 (ms) | Total p95 (ms) | TTFF (ms) | Presents / 10s |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | ---: |
+| **S1** | 272.1 → **195.2** (`-76.9`, `-28.3%`) | 293.1 → **199.2** (`-93.9`) | 113.5% → **92.3%** (`-18.7%`) | 0.78 → **0.36** | 1.67 → **1.33** | 131.7 → **47.6** | `7,224` |
+| **S2** | 189.5 → **143.2** (`-46.3`, `-24.4%`) | 205.3 → **143.8** (`-61.5`) | 16.1% → **12.7%** (`-21.1%`) | 0.82 → **0.33** | 1.76 → **1.10** | 40.1 → **23.6** | `301` |
+| **S3** | 264.8 → **188.6** (`-76.2`, `-28.8%`) | 268.6 → **193.5** (`-75.1`) | 50.1% → **33.2%** (`-33.7%`) | 0.12 → **0.18** | 0.57 → **0.98** | 18.3 → **22.6** | `301` |
+| **S4** | 294.5 → **194.2** (`-100.3`, `-34.1%`) | 311.3 → **201.6** (`-109.7`) | 106.8% → **90.5%** (`-15.3%`) | 1.06 → **0.80** | 2.25 → **1.79** | 62.2 → **52.4** | `7,209` |
+| **S5** | 334.2 → **202.3** (`-131.9`, **`-39.5%`**) | 334.2 → **202.3** (`-131.9`) | 92.1% → **90.1%** | — | — | 67.0 → **54.4** | `1,296` |
+
+---
+
+## 3. Real-World App Benchmarks *(Zato Cupertino Chat, `--release`)*
+
+Measured on the external `zato` sticker-chat app (94 TGS stickers + 969 animated emojis):
+
+- **Android Pixel 7a (90 Hz, PR #75):**
+  - `round2_benchmark` scrolling p95: `ministrip_42mib` `14.21 → 5.42 ms` (**-61.9%**), `pingpong_42mib` `21.23 → 5.31 ms` (**-75.0%**).
+  - `chat_scroll_probe`: 5/6 phases with **0 gaps `> 16.5 ms`** (`90.2–91.0 FPS`).
+  - `chat_memory_benchmark`: `churn_5` PSS `-45.6` to `-60.0 MiB`, `disposed` `-52.2` to `-78.3 MiB`.
+  - `worker_queue_benchmark`: 8-tile first-paint p95 `41.31 → 18.88 ms` (**-54.3%**).
+- **iOS iPhone 16 (60 Hz, PR #78, same-binary A/B, `MTL_HUD_ENABLED=0`):**
+  - `round2_benchmark` (`FastLottie` widget): `ministrip_tight_2mib` scrolling p95 `6.77 → 2.97 ms` (**2.28×** faster, max `8.63 → 4.48 ms`); `pingpong_tight_2mib` `6.67 → 3.14 ms` (**2.12×**); `ministrip_42mib` `gpu_bytes` `29.46 → 2.57 MiB` (**-91.3%**), `reserved_bytes` `32.04 → 6.71 MiB`, `swaps 2,683 → 0`, `cold_idle` p95 `2.01 → 1.34 ms`, scrolling max `8.31 → 4.45 ms` (p95 `2.52 → 3.46 ms`).
+  - `instruments_benchmark` (`101 s` `CupertinoChatScreen`, which draws inline emojis & picker tiles via `FastLottiePlayer.draw()`): with the `allowHardwareSurface: false` fix in PR #78, stays on Mini-Strip with zero regression (`23,413` vs `23,409` swaps, `50.62 s` vs `50.58 s` CPU, `300.2` vs `302.6 MiB` peak, 19/19 phases `thermal=nominal`).
+  - `chat_scroll_probe`: **6/6 phases locked at `60.1 FPS`, 0 gaps `> 20 ms`** (max `16.7–17.0 ms`).
+
+---
+
+## 4. Performance Notes & Trade-Offs
+
+- **Zero-copy hardware surfaces (`useHardwareSurfaces: true`, default) are widget-only:** `FastLottie` widgets composite directly via `TextureLayer` (`HardwareBuffer` 4-slot ring via FFI→JNI on Android API 29+, `CVPixelBuffer`/`IOSurface` 3-slot ring via FFI host ops on iOS), eliminating `ui.decodeImageFromPixels` and `ImmutableBuffer` churn. Direct `FastLottiePlayer.draw(canvas, ...)` calls cannot attach a `TextureLayer` and automatically stay on batched Mini-Strip `ui.Image` buffers.
+- **No Flutter Engine fork & zero `MethodChannel`:** Both Android and iOS register native texture lifecycles over synchronous C FFI with a `(w, h)` LIFO recycle pool (1.5 s idle trim + memory-pressure trim) and store compressed `FLQ`/`RLE32`/`RAW32` frames in a shared native C cache outside the Dart GC heap.
+- **Engine baseline floor vs native libraries:** Total process RAM for `FastLottie` includes Flutter + Impeller (`~132 MiB` on iPhone 16 at DPR `3.0`, including `~112 MiB` Metal/`IOAccelerator` baseline). Native libraries (`dotlottie`, `lottie-ios`) remain smaller on single-sticker or small static-grid views (`S1`, `S3`), while `FastLottie Raster` beats them in total RAM, frame pacing, and jank on dense shared grids and scrolling feeds (`S2`, `S4`) and delivers **4.9–6.2×** faster cold TTFF on iOS (`S5`).
+- **Per-tile `TextureLayer` compositing trade-off:** Each unique visible hardware surface adds a `TextureLayer` instead of batching into a single `Canvas.drawImageRect` call. On dense unconstrained grids (e.g., iPhone 16 `round2` `ministrip_42mib` scrolling), `Raster p95` rises slightly (`0.50 → 1.39 ms`, still under 9% of the `16.67 ms` budget) in exchange for eliminating `ui.Image` upload churn and cutting `gpu_bytes` by `91%`.
+- **Single large hero vs many stickers:** For a single complex hero (`S3`), `FastLottieRenderMode.vector()` uses slightly less total RAM/CPU (`163.6 MiB` / `29.6%` vs `188.6 MiB` / `33.2%` on iPhone 16), while `FastLottieRenderMode.raster()` (`CVPixelBuffer`) delivers **~5× lower frame p95** (`0.98` vs `4.86 ms`) and scales cleanly to dense multi-sticker screens (`S1`, `S2`, `S4`).

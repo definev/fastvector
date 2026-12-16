@@ -1,77 +1,77 @@
-# Benchmark CPU của FastVector
+# FastVector CPU Benchmark
 
-Bộ đo gọi trực tiếp `fastvector` bằng Dart AOT. Mỗi tổ hợp phép vẽ, kích thước và chế độ chạy trong một tiến trình riêng. Không cần file Lottie, Flutter engine, thiết bị di động hoặc thư viện đối chiếu bên ngoài.
+This benchmark calls `fastvector` directly using Dart AOT. Each combination of operation, size, and mode runs in its own process. No Lottie files, Flutter engine, mobile device, or external comparison library is required.
 
-## Chạy từ thư mục gốc
+## Running from the repository root
 
-Cần Python 3, Dart SDK của workspace và trình biên dịch C cho Native Assets. Chạy `flutter pub get` nếu workspace chưa được thiết lập. Runner dùng thư viện chuẩn Python và giới hạn build hook ở `--root-package=fastvector`.
+Requires Python 3, the workspace Dart SDK, and a C compiler for Native Assets. Run `flutter pub get` if the workspace is not yet initialized. The runner uses only the Python standard library and limits the build hook to `--root-package=fastvector`.
 
 ```sh
-# Đo đủ 22 phép × 3 kích thước × 2 chế độ
+# Run all 22 cases × 3 sizes × 2 modes
 python3 benchmark/fastvector/run.py
 
-# So sánh giao mask và chi phí clip khi vẽ lặp
+# Compare mask intersection and clip overhead when drawing repeatedly
 python3 benchmark/fastvector/run.py --cases coverage smallMask direct clipped
 
-# So sánh vẽ trực tiếp, qua layer và hai cách khai báo vùng blur
+# Compare direct drawing, layer drawing, and both blur-bounds variants
 python3 benchmark/fastvector/run.py --cases badge layer blur blurBounds
 
-# Đo nhanh các phép liên quan đến gradient
+# Quick run for gradient-related operations
 python3 benchmark/fastvector/run.py --cases solid linear horizontal vertical radial radialFade --sizes 256 512
 
-# Kiểm tra toàn bộ phép đo ở 64 px và các tham số không hợp lệ
+# Verify all cases at 64 px and invalid argument handling
 python3 benchmark/fastvector/test_runner.py
 ```
 
-Mặc định kết quả nằm ở `build/bench/fastvector_cpu/results.json`. Chọn `--output <file>` để giữ nhiều lần chạy. Bản [baseline của PR 01](../results/fastvector_baseline.json) được lưu riêng. Để đối chiếu, dùng cùng thiết bị, SDK, cấu hình đo và kích thước. Chạy tuần tự khi máy ít tải, kiểm tra checksum rồi so p50 và p95 theo từng bộ `case`, `mode`, `size`.
+By default, results are written to `build/bench/fastvector_cpu/results.json`. Pass `--output <file>` to keep multiple runs. The [PR 01 baseline](../results/fastvector_baseline.json) is stored separately. For comparisons, use the same device, SDK, benchmark configuration, and sizes. Run sequentially on an idle machine, verify checksums, and compare p50 and p95 per `(case, mode, size)`.
 
-## Các phép đo
+## Cases
 
-| Tên | Một lần thực hiện |
+| Name | Single operation |
 | --- | --- |
-| `flatten` | Chia bốn cung Bézier bậc ba thành một contour khép kín với sai số đặt ở 0,25 px |
-| `stroke` | Mở rộng nét rộng 4 px, join tròn, trên contour đã chia sẵn |
-| `boolean` | Lấy giao của contour với hình chữ nhật lệch tâm |
-| `scanline` | Raster contour thành các đoạn pixel chứa độ phủ (RLE spans) |
-| `coverage` | Giao hai mặt nạ RLE tạo sẵn từ contour và hình chữ nhật |
-| `smallMask` | Giao cùng contour với ô 24×24 ở tâm. Cả hai mặt nạ RLE được tạo trước khi đo |
-| `solid`, `linear`, `radial` | Tô kín surface bằng màu đặc hoặc gradient hai màu. Gradient tuyến tính theo đường chéo, gradient hướng tâm có bán kính bằng nửa chiều rộng |
-| `horizontal`, `vertical` | Cùng hai màu đục như `linear`. Gradient ngang lặp lại cùng dãy màu trên mỗi hàng. Gradient dọc có một màu duy nhất trên mỗi hàng |
-| `radialFade` | Gradient ở tâm với bán kính bằng một phần ba chiều rộng, chuyển từ màu đục sang trong suốt. Các hàng nằm hoàn toàn ngoài bán kính giữ nguyên nền |
-| `badge`, `layer`, `blur` | Vẽ ô 24×24 ở tâm lần lượt trực tiếp, qua layer có alpha 128 giới hạn theo ô, hoặc qua layer blur toàn surface với sigma 1 px |
-| `bezierBadge` | Vẽ lại một path khép kín gồm hai đường Bézier bậc ba trong ô 24×24. Tạo path trước khi đo, tính cả chia nhỏ đường cong và raster mỗi lần vẽ |
-| `blurBounds` | Cùng nội dung và sigma như `blur`, truyền vùng ô 24×24 vào `saveBlurLayer`. Runner kiểm tra hai checksum trùng nhau khi đo cả hai cách trong cùng chế độ và kích thước |
-| `allocate` | Tạo `PixelBufferSurface`, ghi pixel đầu, đọc pixel đầu và cuối, rồi giải phóng. Hệ điều hành có thể trì hoãn cấp trang nhớ |
-| `direct`, `record`, `replay` | Cùng lưới 16 hình chữ nhật. Đo riêng vẽ trực tiếp, xóa và ghi lại recorder, hoặc phát lại lệnh đã ghi. Phát lại bao gồm raster |
-| `clipped` | Vẽ cùng lưới như `direct` với clip chữ nhật ở tâm, rộng và cao bằng 75% surface. Tạo clip một lần trước khi đo. Kích thước chia hết cho 8 cho biên clip nguyên pixel |
+| `flatten` | Flattens four cubic Bézier curves into a closed contour with tolerance set to 0.25 px |
+| `stroke` | Expands a 4 px stroke with round joins on a pre-flattened contour |
+| `boolean` | Intersects the contour with an off-center rectangle |
+| `scanline` | Rasterizes the contour into pixel coverage runs (RLE spans) |
+| `coverage` | Intersects two pre-built RLE masks from the contour and rectangle |
+| `smallMask` | Intersects the same contour with a centered 24×24 box. Both RLE masks are created before timing |
+| `solid`, `linear`, `radial` | Fills the entire surface with a solid color or two-stop gradient. Linear is diagonal; radial has radius equal to half the width |
+| `horizontal`, `vertical` | Same two opaque colors as `linear`. Horizontal repeats the same color ramp on every row; vertical has a single color per row |
+| `radialFade` | Centered gradient with radius equal to one-third of the width, fading from opaque to transparent. Rows completely outside the radius leave the background untouched |
+| `badge`, `layer`, `blur` | Draws a centered 24×24 badge directly, through an alpha-128 layer bounded to the box, or through a full-surface blur layer with sigma 1 px |
+| `bezierBadge` | Redraws a closed path of two cubic Bézier curves inside a 24×24 box. The path is created before timing; flattening and rasterization are timed on every draw |
+| `blurBounds` | Same content and sigma as `blur`, passing the 24×24 bounds to `saveBlurLayer`. The runner verifies both checksums match when both variants are run in the same mode and size |
+| `allocate` | Creates a `PixelBufferSurface`, writes the first pixel, reads the first and last pixels, then disposes. The OS may lazily commit memory pages |
+| `direct`, `record`, `replay` | Same 16-rectangle grid. Separately measures direct drawing, clearing and re-recording into a recorder, or replaying recorded commands (including rasterization) |
+| `clipped` | Draws the same grid as `direct` with a centered rectangular clip whose width and height are 75% of the surface. The clip is created once before timing. Sizes divisible by 8 yield integer-pixel clip edges |
 
-## Đọc số liệu
+## Reading the metrics
 
-- **Chế độ** — `dart` tắt kernel hình học và raster. Pixel và span vẫn có thể nằm trong bộ nhớ native. `native` ưu tiên kernel khi hỗ trợ và dừng nếu thiếu thư viện. Một số phép vẫn chạy bằng Dart hoặc chuyển sang Dart khi vượt giới hạn của kernel.
-- **Thời gian** — `firstUs` là lần gọi đầu sau khi dựng fixture, không tính khởi động tiến trình. Runner tăng gấp đôi số phép mỗi lô đến khi đạt `--target-us 2000` hoặc 65.536 phép. Sau `--warmup 5` lô làm nóng, đo `--rounds 31` lô. `p50Us` và `p95Us` là phân vị theo thứ hạng làm tròn lên của **thời gian trung bình mỗi phép trong từng lô**. `batch` ghi số phép mỗi lô.
-- **Bộ nhớ** — `maxRssBytes` là mức RSS đỉnh của cả tiến trình, gồm Dart runtime, fixture, bộ nhớ tạm và bước kiểm tra. Không suy ra số byte cấp phát mỗi lần vẽ từ RSS.
-- **Kernel** — Bật `FASTLOTTIE_TELEMETRY` trong cả hai chế độ. `kernelCallsPerOp` đếm các lần gọi kernel hình học và raster có instrumentation. `geometryCopyBytesPerOp` chỉ tính số byte sao chép geometry được bộ đếm native ghi nhận. Ví dụ, một lệnh gradient có thể gọi C để tính độ phủ rồi lấy mẫu màu bằng Dart.
-- **Tốc độ ghi** — `outputGBps` cho `solid` lấy 4 byte × số pixel chia cho p50, tính theo GB/s thập phân. Đây là lượng pixel đầu ra theo thời gian vẽ, không đo trực tiếp băng thông RAM.
-- **Kiểm tra** — Tái sử dụng surface giữa các lần vẽ, nên alpha có thể tích lũy. Ngoài khoảng đo, so checksum của lần đầu và một lần sau khi làm nóng trên nền đã xóa. Runner dừng khi kết quả rỗng, không ổn định, ba cách vẽ lưới khác nhau hoặc chế độ Dart gọi kernel. Chênh lệch checksum giữa hai chế độ được cảnh báo để xem xét riêng. Kiểm tra ảnh chuẩn đa backend thuộc PR 02.
+- **Mode** — `dart` disables geometry and raster kernels (pixels and spans may still live in native memory). `native` prefers native kernels when supported and fails if the library is missing. Some operations still run in Dart or fall back to Dart when exceeding kernel limits.
+- **Timing** — `firstUs` is the first call after fixture setup, excluding process startup. The runner doubles the batch size until reaching `--target-us 2000` or 65,536 ops. After `--warmup 5` warmup batches, it times `--rounds 31` batches. `p50Us` and `p95Us` are nearest-rank (ceiling) percentiles of the **mean time per op within each batch**. `batch` records the operation count per batch.
+- **Memory** — `maxRssBytes` is peak process RSS, including the Dart runtime, fixtures, scratch buffers, and verification steps. Do not infer bytes allocated per draw from RSS.
+- **Kernels** — Enables `FASTLOTTIE_TELEMETRY` in both modes. `kernelCallsPerOp` counts instrumented geometry and raster kernel calls. `geometryCopyBytesPerOp` counts only geometry-copy bytes recorded by the native counter. For example, a gradient command may call C to compute coverage and sample colors in Dart.
+- **Write throughput** — `outputGBps` for `solid` is `4 bytes × pixel count / p50`, in decimal GB/s. This is output pixel volume divided by draw time, not a direct DRAM bandwidth measurement.
+- **Verification** — Surfaces are reused across draws, so alpha can accumulate. Outside the timed window, checksums of the first draw and one post-warmup draw are compared on a cleared background. The runner fails on empty or unstable output, mismatches among the three grid-drawing variants, or kernel calls in `dart` mode. Checksum differences between the two modes are flagged for separate review. Cross-backend golden image checks belong to PR 02.
 
-## Mốc ngày 12/12/2026
+## 2026-12-12 Baseline
 
-Apple M5, macOS ARM64, Dart 3.15.0-219.0.dev AOT, engine `327f26b`. Bảng trích p50 ở 512×512, đơn vị µs/phép. Cả 45 cặp Dart/native có checksum trùng nhau trên bộ mẫu này.
+Apple M5, macOS ARM64, Dart 3.15.0-219.0.dev AOT, engine `327f26b`. Table lists p50 at 512×512 in µs/op. All 45 Dart/native pairs had matching checksums on this sample set.
 
-| Phép | Dart | Ưu tiên native |
+| Operation | Dart | Native-preferred |
 | --- | ---: | ---: |
-| Scanline | 24,008 | 8,125 |
-| Màu đặc | 33,617 | 18,580 |
-| Gradient tuyến tính | 3.670,375 | 3.617,625 |
-| Gradient hướng tâm | 3.687,584 | 3.656,625 |
-| Ô 24×24 | 1,257 | 0,415 |
-| Ô trong layer | 4,089 | 3,154 |
-| Ô với blur toàn surface | 8.039,375 | 8.239,333 |
+| Scanline | 24.008 | 8.125 |
+| Solid fill | 33.617 | 18.580 |
+| Linear gradient | 3,670.375 | 3,617.625 |
+| Radial gradient | 3,687.584 | 3,656.625 |
+| 24×24 badge | 1.257 | 0.415 |
+| Badge in layer | 4.089 | 3.154 |
+| Badge with full-surface blur | 8,039.375 | 8,239.333 |
 
-Ở kích thước này, scanline mất ít thời gian hơn rõ rệt khi bật native. Hai gradient vẫn mất khoảng 3,6 ms mỗi lần tô. Khi đánh giá PR 03, đối chiếu cả ba kích thước với `solid`. Với PR 04, giữ nguyên ô 24×24, thay đổi kích thước surface và so `badge`, `layer`, `blur` cùng RSS đỉnh.
+At this size, scanline is substantially faster with native kernels enabled. Both gradients still take roughly 3.6 ms per fill. When evaluating PR 03, compare all three sizes against `solid`. For PR 04, keep the 24×24 badge fixed, vary the surface size, and compare `badge`, `layer`, `blur`, and peak RSS.
 
-### Bộ nhớ layer từ PR 04
+### Layer memory from PR 04
 
-Mốc PR 01 có 15 phép đo. So `blurBounds` với `blur` trong cùng lần chạy để đánh giá tác động của việc truyền vùng vẽ. Ở 512×512, `blur` vẫn cần layer 1 MiB và quét toàn bộ layer để tìm nội dung. Với `blurBounds`, vùng đệm 3 px mỗi phía đưa kích thước layer lên 30×30. Cả hai dùng vùng tạm 30×24 cho lượt lọc ngang. Tổng dung lượng pixel của layer và vùng tạm trong trường hợp có bounds là 6.480 byte, chưa tính surface đích và chi phí quản lý.
+The PR 01 baseline includes 15 cases. Compare `blurBounds` against `blur` in the same run to evaluate passing explicit draw bounds. At 512×512, `blur` still needs a 1 MiB layer and scans the entire layer for content. With `blurBounds`, 3 px padding on each side brings the layer size to 30×30. Both use a 30×24 scratch buffer for the horizontal pass. Total pixel storage for the bounded layer and scratch buffer is 6,480 bytes, excluding the destination surface and bookkeeping overhead.
 
-Mỗi canvas giữ lại tối đa một layer rảnh và một mảng tạm cho blur, mỗi phần tối đa 1 MiB. Các layer lồng nhau đang dùng được cấp riêng. Gọi `dispose()` trên canvas để giải phóng bộ nhớ giữ lại.
+Each canvas retains at most one idle layer and one blur scratch buffer, each capped at 1 MiB. Active nested layers are allocated separately. Call `dispose()` on the canvas to release retained memory.

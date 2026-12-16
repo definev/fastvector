@@ -355,11 +355,11 @@ def format_report(data: dict) -> str:
         parts.append("`rlottie (TG)`")
     if tl:
         parts.append("`tlottie (Rust)`")
-    lines.append(f"# Báo cáo Benchmark Software Renderer: {' vs '.join(parts)}\n")
-    lines.append("## 1. Môi trường & Cấu hình đo (Fairness Protocol)\n")
-    lines.append(f"- **Thiết bị:** {hw['cpu']} ({hw['cores']} cores, {hw['ram_gb']} GB RAM)")
-    lines.append(f"- **Hệ điều hành:** {hw['os']} ({hw['machine']})")
-    lines.append(f"- **Thời điểm đo:** {hw['timestamp']}")
+    lines.append(f"# Software Renderer Benchmark Report: {' vs '.join(parts)}\n")
+    lines.append("## 1. Environment & Measurement Configuration (Fairness Protocol)\n")
+    lines.append(f"- **Device:** {hw['cpu']} ({hw['cores']} cores, {hw['ram_gb']} GB RAM)")
+    lines.append(f"- **OS:** {hw['os']} ({hw['machine']})")
+    lines.append(f"- **Timestamp:** {hw['timestamp']}")
     lines.append(f"- **fastlottie (Dart SDK AOT):** `{runs['fastlottie_ffi_1t'].get('dart_version', '').splitlines()[0]}` + `libfastvector_simd.dylib` (`-O3`, NEON)")
     lines.append(f"- **ThorVG (upstream HEAD):** v{runs['thorvg_1t'].get('version', '?')}, commit `{builds['thorvg']['git']['commit']}` ({builds['thorvg']['git']['date']}), Meson Release `-O3`, `simd=true` (NEON), `engines=cpu`, `loaders=lottie`")
     if rltg:
@@ -368,23 +368,23 @@ def format_report(data: dict) -> str:
     if tl:
         tl_git = builds.get("tlottie", {}).get("git", {})
         lines.append(f"- **tlottie (`dkaraush/tlottie` Rust):** v1.0.7, commit `{tl_git.get('commit', '?')}` ({tl_git.get('date', '?')}), `rustc -C opt-level=3 -C lto=fat -C codegen-units=1`, NEON SIMD, `TLOTTIE_CHANNEL_BGRA`")
-    lines.append(f"- **Giao thức đo chính (Primary — Pure 1T Uncached):** 1 luồng duy nhất, không dùng partial/dirty-rect (`ThorVG EngineOption::None`, `draw(true)`), không cache coverage (`fastlottie retainCoverage=false`), cùng chuỗi frame nguyên ({SAMPLE_FRAMES} frame mẫu/animation), {WARMUP} vòng warmup + {ROUNDS} vòng đo, pixel format 32-bit premultiplied `ARGB8888`/`BGRA8888`.\n")
+    lines.append(f"- **Primary Protocol (Pure 1T Uncached):** single thread, no partial/dirty-rect (`ThorVG EngineOption::None`, `draw(true)`), no coverage caching (`fastlottie retainCoverage=false`), identical integer frame sequence ({SAMPLE_FRAMES} sample frames/animation), {WARMUP} warmup + {ROUNDS} timed rounds, 32-bit premultiplied `ARGB8888`/`BGRA8888` pixel format.\n")
 
-    lines.append("## 2. Tóm tắt điều hành (Executive Summary — 100% Visual Parity)\n")
+    lines.append("## 2. Executive Summary (100% Visual Parity)\n")
     core_fixtures = [f for f, cat, _ in FIXTURES if cat != "Telegram TGS"]
     tg_fixtures = [f for f, cat, _ in FIXTURES if cat == "Telegram TGS"]
     all_fixtures = [f for f, _, _ in FIXTURES]
 
     for title, subset in [
-        (f"Toàn bộ {len(all_fixtures)}/{len(all_fixtures)} fixture (100% 4-Way Visual Parity)", all_fixtures),
-        (f"Nhóm {len(core_fixtures)} Core JSON (UI, Features, Many Shapes, Morph)", core_fixtures),
-        (f"Nhóm {len(tg_fixtures)} Telegram TGS chuẩn (42–64KB)", tg_fixtures),
+        (f"All {len(all_fixtures)}/{len(all_fixtures)} Fixtures (100% 4-Way Visual Parity)", all_fixtures),
+        (f"{len(core_fixtures)} Core JSON Fixtures (UI, Features, Many Shapes, Morph)", core_fixtures),
+        (f"{len(tg_fixtures)} Standard Telegram TGS Stickers (42–64KB)", tg_fixtures),
     ]:
         lines.append(f"### {title}\n")
         fl_ret = runs["fastlottie_ffi_retained"]["fixtures"]
         tvg_4t = runs["thorvg_4t_smart"]["fixtures"]
         if rltg and tl:
-            lines.append("| Kích thước | `FL Retained` *(opt-in)* (µs) | `FL Uncached` (µs) | `tlottie (Rust)` (µs) | `ThorVG 1T` (µs) | `rlottie (TG)` (µs) | `FL` vs `tlottie` | `FL` vs `ThorVG` | `FL` vs `rlottie` |")
+            lines.append("| Size | `FL Retained` *(opt-in)* (µs) | `FL Uncached` (µs) | `tlottie (Rust)` (µs) | `ThorVG 1T` (µs) | `rlottie (TG)` (µs) | `FL` vs `tlottie` | `FL` vs `ThorVG` | `FL` vs `rlottie` |")
             lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
             for sz in SIZES:
                 k = f"{sz}x{sz}"
@@ -395,7 +395,7 @@ def format_report(data: dict) -> str:
                 g_rl = geomean([rltg[f]["sizes"][k]["median_us"] for f in subset])
                 lines.append(f"| **{k}** | **{g_ret:.1f}** | **{g_fl:.1f}** | {g_tl:.1f} | {g_tv:.1f} | {g_rl:.1f} | **{g_tl/g_fl:.2f}×** | **{g_tv/g_fl:.2f}×** | **{g_rl/g_fl:.2f}×** |")
         else:
-            lines.append("| Kích thước | `fastlottie 1T` (µs/f) | `fastlottie Retained` (µs/f) | `ThorVG 1T` (µs/f) | `ThorVG 4T Smart` (µs/f) | `FL 1T` vs `ThorVG 1T` | `FL Retained` vs `ThorVG 1T` |")
+            lines.append("| Size | `fastlottie 1T` (µs/f) | `fastlottie Retained` (µs/f) | `ThorVG 1T` (µs/f) | `ThorVG 4T Smart` (µs/f) | `FL 1T` vs `ThorVG 1T` | `FL Retained` vs `ThorVG 1T` |")
             lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: |")
             for sz in SIZES:
                 k = f"{sz}x{sz}"
@@ -409,9 +409,9 @@ def format_report(data: dict) -> str:
     # Per-size detailed tables
     for sz in SIZES:
         k = f"{sz}x{sz}"
-        lines.append(f"## 3.{SIZES.index(sz)+1}. Chi tiết Pure 1T Uncached — `{k}` (Median µs/frame, nhỏ hơn là nhanh hơn)\n")
+        lines.append(f"## 3.{SIZES.index(sz)+1}. Detailed Pure 1T Uncached — `{k}` (Median µs/frame, lower is faster)\n")
         if rltg:
-            lines.append("| Fixture | Nhóm | `fastlottie` (µs) | `rlottie (TG)` (µs) | `ThorVG 1T` (µs) | vs `rlottie (TG)` | vs `ThorVG` | `fastlottie` FPS |")
+            lines.append("| Fixture | Category | `fastlottie` (µs) | `rlottie (TG)` (µs) | `ThorVG 1T` (µs) | vs `rlottie (TG)` | vs `ThorVG` | `fastlottie` FPS |")
             lines.append("| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |")
             for name, cat, _ in FIXTURES:
                 a = fl[name]["sizes"][k]["median_us"]
@@ -422,7 +422,7 @@ def format_report(data: dict) -> str:
                 vs_tv = f"{c/a:.2f}×" if a > 0 else "∞"
                 lines.append(f"| `{name}` | {cat} | **{a:.1f}** | {b:.1f} | {c:.1f} | **{vs_rl}** | **{vs_tv}** | {fps:.0f} |")
         else:
-            lines.append("| Fixture | Nhóm | `fastlottie` (µs) | `ThorVG 1T` (µs) | `fastlottie` vs `ThorVG 1T` | `fastlottie` FPS |")
+            lines.append("| Fixture | Category | `fastlottie` (µs) | `ThorVG 1T` (µs) | `fastlottie` vs `ThorVG 1T` | `fastlottie` FPS |")
             lines.append("| :--- | :--- | ---: | ---: | ---: | ---: |")
             for name, cat, _ in FIXTURES:
                 a = fl[name]["sizes"][k]["median_us"]
@@ -433,7 +433,7 @@ def format_report(data: dict) -> str:
         lines.append("")
 
     # Secondary modes comparison at 256x256
-    lines.append("## 4. So sánh các chế độ tối ưu, đa luồng & `medz/dartc` (256×256, Median µs/frame)\n")
+    lines.append("## 4. Optimized, Multi-Threaded & `medz/dartc` Modes (256×256, Median µs/frame)\n")
     sec_keys = [
         ("fastlottie_ffi_1t", "FL SDK FFI 1T"),
         ("fastlottie_ffi_retained", "FL SDK Retained"),
@@ -462,7 +462,7 @@ def format_report(data: dict) -> str:
     lines.append("| **Geomean** | " + " | ".join(gvals) + " |\n")
 
     # Phase A: Load & Compile Time
-    lines.append("## 5. Thời gian Load / Parse / Compile (Median µs, từ buffer JSON trong RAM)\n")
+    lines.append("## 5. Load / Parse / Compile Time (Median µs, from JSON buffer in RAM)\n")
     lines.append("| Fixture | `fastlottie` Total (µs) | `fastlottie` Compile-only (µs) | `ThorVG` (µs) |")
     lines.append("| :--- | ---: | ---: | ---: |")
     for name, _, _ in FIXTURES:
@@ -473,7 +473,7 @@ def format_report(data: dict) -> str:
     lines.append("")
 
     # Memory & Binary Size
-    lines.append("## 6. Bộ nhớ (Peak RSS) & Kích thước Binary\n")
+    lines.append("## 6. Memory (Peak RSS) & Binary Size\n")
     lines.append("| Engine / Mode | Peak RSS (MiB) | Binary Size (MiB) |")
     lines.append("| :--- | ---: | ---: |")
     for key, label, bkey in [
@@ -495,14 +495,14 @@ def format_report(data: dict) -> str:
     lines.append("")
 
     # dartc section
-    lines.append("## 7. Kết quả thử nghiệm biên dịch với `medz/dartc`\n")
+    lines.append("## 7. Experimental Compilation with `medz/dartc`\n")
     dc = builds.get("dartc", {})
-    lines.append(f"- **Trạng thái biên dịch `bench_fastlottie.dart`:** `{dc.get('status', 'not_run')}` (exit code: `{dc.get('returncode', '-')}`, thời gian: `{dc.get('build_sec', 0)}s`)")
+    lines.append(f"- **Build status (`bench_fastlottie.dart`):** `{dc.get('status', 'not_run')}` (exit code: `{dc.get('returncode', '-')}`, time: `{dc.get('build_sec', 0)}s`)")
     if dc.get("status") == "ok":
-        lines.append(f"- **Kích thước binary `dartc`:** {dc.get('binary_bytes', 0) / (1024*1024):.2f} MiB (so với {builds.get('fastlottie_aot', {}).get('bundle_bytes', 0)/(1024*1024):.2f} MiB của Dart SDK AOT)")
+        lines.append(f"- **`dartc` binary size:** {dc.get('binary_bytes', 0) / (1024*1024):.2f} MiB (vs {builds.get('fastlottie_aot', {}).get('bundle_bytes', 0)/(1024*1024):.2f} MiB for Dart SDK AOT)")
         if "fastlottie_dartc_ffi_1t" in runs:
-            lines.append("- **Hỗ trợ FFI:** **CÓ** (`is_simd_supported: true` khi nạp `libfastvector_simd.dylib` qua `DYLD_INSERT_LIBRARIES`)!\n")
-            lines.append("| Kích thước | `FL SDK AOT + FFI` (µs) | `FL dartc + FFI` (µs) | `dartc FFI` vs `SDK FFI` | `FL dartc FFI` vs `ThorVG 1T` | `FL SDK Pure` (µs) | `FL dartc Pure` (µs) |")
+            lines.append("- **FFI support:** **YES** (`is_simd_supported: true` when loading `libfastvector_simd.dylib` via `DYLD_INSERT_LIBRARIES`)!\n")
+            lines.append("| Size | `FL SDK AOT + FFI` (µs) | `FL dartc + FFI` (µs) | `dartc FFI` vs `SDK FFI` | `FL dartc FFI` vs `ThorVG 1T` | `FL SDK Pure` (µs) | `FL dartc Pure` (µs) |")
             lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: |")
             dc_ffi = runs["fastlottie_dartc_ffi_1t"]["fixtures"]
             fl_pure = runs["fastlottie_dart_1t"]["fixtures"]
@@ -517,10 +517,10 @@ def format_report(data: dict) -> str:
                 lines.append(f"| **{k}** | {g_sdk:.1f} | **{g_dcf:.1f}** | **{g_sdk/g_dcf:.2f}×** | **{g_tvg/g_dcf:.2f}×** | {g_sp:.1f} | {g_dp:.1f} |")
             if "dartc_ffi_vs_fastlottie" in parity:
                 min_psnr = min(v["psnr_db"] for v in parity["dartc_ffi_vs_fastlottie"].values())
-                lines.append(f"\n- **Visual Parity (`dartc + FFI` vs `Dart SDK AOT + FFI`):** PSNR tối thiểu trên 11/11 fixture = **{min_psnr:.2f} dB**.")
+                lines.append(f"\n- **Visual Parity (`dartc + FFI` vs `Dart SDK AOT + FFI`):** minimum PSNR across 11/11 fixtures = **{min_psnr:.2f} dB**.")
             if "fastlottie_dartc_ssa_ffi_1t" in runs:
-                lines.append("\n### Thử nghiệm cờ `--experimental-ssa` trên `medz/dartc v0.6.1`\n")
-                lines.append("| Kích thước | `dartc + FFI` (µs) | `dartc + SSA + FFI` (µs) | Tăng tốc SSA | vs `SDK AOT + FFI` | vs `ThorVG 1T` | `dartc + SSA Pure` (µs) |")
+                lines.append("\n### Experimental `--experimental-ssa` Flag on `medz/dartc v0.6.1`\n")
+                lines.append("| Size | `dartc + FFI` (µs) | `dartc + SSA + FFI` (µs) | SSA Speedup | vs `SDK AOT + FFI` | vs `ThorVG 1T` | `dartc + SSA Pure` (µs) |")
                 lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: |")
                 ssa_ffi = runs["fastlottie_dartc_ssa_ffi_1t"]["fixtures"]
                 ssa_pure = runs["fastlottie_dartc_ssa_pure_1t"]["fixtures"]
@@ -535,13 +535,13 @@ def format_report(data: dict) -> str:
                 ssa_psnr = parity.get("dartc_ssa_ffi_vs_fastlottie_min_psnr", 99.99)
                 lines.append(f"\n- **Visual Parity (`dartc + SSA + FFI` vs `Dart SDK AOT + FFI`):** **{ssa_psnr:.2f} dB** (bit-exact).")
     elif dc.get("stderr"):
-        lines.append("- **Chi tiết lỗi/giới hạn từ `dartc`:**")
+        lines.append("- **Error/limitation details from `dartc`:**")
         lines.append("```text")
         lines.append(dc["stderr"].strip()[:1200])
         lines.append("```")
     if "dartc_pure" in builds:
         dcp = builds["dartc_pure"]
-        lines.append(f"- **Thử nghiệm Pure Dart entrypoint với `dartc`:** `{dcp.get('status')}` (thời gian: `{dcp.get('build_sec', 0)}s`, binary: `{dcp.get('binary_bytes', 0)/(1024*1024):.2f} MiB`)")
+        lines.append(f"- **Pure Dart entrypoint test with `dartc`:** `{dcp.get('status')}` (time: `{dcp.get('build_sec', 0)}s`, binary: `{dcp.get('binary_bytes', 0)/(1024*1024):.2f} MiB`)")
         if dcp.get("stderr") and dcp.get("status") != "ok":
             lines.append("```text")
             lines.append(dcp["stderr"].strip()[:1200])
@@ -550,7 +550,7 @@ def format_report(data: dict) -> str:
 
     # Visual Parity
     if parity:
-        lines.append("## 8. Kiểm chứng độ chính xác hình ảnh (Visual Parity @ 256×256)\n")
+        lines.append("## 8. Visual Parity Verification (@ 256×256)\n")
         p_ft = parity.get("fastlottie_vs_thorvg", {})
         p_rt = parity.get("fastlottie_vs_rlottie_telegram", {})
         if rltg and p_rt:
