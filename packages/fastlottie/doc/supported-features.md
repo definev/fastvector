@@ -13,9 +13,9 @@ for unsupported features. Opt-in lenient compilation can omit extra metadata
 and unsupported optional layer effects and record their locations in
 `FastLottieComposition.warnings`. See the [user guide](user-guide.md#4-handling-unsupported-features).
 
-| [Round corners (`rd`)](https://github.com/definev/fastlottie/blob/main/doc/assets/operators/round-corners.json) | [Repeater (`rp`)](https://github.com/definev/fastlottie/blob/main/doc/assets/operators/repeater.json) | [Trim paths (`tm`)](https://github.com/definev/fastlottie/blob/main/doc/assets/operators/trim.json) |
+| [Round corners (`rd`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/round-corners.json) | [Repeater (`rp`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/repeater.json) | [Trim paths (`tm`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/trim.json) |
 | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-mod-round-corners.gif" width="124" alt="Corner radius from 0 to 48 px" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-mod-repeater.gif" width="124" alt="Rotating group of 12 static copies" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-mod-trim.gif" width="124" alt="Arc from 22% to 88% of a circle" /> |
+| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-round-corners.gif" width="124" alt="Corner radius from 0 to 48 px" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-repeater.gif" width="124" alt="Rotating group of 12 static copies" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-trim.gif" width="124" alt="Arc from 22% to 88% of a circle" /> |
 
 The square changes its corner radius. The wheel rotates as one layer with 12 fixed copies. The arc animates the end of a path from 22% to 88%. Select a heading to inspect the JSON.
 

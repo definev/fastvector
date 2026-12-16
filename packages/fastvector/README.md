@@ -11,7 +11,7 @@ Pure-Dart 2D vector geometry and CPU software rasterization with optional native
 - **Native & Wasm acceleration built in** — Automatically compiles C11 SIMD kernels (NEON / SSE2) on Android, iOS, macOS, Linux, and Windows via Dart Native Assets hooks, with Wasm SIMD support on web and a bit-compatible pure-Dart fallback everywhere.
 - **Zero Flutter dependency** — Runs in CLI tools, backend servers, background isolates, and Web Workers.
 
-![FastVector portable canvas pipeline](https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fastvector-pipeline.svg)
+![FastVector portable canvas pipeline](https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastvector-pipeline.svg)
 
 ---
 
@@ -31,7 +31,7 @@ Every visual below is rendered directly by `SoftwareVectorBackend` into a premul
 
 | Linear gradient | Radial gradient | Clip and multiply | Gaussian blur |
 | :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-rounded-gradient.png" width="132" alt="Three overlapping rounded cards" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-bezier-radial.png" width="132" alt="A droplet drawn with cubic curves" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-clip-blend.png" width="132" alt="Sun and hills clipped to a circle" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-blur-layer.png" width="132" alt="Two blurred discs" /> |
+| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-rounded-gradient.png" width="132" alt="Three overlapping rounded cards" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bezier-radial.png" width="132" alt="A droplet drawn with cubic curves" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-clip-blend.png" width="132" alt="Sun and hills clipped to a circle" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-blur-layer.png" width="132" alt="Two blurred discs" /> |
 
 ### Quick Start: Software Rendering
 
@@ -84,7 +84,7 @@ void main() {
 
 Bounded offscreen layers (`saveBlurLayer`, `saveLayer`) reuse scratch buffers across frames, making animated glows and blend-mode compositing fast on CPU:
 
-<img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-anim-blur-blend.gif" width="154" alt="Coral and amber discs crossing over a blurred copy" />
+<img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-anim-blur-blend.gif" width="154" alt="Coral and amber discs crossing over a blurred copy" />
 
 Draw both discs into a blur layer. After restoring the canvas, draw their sharp edges again. Multiply darkens the overlap.
 
@@ -110,11 +110,11 @@ A is the left circle and B is the right. Thin outlines show the original paths. 
 
 | A and B | Union | Intersect | A − B | B − A | XOR |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-bool-inputs.png" width="100" alt="Teal A and coral B" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-bool-union.png" width="100" alt="Both circles" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-bool-intersect.png" width="100" alt="Only the overlap" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-bool-difference.png" width="100" alt="Left crescent" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-bool-reverseDifference.png" width="100" alt="Right crescent" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-bool-xor.png" width="100" alt="Both crescents" /> |
+| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-inputs.png" width="100" alt="Teal A and coral B" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-union.png" width="100" alt="Both circles" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-intersect.png" width="100" alt="Only the overlap" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-difference.png" width="100" alt="Left crescent" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-reverseDifference.png" width="100" alt="Right crescent" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bool-xor.png" width="100" alt="Both crescents" /> |
 
 Use `difference` for A − B and `reverseDifference` for B − A. With `xor`, only the areas covered by exactly one circle remain filled as B moves.
 
-<img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-anim-boolean.gif" width="144" alt="Moving circle alternately cuts out and reveals parts of the stationary circle" />
+<img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-anim-boolean.gif" width="144" alt="Moving circle alternately cuts out and reveals parts of the stationary circle" />
 
 ```dart
 final combined = canvas.paths.combine(PathOp2D.xor, a, b);
@@ -160,7 +160,7 @@ recorder.dispose();
 - [`fastvector_flutter`](https://pub.dev/packages/fastvector_flutter) — Flutter `Canvas`, `Picture`, `ui.Image` adapters, and bundled Wasm SIMD loader.
 - [`fastlottie_core`](https://pub.dev/packages/fastlottie_core) — Headless Lottie / dotLottie / TGS engine built on `fastvector`.
 - [`fastlottie`](https://pub.dev/packages/fastlottie) — Flutter Lottie / dotLottie / TGS widgets and caches.
-- [Performance Benchmarks](https://github.com/definev/fastlottie/blob/main/doc/benchmarks.md) · [FastVector CPU Microbenchmarks](https://github.com/definev/fastlottie/blob/main/benchmark/fastvector/README.md).
+- [Performance Benchmarks](https://github.com/definev/fastvector/blob/main/doc/benchmarks.md) · [FastVector CPU Microbenchmarks](https://github.com/definev/fastvector/blob/main/benchmark/fastvector/README.md).
 
 ## License
 

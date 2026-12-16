@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/logo.svg" alt="FastLottie logo" width="120" />
+  <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/logo.svg" alt="FastLottie logo" width="120" />
 </p>
 
 <h1 align="center">FastLottie</h1>
@@ -9,13 +9,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/definev/fastlottie/blob/main/example/assets/tgs/emoji_u1f41f.tgs"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-fish.gif" width="120" alt="Blue fish" /></a>
-  <a href="https://github.com/definev/fastlottie/blob/main/example/assets/tgs/emoji_u1f419.tgs"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-octopus.gif" width="120" alt="Red octopus" /></a>
-  <a href="https://github.com/definev/fastlottie/blob/main/example/assets/tgs/emoji_u1f421.tgs"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-blowfish.gif" width="120" alt="Pufferfish" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/example/assets/tgs/emoji_u1f41f.tgs"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-fish.gif" width="120" alt="Blue fish" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/example/assets/tgs/emoji_u1f419.tgs"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-octopus.gif" width="120" alt="Red octopus" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/example/assets/tgs/emoji_u1f421.tgs"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-blowfish.gif" width="120" alt="Pufferfish" /></a>
 </p>
 
 <p align="center">
-  <sub>Rendered with FastLottie from <a href="https://github.com/definev/fastlottie/blob/main/example/assets/ATTRIBUTION.md">Google Animated Noto Emoji</a> (CC BY 4.0). Select a sticker to see its .tgs file.</sub>
+  <sub>Rendered with FastLottie from <a href="https://github.com/definev/fastvector/blob/main/example/assets/ATTRIBUTION.md">Google Animated Noto Emoji</a> (CC BY 4.0). Select a sticker to see its .tgs file.</sub>
 </p>
 
 ---
@@ -29,7 +29,7 @@
 - **Zero PlatformView tax** — Renders directly inside Flutter's own compositing tree (`LeafRenderObjectWidget`) at 90–120 Hz, with shared vsync tickers and automatic reduced-motion support.
 - **Fail-fast diagnostics** — Unsupported features throw `UnsupportedLottieException` with the exact JSON path instead of silently misrendering (with opt-in `FastLottieCompliance.lenient`).
 
-> Looking for head-to-head numbers vs `ThorVG`, `rlottie`, `tlottie`, `dotlottie-android`, `lottie-android`, and `lottie-ios`? See **[Performance Benchmarks](https://github.com/definev/fastlottie/blob/main/doc/benchmarks.md)**.
+> Looking for head-to-head numbers vs `ThorVG`, `rlottie`, `tlottie`, `dotlottie-android`, `lottie-android`, and `lottie-ios`? See **[Performance Benchmarks](https://github.com/definev/fastvector/blob/main/doc/benchmarks.md)**.
 
 ---
 
@@ -116,23 +116,23 @@ FastLottie.network(
 ## Animated icons
 
 <p align="center">
-  <a href="https://github.com/definev/fastlottie/blob/main/doc/assets/icons/heart.json"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-ui-heart.gif" width="102" alt="Pulsing heart" /></a>
-  <a href="https://github.com/definev/fastlottie/blob/main/doc/assets/icons/bell.json"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-ui-bell.gif" width="102" alt="Swinging brass bell" /></a>
-  <a href="https://github.com/definev/fastlottie/blob/main/doc/assets/icons/spark.json"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-ui-spark.gif" width="102" alt="Lightning bolt" /></a>
-  <a href="https://github.com/definev/fastlottie/blob/main/doc/assets/icons/compass.json"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-ui-compass.gif" width="102" alt="Pocket compass" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/doc/assets/icons/heart.json"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-heart.gif" width="102" alt="Pulsing heart" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/doc/assets/icons/bell.json"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-bell.gif" width="102" alt="Swinging brass bell" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/doc/assets/icons/spark.json"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-spark.gif" width="102" alt="Lightning bolt" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/doc/assets/icons/compass.json"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-compass.gif" width="102" alt="Pocket compass" /></a>
 </p>
 
 Select an icon to open its Lottie JSON. Copy the compass into `assets/icons/` to try the styles below.
 
 ### Styling a compass
 
-These three animations use the same [compass.json](https://github.com/definev/fastlottie/blob/main/doc/assets/icons/compass.json).
+These three animations use the same [compass.json](https://github.com/definev/fastvector/blob/main/doc/assets/icons/compass.json).
 From left to right, the compass switches from day to night, then turns the needle 82° counterclockwise and thickens the rim.
 
 <p align="center">
-  <a href="https://github.com/definev/fastlottie/blob/main/doc/assets/icons/compass.json"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-compass-day.gif" width="112" alt="Day palette with a cream dial" /></a>
-  <a href="https://github.com/definev/fastlottie/blob/main/doc/assets/icons/compass.json"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-compass-night.gif" width="112" alt="Night palette with a navy dial" /></a>
-  <a href="https://github.com/definev/fastlottie/blob/main/doc/assets/icons/compass.json"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-compass-bearing.gif" width="112" alt="Night palette with a wider rim and a rotated needle" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/doc/assets/icons/compass.json"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-compass-day.gif" width="112" alt="Day palette with a cream dial" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/doc/assets/icons/compass.json"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-compass-night.gif" width="112" alt="Night palette with a navy dial" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/doc/assets/icons/compass.json"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-compass-bearing.gif" width="112" alt="Night palette with a wider rim and a rotated needle" /></a>
 </p>
 
 The icon defines four color slots. Change three for night mode and keep the red tip visible in both palettes.
@@ -279,9 +279,9 @@ player.dispose();
 
 ## Shape Modifiers, Diagnostics & Web Support
 
-| [Round corners (`rd`)](https://github.com/definev/fastlottie/blob/main/doc/assets/operators/round-corners.json) | [Repeater (`rp`)](https://github.com/definev/fastlottie/blob/main/doc/assets/operators/repeater.json) | [Trim paths (`tm`)](https://github.com/definev/fastlottie/blob/main/doc/assets/operators/trim.json) |
+| [Round corners (`rd`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/round-corners.json) | [Repeater (`rp`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/repeater.json) | [Trim paths (`tm`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/trim.json) |
 | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-mod-round-corners.gif" width="124" alt="Corner radius from 0 to 48 px" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-mod-repeater.gif" width="124" alt="Rotating group of 12 static copies" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-mod-trim.gif" width="124" alt="Arc from 22% to 88% of a circle" /> |
+| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-round-corners.gif" width="124" alt="Corner radius from 0 to 48 px" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-repeater.gif" width="124" alt="Rotating group of 12 static copies" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-trim.gif" width="124" alt="Arc from 22% to 88% of a circle" /> |
 
 The square changes its corner radius. The wheel rotates as one layer with 12 fixed copies. The arc animates the end of a path from 22% to 88%. Select a heading to inspect the JSON.
 
@@ -293,11 +293,11 @@ The square changes its corner radius. The wheel rotates as one layer with 12 fix
 
 ## Guides & Documentation
 
-- [User Guide](https://github.com/definev/fastlottie/blob/main/packages/fastlottie/doc/user-guide.md) — Loading patterns, scroll/visibility tuning, error handling, and Web Worker setup.
-- [Choosing a Rendering Mode](https://github.com/definev/fastlottie/blob/main/packages/fastlottie/doc/choosing-a-mode.md) — Deep dive into `.raster()`, `.poster()`, `.vector()`, and `prepareRaster`.
-- [Supported Features & Designer Checklist](https://github.com/definev/fastlottie/blob/main/packages/fastlottie/doc/supported-features.md) — Supported 2D subset and `UnsupportedLottieException` guide.
-- [Migrating from `package:lottie`](https://github.com/definev/fastlottie/blob/main/packages/fastlottie/doc/migrating-from-lottie.md) — API mapping and behavioral differences.
-- [Performance Benchmarks](https://github.com/definev/fastlottie/blob/main/doc/benchmarks.md) — Head-to-head software renderer & Flutter release benchmarks.
+- [User Guide](https://github.com/definev/fastvector/blob/main/packages/fastlottie/doc/user-guide.md) — Loading patterns, scroll/visibility tuning, error handling, and Web Worker setup.
+- [Choosing a Rendering Mode](https://github.com/definev/fastvector/blob/main/packages/fastlottie/doc/choosing-a-mode.md) — Deep dive into `.raster()`, `.poster()`, `.vector()`, and `prepareRaster`.
+- [Supported Features & Designer Checklist](https://github.com/definev/fastvector/blob/main/packages/fastlottie/doc/supported-features.md) — Supported 2D subset and `UnsupportedLottieException` guide.
+- [Migrating from `package:lottie`](https://github.com/definev/fastvector/blob/main/packages/fastlottie/doc/migrating-from-lottie.md) — API mapping and behavioral differences.
+- [Performance Benchmarks](https://github.com/definev/fastvector/blob/main/doc/benchmarks.md) — Head-to-head software renderer & Flutter release benchmarks.
 
 ## Related Packages
 

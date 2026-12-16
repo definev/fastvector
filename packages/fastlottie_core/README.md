@@ -22,7 +22,7 @@ Compile source bytes once into an immutable `LottieScene`, then evaluate and ras
 
 | Animated Output | `t = 0.00` | `t = 0.30` | `t = 0.60` | `t = 0.90` |
 | :---: | :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-noto-party.gif" width="124" alt="Animated Noto Emoji party face" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-noto-party-0.png" width="124" alt="Frame at t=0.00" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-noto-party-1.png" width="124" alt="Frame at t=0.30" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-noto-party-2.png" width="124" alt="Frame at t=0.60" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-noto-party-3.png" width="124" alt="Frame at t=0.90" /> |
+| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-noto-party.gif" width="124" alt="Animated Noto Emoji party face" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-noto-party-0.png" width="124" alt="Frame at t=0.00" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-noto-party-1.png" width="124" alt="Frame at t=0.30" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-noto-party-2.png" width="124" alt="Frame at t=0.60" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-noto-party-3.png" width="124" alt="Frame at t=0.90" /> |
 
 <sub>Rendered headlessly from Google Animated Noto Emoji (<code>emoji_u1f973.tgs</code>, CC BY 4.0).</sub>
 
@@ -59,9 +59,9 @@ You can also draw a `LottieScene` directly into any `fastvector` `VectorCanvas` 
 
 `fastlottie_core` compiles standard Lottie `.json`, gzip-compressed `.tgs`, and `.lottie` (dotLottie v1/v2) archives — including animated **Round Corners (`rd`)**, static **Repeaters (`rp`)**, **Trim Paths (`tm`) & animated dashes**, **Merge Paths**, **gradients**, **masks**, **track mattes**, and **precompositions**:
 
-| [Round corners (`rd`)](https://github.com/definev/fastlottie/blob/main/doc/assets/operators/round-corners.json) | [Repeater (`rp`)](https://github.com/definev/fastlottie/blob/main/doc/assets/operators/repeater.json) | [Trim paths (`tm`)](https://github.com/definev/fastlottie/blob/main/doc/assets/operators/trim.json) |
+| [Round corners (`rd`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/round-corners.json) | [Repeater (`rp`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/repeater.json) | [Trim paths (`tm`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/trim.json) |
 | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-mod-round-corners.gif" width="124" alt="Corner radius from 0 to 48 px" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-mod-repeater.gif" width="124" alt="Rotating group of 12 static copies" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-mod-trim.gif" width="124" alt="Arc from 22% to 88% of a circle" /> |
+| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-round-corners.gif" width="124" alt="Corner radius from 0 to 48 px" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-repeater.gif" width="124" alt="Rotating group of 12 static copies" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-trim.gif" width="124" alt="Arc from 22% to 88% of a circle" /> |
 
 The square changes its corner radius. The wheel rotates as one layer with 12 fixed copies. The arc animates the end of a path from 22% to 88%. Select a heading to inspect the JSON.
 
@@ -73,10 +73,10 @@ Features outside the supported 2D vector subset (such as image layers, text laye
 
 Override semantic color slots (`sid`), gradients, opacity, stroke widths, and sub-layer transforms — including **keyframed dynamic overrides** (`rgbKeyframes`, `strokeWidthKeyframes`, `opacityKeyframes`, `rotationKeyframes`, `positionXYKeyframes`, `scaleXYKeyframes`) — without re-parsing the source.
 
-The [pocket compass](https://github.com/definev/fastlottie/blob/main/doc/assets/icons/compass.json) exposes four slots. The example below changes the dial, markings and rim width over a two-second loop.
+The [pocket compass](https://github.com/definev/fastvector/blob/main/doc/assets/icons/compass.json) exposes four slots. The example below changes the dial, markings and rim width over a two-second loop.
 
-<img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-ui-compass.gif" width="120" alt="Original pocket compass" />
-<img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-style-live.gif" width="120" alt="Animated dial colors and rim width" />
+<img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-compass.gif" width="120" alt="Original pocket compass" />
+<img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-live.gif" width="120" alt="Animated dial colors and rim width" />
 
 ```dart
 import 'package:fastlottie_core/fastlottie_core.dart';
@@ -156,7 +156,7 @@ On native platforms, `hook/build.dart` compiles `native/fastlottie_cache.c` and 
 
 - [`fastlottie`](https://pub.dev/packages/fastlottie) — Flutter widgets, `FastLottieComposition`, `FastLottiePlayer`, and shared caches.
 - [`fastvector`](https://pub.dev/packages/fastvector) — Underlying 2D vector geometry and software rasterizer.
-- [Supported Features](https://github.com/definev/fastlottie/blob/main/doc/supported-ops.md) · [Architecture](https://github.com/definev/fastlottie/blob/main/doc/architecture.md) · [Performance Benchmarks](https://github.com/definev/fastlottie/blob/main/doc/benchmarks.md).
+- [Supported Features](https://github.com/definev/fastvector/blob/main/doc/supported-ops.md) · [Architecture](https://github.com/definev/fastvector/blob/main/doc/architecture.md) · [Performance Benchmarks](https://github.com/definev/fastvector/blob/main/doc/benchmarks.md).
 
 ## License
 
