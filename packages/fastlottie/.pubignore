@@ -13,6 +13,7 @@
 /build/
 /coverage/
 /doc/api/
+/android/.cxx/
 ios/*/.swiftpm/
 
 # Workspace-level shared test fixtures live outside this package

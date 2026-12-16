@@ -1,5 +1,20 @@
 ## 2.1.0
 
+### New APIs
+- **Runtime styling & dotLottie v2 themes (`FastLottieStyle`, `LottieTarget`, `FlutterLottieTarget`):**
+  - `FastLottieStyle({String? themeId, Iterable<LottieValue> values})` (with `FastLottieStyle.empty` and `.merge(other)`) to compose dotLottie v2 color themes and ordered runtime overrides.
+  - `LottieTarget` selectors — `LottieTarget.slot(name)`, `LottieTarget.path(['Layer', '**', 'Fill 1'])` (with `*` and `**` wildcards), `LottieTarget.originalRgb(0xRRGGBB)`, and `const LottieTarget.all()` — paired with property builders (`rgb`, `gradientRgb`, `opacity`, `multiplyOpacity`, `strokeWidth`, `rotation`, `rotateBy`, `positionXY`, `translateXY`, `scaleXY`, `scaleBy`, and `*Keyframes` variants via `LottieKeyframe<T>`).
+  - `FlutterLottieTarget` extension adding Flutter-native units on `LottieTarget`: `color(Color)`, `position(Offset)`, `translate(Offset)`, and `scale(Offset)`.
+  - Live restyling without reloading or restarting playback: `style:` parameter on `FastLottie.asset`, `FastLottie.bytes`, and `FastLottie.network`, plus `FastLottieComposition.withStyle([style])`, `FastLottieComposition.bindings` (`Iterable<LottieBinding>`), and `FastLottieComposition.sharesAnimationWith(other)`.
+- **dotLottie v1/v2 bundle inspection & selection (`DotLottieManifest`, `FastLottieOptions`):**
+  - `DotLottieManifest.fromBytes(bytes)` exposing `animationIds`, `defaultAnimationId`, `themeIds`, `initialThemes`, and `themeIdsFor(animationId)` without compiling a scene.
+  - `FastLottieOptions` additions: `animationId`, `style`, `indexProperties`, and `withStyle(...)`.
+  - `decodeLottieBytes(bytes, {animationId, themeId, maximumBytes})` in `package:fastlottie/decoding.dart`.
+- **Modular standalone packages:**
+  - `fastvector` (`0.1.0`): platform-neutral 2D vector canvas, geometry/boolean ops, software scanline rasterizer, and optional C/FFI + Wasm SIMD kernels.
+  - `fastvector_flutter` (`0.1.0`): `FlutterVectorBackend`, `FlutterVectorCanvas`, `FlutterPixelBridge`, and bundled Wasm loader (`ensureFastVectorWasmReady`).
+  - `fastlottie_core` (`2.1.0`): headless pure-Dart Lottie/dotLottie/TGS decoding, compilation, software rendering (`LottieScene`, `FastLottieSoftwareSession`), and frame caching.
+
 ### Features
 - Load dotLottie v1/v2 bundles directly from assets, bytes, or URLs. Select a vector animation with `FastLottieOptions.animationId` or list IDs and compatible themes with `DotLottieManifest.fromBytes` (#63, #66). Image layers and state machines remain unsupported.
 - Apply static and keyframed dotLottie v2 Color rules to solid fills and strokes. Use `FastLottieStyle` for color, gradient, opacity, stroke width, and transform overrides in JSON, TGS, and dotLottie (#67, #68). Indexing for path and original-color selectors is opt-in (`FastLottieOptions.indexProperties`).
@@ -8,8 +23,11 @@
 
 ### Architecture & Performance
 - Extracted the rendering engine and headless Lottie pipeline into modular packages: `fastvector`, `fastvector_flutter`, and `fastlottie_core` (#48).
+- **Android zero-copy `HardwareBuffer` FFI-JNI pipeline (`#75`):** Added the Android `FastLottiePlugin` (`dev.fastlottie`, `fastlottie_surface_jni.c`) to stream rasterized frames straight into `FlutterTexture` without `decodeImageFromPixels` copies, backed by the shared native C frame cache in `fastlottie_core` and stress root-cause fixes across `FastLottieRasterCache`, `FastLottiePictureCache`, `FastLottiePlayer`, and widgets.
+- **iOS zero-copy `CVPixelBuffer` / `IOSurface` FFI pipeline (`#78`):** Added the iOS `FastLottiePlugin` (CocoaPods + Swift Package Manager, iOS 15+) with a 3-slot `IOSurface`-backed `CVPixelBuffer` ring, `(w, h)` LIFO surface pooling and idle trimming, unified `HardwareSurfaceBridge`, and a Mini-Strip guard in `player.draw()`.
 - Accelerated software rendering and playback with span-based gradient shading, bounded layers with reusable blur scratch, fused rectangular clips, reusable path/boolean scratch buffers, short interior edge & ARM64 fixed-point optimizations, static stroke outline reuse, and held-frame picture/image sharing (#50–#65).
-- Hardened native C kernels, FFI/Wasm lifecycle, geometry, and compositing, plus gradient decoding, single-point stroke preservation, and Wasm initialization retry (#49).
+- Hardened native C kernels, FFI/Wasm lifecycle, geometry, and compositing, plus gradient decoding, single-point stroke preservation, and Wasm initialization retry (#49, #72).
+- Updated release benchmarks with Android Pixel 7a and iPhone 16 on-screen S1–S5 stress harnesses (`doc/benchmarks.md`) and refreshed package documentation & examples (#73, #74, #76, #79, #81).
 
 ## 2.0.0
 
