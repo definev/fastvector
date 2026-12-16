@@ -173,8 +173,13 @@ abstract final class PolygonBoolean {
   }) {
     if (op == PathOp2D.reverseDifference) {
       return combine(
-        PathOp2D.difference, rhs, lhs, out, scratch,
-        lhsFillRule: rhsFillRule, rhsFillRule: lhsFillRule,
+        PathOp2D.difference,
+        rhs,
+        lhs,
+        out,
+        scratch,
+        lhsFillRule: rhsFillRule,
+        rhsFillRule: lhsFillRule,
       );
     }
     final mode = switch (op) {
@@ -182,10 +187,16 @@ abstract final class PolygonBoolean {
       PathOp2D.difference => 3,
       PathOp2D.intersect => 4,
       PathOp2D.xor => 5,
-      PathOp2D.reverseDifference => throw StateError('Operands were not reversed'),
+      PathOp2D.reverseDifference => throw StateError(
+        'Operands were not reversed',
+      ),
     };
     return booleanPolyPaths(
-      lhs, rhs, mode, out, scratch,
+      lhs,
+      rhs,
+      mode,
+      out,
+      scratch,
       lhsEvenOdd: lhsFillRule == FillRule2D.evenOdd,
       rhsEvenOdd: rhsFillRule == FillRule2D.evenOdd,
     );
@@ -296,13 +307,19 @@ bool _solvePlanarBoolean(
       final firstEdge = edgeCount;
       final contourBase = rankCursor;
       var localSeq = 0;
-      for (var i = 0; i < len; i++) {
-        final i0 = start + i;
-        final i1 = start + ((i + 1) % len);
-        final x0 = poly.vx[i0], y0 = poly.vy[i0];
-        final x1 = poly.vx[i1], y1 = poly.vy[i1];
+      // Bridge across chains of micro-segments instead of dropping edges
+      // individually, which would open gaps wider than _snapEps.
+      final firstX = poly.vx[start], firstY = poly.vy[start];
+      var prevX = firstX, prevY = firstY;
+      for (var i = 1; i <= len; i++) {
+        final isClosing = i == len;
+        final x1 = isClosing ? firstX : poly.vx[start + i];
+        final y1 = isClosing ? firstY : poly.vy[start + i];
+        final x0 = prevX, y0 = prevY;
         final dx = x1 - x0, dy = y1 - y0;
         if (dx * dx + dy * dy <= 1e-14) continue;
+        prevX = x1;
+        prevY = y1;
         if (edgeCount >= PolygonBooleanScratch.maxInputSegments) return false;
         s._ensureEdgeCapacity(edgeCount + 1);
         final forward = x0 < x1 || (x0 == x1 && y0 < y1);
@@ -445,11 +462,14 @@ bool _solvePlanarBoolean(
             }
           }
         }
-        // Only skip intersection when the pair is genuinely collinear within proxEps
-        // or parallel down to machine tolerance; shallow crossings still split cleanly below.
+        // Only skip intersection when both endpoints of one segment lie within
+        // _snapEps of the other (so they will snap cleanly in Step 2), or the
+        // segments are parallel down to machine tolerance. Using proxEps here
+        // (> _snapEps) would skip shallow crossings whose endpoints won't snap.
+        const snapEps = PolygonBooleanScratch._snapEps;
         final allCollinear =
-            (d2a <= proxEps && d2b <= proxEps) ||
-            (d1a <= proxEps && d1b <= proxEps);
+            (d2a <= snapEps && d2b <= snapEps) ||
+            (d1a <= snapEps && d1b <= snapEps);
         if (allCollinear || crossSin.abs() <= 1e-13) continue;
       }
 
@@ -703,8 +723,16 @@ bool _solvePlanarBoolean(
 
     final subjBelow = subjAbove + ewSubj[e];
     final clipBelow = clipAbove + ewClip[e];
-    final inAbove = _evalBool((lhsEvenOdd ? subjAbove.isOdd : subjAbove != 0), (rhsEvenOdd ? clipAbove.isOdd : clipAbove != 0), mode);
-    final inBelow = _evalBool((lhsEvenOdd ? subjBelow.isOdd : subjBelow != 0), (rhsEvenOdd ? clipBelow.isOdd : clipBelow != 0), mode);
+    final inAbove = _evalBool(
+      (lhsEvenOdd ? subjAbove.isOdd : subjAbove != 0),
+      (rhsEvenOdd ? clipAbove.isOdd : clipAbove != 0),
+      mode,
+    );
+    final inBelow = _evalBool(
+      (lhsEvenOdd ? subjBelow.isOdd : subjBelow != 0),
+      (rhsEvenOdd ? clipBelow.isOdd : clipBelow != 0),
+      mode,
+    );
     if (inAbove == inBelow) continue;
 
     // Keep interior on the RIGHT in Y-down screen coordinates.
@@ -763,8 +791,16 @@ bool _solvePlanarBoolean(
     final signYe = uy < vy ? 1 : -1;
     final subjRight = subjLeft - ewSubj[e] * signYe;
     final clipRight = clipLeft - ewClip[e] * signYe;
-    final inLeft = _evalBool((lhsEvenOdd ? subjLeft.isOdd : subjLeft != 0), (rhsEvenOdd ? clipLeft.isOdd : clipLeft != 0), mode);
-    final inRight = _evalBool((lhsEvenOdd ? subjRight.isOdd : subjRight != 0), (rhsEvenOdd ? clipRight.isOdd : clipRight != 0), mode);
+    final inLeft = _evalBool(
+      (lhsEvenOdd ? subjLeft.isOdd : subjLeft != 0),
+      (rhsEvenOdd ? clipLeft.isOdd : clipLeft != 0),
+      mode,
+    );
+    final inRight = _evalBool(
+      (lhsEvenOdd ? subjRight.isOdd : subjRight != 0),
+      (rhsEvenOdd ? clipRight.isOdd : clipRight != 0),
+      mode,
+    );
     if (inLeft == inRight) continue;
 
     // Traversing downward along e keeps LEFT side on the RIGHT in Y-down space.

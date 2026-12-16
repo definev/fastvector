@@ -124,34 +124,8 @@ final class DartVectorPath implements VectorPath {
   }
 
   @override
-  void arcTo(Rect2D rect, double start, double sweep, bool forceMoveTo) {
-    final rx = rect.width * .5, ry = rect.height * .5;
-    final cx = rect.left + rx, cy = rect.top + ry;
-    final x = cx + rx * math.cos(start), y = cy + ry * math.sin(start);
-    if (forceMoveTo || _commands.isEmpty) {
-      moveTo(x, y);
-    } else {
-      lineTo(x, y);
-    }
-    if (!sweep.isFinite || sweep == 0) return;
-    final angle = sweep.clamp(-2 * math.pi, 2 * math.pi);
-    final count = (angle.abs() / (math.pi / 2)).ceil();
-    final step = angle / count;
-    final k = 4 / 3 * math.tan(step / 4);
-    for (var i = 0; i < count; i++) {
-      final a = start + i * step, b = a + step;
-      final aCos = math.cos(a), aSin = math.sin(a);
-      final bCos = math.cos(b), bSin = math.sin(b);
-      cubicTo(
-        cx + rx * (aCos - k * aSin),
-        cy + ry * (aSin + k * aCos),
-        cx + rx * (bCos + k * bSin),
-        cy + ry * (bSin - k * bCos),
-        cx + rx * bCos,
-        cy + ry * bSin,
-      );
-    }
-  }
+  void arcTo(Rect2D rect, double start, double sweep, bool forceMoveTo) =>
+      _emitArcTo(this, rect, start, sweep, forceMoveTo, _commands.isEmpty);
 
   @override
   void addPath(VectorPath path, Offset2D offset, {Affine2D? transform}) {
@@ -303,7 +277,7 @@ final class PolylineSink implements VectorPath {
 
   @override
   void arcTo(Rect2D rect, double start, double sweep, bool forceMoveTo) =>
-      (DartVectorPath()..arcTo(rect, start, sweep, forceMoveTo)).appendTo(this);
+      _emitArcTo(this, rect, start, sweep, forceMoveTo, !_active);
 
   @override
   Iterable<VectorPathMetric> computeMetrics() =>
@@ -314,5 +288,41 @@ final class PolylineSink implements VectorPath {
     output.clear();
     _active = false;
     _x = _y = 0;
+  }
+}
+
+void _emitArcTo(
+  VectorPath target,
+  Rect2D rect,
+  double start,
+  double sweep,
+  bool forceMoveTo,
+  bool noCurrentPoint,
+) {
+  final rx = rect.width * .5, ry = rect.height * .5;
+  final cx = rect.left + rx, cy = rect.top + ry;
+  final x = cx + rx * math.cos(start), y = cy + ry * math.sin(start);
+  if (forceMoveTo || noCurrentPoint) {
+    target.moveTo(x, y);
+  } else {
+    target.lineTo(x, y);
+  }
+  if (!sweep.isFinite || sweep == 0) return;
+  final angle = sweep.clamp(-2 * math.pi, 2 * math.pi);
+  final count = (angle.abs() / (math.pi / 2)).ceil();
+  final step = angle / count;
+  final k = 4 / 3 * math.tan(step / 4);
+  for (var i = 0; i < count; i++) {
+    final a = start + i * step, b = a + step;
+    final aCos = math.cos(a), aSin = math.sin(a);
+    final bCos = math.cos(b), bSin = math.sin(b);
+    target.cubicTo(
+      cx + rx * (aCos - k * aSin),
+      cy + ry * (aSin + k * aCos),
+      cx + rx * (bCos + k * bSin),
+      cy + ry * (bSin - k * bCos),
+      cx + rx * bCos,
+      cy + ry * bSin,
+    );
   }
 }

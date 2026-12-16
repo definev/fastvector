@@ -176,7 +176,7 @@ external void _compositeMatte(
     ffi.Pointer<ffi.Int32>,
     ffi.Int32,
     ffi.Pointer<ffi.Uint32>,
-    ffi.Int32,
+    ffi.Uint32,
     ffi.Int32,
     ffi.Int32,
     ffi.Double,
@@ -253,7 +253,8 @@ bool nativeGradientSpans(
       lut.typedList.length < 1024) {
     return false;
   }
-  if (count == 0) return true;
+  if (count == 0 || opacity <= 0) return true;
+  final clampedOpacity = opacity > 255 ? 255 : opacity;
   _gradientSpans(
     dst.ptr!,
     dst.typedList.length,
@@ -263,7 +264,7 @@ bool nativeGradientSpans(
     spans.ptr!,
     count,
     lut.ptr!,
-    opacity,
+    clampedOpacity,
     mode,
     radial ? 1 : 0,
     ia,
@@ -540,6 +541,9 @@ bool _initLib() {
 final bool isSimdSupported = _initLib();
 Future<void> ensureSimdReady({bool enableOnDartWasm = false}) async {}
 
+final Int32List _emptyInt32 = Int32List(0);
+final Uint32List _emptyUint32 = Uint32List(0);
+
 final class NativeSpansBuffer {
   NativeSpansBuffer(int count) {
     if (isSimdSupported) {
@@ -552,15 +556,22 @@ final class NativeSpansBuffer {
 
   ffi.Pointer<ffi.Int32>? ptr;
   late Int32List typedList;
+  bool _disposed = false;
 
   void reallocate(int newCount, int copyCount) {
+    if (_disposed) throw StateError('NativeSpansBuffer has been disposed');
     if (ptr != null) {
       final nextPtr = malloc<ffi.Int32>(newCount);
-      final nextList = nextPtr.asTypedList(newCount);
-      if (copyCount > 0) nextList.setRange(0, copyCount, typedList);
-      malloc.free(ptr!);
-      ptr = nextPtr;
-      typedList = nextList;
+      try {
+        final nextList = nextPtr.asTypedList(newCount);
+        if (copyCount > 0) nextList.setRange(0, copyCount, typedList);
+        malloc.free(ptr!);
+        ptr = nextPtr;
+        typedList = nextList;
+      } catch (_) {
+        malloc.free(nextPtr);
+        rethrow;
+      }
     } else {
       final next = Int32List(newCount);
       if (copyCount > 0) next.setRange(0, copyCount, typedList);
@@ -569,10 +580,13 @@ final class NativeSpansBuffer {
   }
 
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     if (ptr != null) {
       malloc.free(ptr!);
       ptr = null;
     }
+    typedList = _emptyInt32;
   }
 }
 
@@ -590,27 +604,46 @@ final class NativePixelBuffer {
 
   /// Views caller-owned memory. The caller keeps it valid for the entire draw.
   NativePixelBuffer.borrowed(ffi.Pointer<ffi.Uint32> pixels, int count)
-    : this._view(pixels, pixels.asTypedList(count));
+    : this._view(
+        pixels == ffi.nullptr && count > 0
+            ? throw ArgumentError.value(pixels, 'pixels', 'Null pointer')
+            : pixels,
+        count < 0
+            ? throw RangeError.value(count, 'count')
+            : pixels == ffi.nullptr
+            ? _emptyUint32
+            : pixels.asTypedList(count),
+      );
 
   final bool _owned;
   ffi.Pointer<ffi.Uint32>? ptr;
   late Uint32List typedList;
+  bool _disposed = false;
 
   /// Borrowed until the owner is resized or disposed.
-  NativePixelBuffer slice(int start, int count) => NativePixelBuffer._view(
-    ptr == null ? null : ptr! + start,
-    Uint32List.sublistView(typedList, start, start + count),
-  );
+  NativePixelBuffer slice(int start, int count) {
+    if (_disposed) throw StateError('NativePixelBuffer has been disposed');
+    return NativePixelBuffer._view(
+      ptr == null ? null : ptr! + start,
+      Uint32List.sublistView(typedList, start, start + count),
+    );
+  }
 
   void reallocate(int newCount, int copyCount) {
+    if (_disposed) throw StateError('NativePixelBuffer has been disposed');
     if (!_owned) throw StateError('Cannot resize a borrowed pixel buffer');
     if (ptr != null) {
       final nextPtr = calloc<ffi.Uint32>(newCount);
-      final nextList = nextPtr.asTypedList(newCount);
-      if (copyCount > 0) nextList.setRange(0, copyCount, typedList);
-      calloc.free(ptr!);
-      ptr = nextPtr;
-      typedList = nextList;
+      try {
+        final nextList = nextPtr.asTypedList(newCount);
+        if (copyCount > 0) nextList.setRange(0, copyCount, typedList);
+        calloc.free(ptr!);
+        ptr = nextPtr;
+        typedList = nextList;
+      } catch (_) {
+        calloc.free(nextPtr);
+        rethrow;
+      }
     } else {
       final next = Uint32List(newCount);
       if (copyCount > 0) next.setRange(0, copyCount, typedList);
@@ -619,10 +652,13 @@ final class NativePixelBuffer {
   }
 
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     if (_owned && ptr != null) {
       calloc.free(ptr!);
       ptr = null;
     }
+    typedList = _emptyUint32;
   }
 }
 
@@ -1173,6 +1209,7 @@ final class NativeCoverageWorkspace {
   late final bounds = _bounds.asTypedList(4);
   ffi.Pointer<ffi.Int64> _profilePtr = ffi.nullptr;
   Int64List? _profileCounters;
+  bool _disposed = false;
 
   Int64List? enableProfile({bool timing = false, bool stats = false}) {
     if (!fastlottieProfileEnabled) return null;
@@ -1209,15 +1246,27 @@ final class NativeCoverageWorkspace {
     if (_points > 0) {
       malloc.free(_x);
       malloc.free(_y);
+      _points = 0;
+      _x = ffi.nullptr;
+      _y = ffi.nullptr;
     }
-    _points = needed * 2;
-    _x = malloc<ffi.Float>(_points);
-    _y = malloc<ffi.Float>(_points);
+    final nextCap = needed * 2;
+    final nx = malloc<ffi.Float>(nextCap);
+    final ffi.Pointer<ffi.Float> ny;
+    try {
+      ny = malloc<ffi.Float>(nextCap);
+    } catch (_) {
+      malloc.free(nx);
+      rethrow;
+    }
+    _x = nx;
+    _y = ny;
+    _points = nextCap;
     _xs = _x.asTypedList(_points);
     _ys = _y.asTypedList(_points);
   }
 
-  void _uploadCopied(
+  bool _uploadCopied(
     Float32List vx,
     Float32List vy,
     Int32List s,
@@ -1225,16 +1274,33 @@ final class NativeCoverageWorkspace {
     int nv,
     int nc,
   ) {
+    for (var i = 0; i < nc; i++) {
+      final si = s[i];
+      final ei = e[i];
+      if (si < 0 || ei < si || ei > nv) return false;
+    }
     if (fastlottieTelemetryEnabled) copiedDraws++;
     _reservePointScratch(nv);
     if (nc > _contours) {
       if (_contours > 0) {
         malloc.free(_s);
         malloc.free(_e);
+        _contours = 0;
+        _s = ffi.nullptr;
+        _e = ffi.nullptr;
       }
-      _contours = nc * 2;
-      _s = malloc<ffi.Int32>(_contours);
-      _e = malloc<ffi.Int32>(_contours);
+      final nextCap = nc * 2;
+      final ns = malloc<ffi.Int32>(nextCap);
+      final ffi.Pointer<ffi.Int32> ne;
+      try {
+        ne = malloc<ffi.Int32>(nextCap);
+      } catch (_) {
+        malloc.free(ns);
+        rethrow;
+      }
+      _s = ns;
+      _e = ne;
+      _contours = nextCap;
       _ss = _s.asTypedList(_contours);
       _es = _e.asTypedList(_contours);
     }
@@ -1243,6 +1309,7 @@ final class NativeCoverageWorkspace {
     _ss.setRange(0, nc, s);
     _es.setRange(0, nc, e);
     if (fastlottieTelemetryEnabled) _geometryCopyBytes += nv * 8 + nc * 8;
+    return true;
   }
 
   int raster(
@@ -1312,7 +1379,8 @@ final class NativeCoverageWorkspace {
         var n = run();
         if (fastlottieTelemetryEnabled) _kernelCalls++;
         while (n == -1) {
-          out.reallocate(out.typedList.length * 2, 0);
+          final len = out.typedList.length;
+          out.reallocate(len < 32 ? 32 : len * 2, 0);
           n = run();
           if (fastlottieTelemetryEnabled) _kernelCalls++;
         }
@@ -1322,7 +1390,7 @@ final class NativeCoverageWorkspace {
         }
       }
     }
-    _uploadCopied(vx, vy, s, e, nv, nc);
+    if (!_uploadCopied(vx, vy, s, e, nv, nc)) return -2;
     int run() => _denseRaster(
       _state,
       _x,
@@ -1342,7 +1410,8 @@ final class NativeCoverageWorkspace {
     var n = run();
     if (fastlottieTelemetryEnabled) _kernelCalls++;
     while (n == -1) {
-      out.reallocate(out.typedList.length * 2, 0);
+      final len = out.typedList.length;
+      out.reallocate(len < 32 ? 32 : len * 2, 0);
       n = run();
       if (fastlottieTelemetryEnabled) _kernelCalls++;
     }
@@ -1437,7 +1506,8 @@ final class NativeCoverageWorkspace {
       var n = run();
       if (fastlottieTelemetryEnabled) _kernelCalls++;
       while (out != null && n == -1) {
-        out.reallocate(out.typedList.length * 2, 0);
+        final len = out.typedList.length;
+        out.reallocate(len < 32 ? 32 : len * 2, 0);
         n = run();
         if (fastlottieTelemetryEnabled) _kernelCalls++;
       }
@@ -1446,7 +1516,7 @@ final class NativeCoverageWorkspace {
         return n;
       }
     }
-    _uploadCopied(vx, vy, s, e, nv, nc);
+    if (!_uploadCopied(vx, vy, s, e, nv, nc)) return -2;
     int runFallback() => _denseSolid(
       _state,
       _x,
@@ -1472,7 +1542,8 @@ final class NativeCoverageWorkspace {
     var n = runFallback();
     if (fastlottieTelemetryEnabled) _kernelCalls++;
     while (out != null && n == -1) {
-      out.reallocate(out.typedList.length * 2, 0);
+      final len = out.typedList.length;
+      out.reallocate(len < 32 ? 32 : len * 2, 0);
       n = runFallback();
       if (fastlottieTelemetryEnabled) _kernelCalls++;
     }
@@ -1866,6 +1937,12 @@ final class NativeCoverageWorkspace {
   }
 
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    if (identical(_shared, this)) {
+      _shared = null;
+      _users = 0;
+    }
     if (_profilePtr != ffi.nullptr) {
       _denseSetProfile(_state, ffi.nullptr);
       calloc.free(_profilePtr);
@@ -1877,10 +1954,16 @@ final class NativeCoverageWorkspace {
     if (_points > 0) {
       malloc.free(_x);
       malloc.free(_y);
+      _points = 0;
+      _x = ffi.nullptr;
+      _y = ffi.nullptr;
     }
     if (_contours > 0) {
       malloc.free(_s);
       malloc.free(_e);
+      _contours = 0;
+      _s = ffi.nullptr;
+      _e = ffi.nullptr;
     }
   }
 }
@@ -2289,6 +2372,7 @@ final class NativeTileEngine {
 
   final ffi.Pointer<ffi.Void> _denseState;
   final ffi.Pointer<ffi.Void> _state;
+  bool _disposed = false;
 
   // Shared native batch buffer views (allocated lazily, zero per-frame allocs).
   Uint8List? _batchU8;
@@ -2953,6 +3037,17 @@ final class NativeTileEngine {
   }
 
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _batchPos = 0;
+    _batchCap = 0;
+    _batchU8 = null;
+    _batchU32 = null;
+    _batchI32 = null;
+    _batchU64 = null;
+    _batchF32 = null;
+    _batchF64 = null;
+    _registeredGeoms.clear();
     _tileFree(_state);
   }
 }

@@ -89,7 +89,7 @@ final class SoftwareGradientSampler {
     final radius = gradient.radius;
     if (radius == null) {
       final lengthSquared = _dx * _dx + _dy * _dy;
-      t = lengthSquared == 0
+      t = lengthSquared == 0 || !lengthSquared.isFinite
           ? 0
           : ((x - start.dx) * _dx + (y - start.dy) * _dy) / lengthSquared;
     } else {
@@ -104,15 +104,34 @@ final class SoftwareGradientSampler {
         final dot = u * fx + v * fy;
         final k = 1 - fx * fx - fy * fy;
         final distance = u * u + v * v;
-        final root = math.sqrt(math.max(0.0, dot * dot + k * distance));
-        final denominator = root - dot;
-        t = distance == 0
-            ? 0
-            : denominator > 0
-            ? distance / denominator
-            : double.infinity;
+        final disc = dot * dot + k * distance;
+        if (!(disc >= 0.0)) return 0;
+        if (k > 1e-12) {
+          final root = math.sqrt(disc);
+          t = distance == 0
+              ? 0.0
+              : (dot >= 0 ? (dot + root) / k : distance / (root - dot));
+        } else if (k < -1e-12) {
+          if (distance == 0) {
+            t = 0.0;
+          } else if (dot >= 0) {
+            return 0;
+          } else {
+            // Larger (front-most) positive root of (-k)*t^2 + 2*dot*t + dist = 0.
+            t = (dot - math.sqrt(disc)) / k;
+          }
+        } else {
+          if (distance == 0) {
+            t = 0.0;
+          } else if (dot < 0) {
+            t = -distance / (2.0 * dot);
+          } else {
+            return 0;
+          }
+        }
       }
     }
+    if (t.isNaN) return 0;
     final normalized = switch (gradient.tileMode) {
       TileMode2D.clamp => t.clamp(0.0, 1.0),
       TileMode2D.repeat => t.isFinite ? t % 1.0 : 1.0,

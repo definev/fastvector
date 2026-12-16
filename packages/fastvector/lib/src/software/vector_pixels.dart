@@ -80,14 +80,15 @@ int filterVectorPixel(int pixel, VectorColorFilter? filter) {
       double straight(int shift) =>
           a == 0 ? 0 : math.min(255.0, ((pixel >>> shift) & 255) * 255.0 / a);
       final r = straight(16), g = straight(8), b = straight(0);
-      int row(int i) =>
-          (r * matrix[i] +
-                  g * matrix[i + 1] +
-                  b * matrix[i + 2] +
-                  a * matrix[i + 3] +
-                  matrix[i + 4])
-              .round()
-              .clamp(0, 255);
+      int row(int i) {
+        final v =
+            r * matrix[i] +
+            g * matrix[i + 1] +
+            b * matrix[i + 2] +
+            a * matrix[i + 3] +
+            matrix[i + 4];
+        return v.isNaN ? 0 : v.clamp(0.0, 255.0).round();
+      }
       return SwarBlender.premulBgra(row(15), row(0), row(5), row(10));
   }
 }

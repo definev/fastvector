@@ -241,6 +241,7 @@ int _wasmCopiedBytes = 0;
 
 bool get isSimdSupported => _allowWasmKernels && _kernels != null;
 bool get isNativeGradientSupported => isSimdSupported;
+Future<void> ensureSimdReady({bool enableOnDartWasm = false}) async {}
 ({int calls, int copiedBytes}) readNativeKernelTelemetry() =>
     fastlottieTelemetryEnabled
     ? (calls: _wasmKernelCalls, copiedBytes: _wasmCopiedBytes)
@@ -298,6 +299,9 @@ int _allocate(int bytes) {
   return address;
 }
 
+final Int32List _emptyInt32 = Int32List(0);
+final Uint32List _emptyUint32 = Uint32List(0);
+
 final class NativeSpansBuffer {
   NativeSpansBuffer(int count) : _count = count {
     if (_allowWasmKernels && isSimdSupported) {
@@ -310,20 +314,29 @@ final class NativeSpansBuffer {
   int _count;
   int? ptr;
   Int32List? _fallbackList;
+  bool _disposed = false;
 
   // Wasm memory can grow during any allocation; fetch the current view.
-  Int32List get typedList => _allowWasmKernels && ptr != null
+  Int32List get typedList => _disposed
+      ? _emptyInt32
+      : _allowWasmKernels && ptr != null
       ? _heap.asInt32List(ptr!, _count)
       : _fallbackList!;
 
   void reallocate(int newCount, int copyCount) {
+    if (_disposed) throw StateError('NativeSpansBuffer has been disposed');
     if (_allowWasmKernels && ptr != null) {
       final nextPtr = _allocate(newCount * 4);
-      final nextList = _heap.asInt32List(nextPtr, newCount);
-      if (copyCount > 0) nextList.setRange(0, copyCount, typedList);
-      _kernels!.free(ptr!);
-      ptr = nextPtr;
-      _count = newCount;
+      try {
+        final nextList = _heap.asInt32List(nextPtr, newCount);
+        if (copyCount > 0) nextList.setRange(0, copyCount, typedList);
+        _kernels!.free(ptr!);
+        ptr = nextPtr;
+        _count = newCount;
+      } catch (_) {
+        _kernels!.free(nextPtr);
+        rethrow;
+      }
     } else {
       final next = Int32List(newCount);
       if (copyCount > 0) next.setRange(0, copyCount, _fallbackList!);
@@ -333,10 +346,14 @@ final class NativeSpansBuffer {
   }
 
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     if (_allowWasmKernels && ptr != null) {
       _kernels!.free(ptr!);
       ptr = null;
     }
+    _fallbackList = _emptyInt32;
+    _count = 0;
   }
 }
 
@@ -352,17 +369,25 @@ final class NativePixelBuffer {
   NativePixelBuffer._view(this.ptr, this._count, this._fallbackList)
     : _owned = false;
 
+  /// Borrowing a native address requires the FFI backend.
+  factory NativePixelBuffer.borrowed(Object address, int count) =>
+      throw UnsupportedError('Borrowed pixels require dart:ffi');
+
   final bool _owned;
   int _count;
   int? ptr;
   Uint32List? _fallbackList;
+  bool _disposed = false;
 
   // Wasm memory can grow during any allocation; fetch the current view.
-  Uint32List get typedList => _allowWasmKernels && ptr != null
+  Uint32List get typedList => _disposed
+      ? _emptyUint32
+      : _allowWasmKernels && ptr != null
       ? _heap.asUint32List(ptr!, _count)
       : _fallbackList!;
 
   NativePixelBuffer slice(int start, int count) {
+    if (_disposed) throw StateError('NativePixelBuffer has been disposed');
     RangeError.checkValidRange(start, start + count, _count);
     final pointer = _allowWasmKernels ? ptr : null;
     if (pointer != null) {
@@ -384,14 +409,20 @@ final class NativePixelBuffer {
   }
 
   void reallocate(int newCount, int copyCount) {
+    if (_disposed) throw StateError('NativePixelBuffer has been disposed');
     if (!_owned) throw StateError('Cannot resize a borrowed pixel buffer');
     if (_allowWasmKernels && ptr != null) {
       final nextPtr = _allocate(newCount * 4);
-      final nextList = _heap.asUint32List(nextPtr, newCount);
-      if (copyCount > 0) nextList.setRange(0, copyCount, typedList);
-      _kernels!.free(ptr!);
-      ptr = nextPtr;
-      _count = newCount;
+      try {
+        final nextList = _heap.asUint32List(nextPtr, newCount);
+        if (copyCount > 0) nextList.setRange(0, copyCount, typedList);
+        _kernels!.free(ptr!);
+        ptr = nextPtr;
+        _count = newCount;
+      } catch (_) {
+        _kernels!.free(nextPtr);
+        rethrow;
+      }
     } else {
       final next = Uint32List(newCount);
       if (copyCount > 0) next.setRange(0, copyCount, _fallbackList!);
@@ -401,10 +432,14 @@ final class NativePixelBuffer {
   }
 
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     if (_allowWasmKernels && _owned && ptr != null) {
       _kernels!.free(ptr!);
       ptr = null;
     }
+    _fallbackList = _emptyUint32;
+    _count = 0;
   }
 }
 
@@ -620,7 +655,8 @@ bool nativeGradientSpans(
       lut._count < 1024) {
     return false;
   }
-  if (count == 0) return true;
+  if (count == 0 || opacity <= 0) return true;
+  final clampedOpacity = opacity > 255 ? 255 : opacity;
   if (fastlottieTelemetryEnabled) _wasmKernelCalls++;
   _kernels!.gradientSpans(
     dst.ptr!,
@@ -631,7 +667,7 @@ bool nativeGradientSpans(
     spans.ptr!,
     count,
     lut.ptr!,
-    opacity,
+    clampedOpacity,
     mode,
     radial ? 1 : 0,
     ia,
@@ -779,7 +815,7 @@ final class NativeCoverageWorkspace {
   int _s = 0, _e = 0;
   int _pts = 0, _ptsCap = 0;
 
-  void _uploadGeometry(
+  bool _uploadGeometry(
     Float32List vx,
     Float32List vy,
     Int32List s,
@@ -787,6 +823,11 @@ final class NativeCoverageWorkspace {
     int nv,
     int nc,
   ) {
+    for (var i = 0; i < nc; i++) {
+      final si = s[i];
+      final ei = e[i];
+      if (si < 0 || ei < si || ei > nv) return false;
+    }
     if (fastlottieTelemetryEnabled) {
       copiedDraws++;
       _wasmCopiedBytes += nv * 8 + nc * 8;
@@ -837,6 +878,7 @@ final class NativeCoverageWorkspace {
     _heap.asFloat32List(_y, _points).setRange(0, nv, vy);
     _heap.asInt32List(_s, _contours).setRange(0, nc, s);
     _heap.asInt32List(_e, _contours).setRange(0, nc, e);
+    return true;
   }
 
   int raster(
@@ -873,7 +915,7 @@ final class NativeCoverageWorkspace {
       return -2;
     }
     if (cells > _peakCells) _peakCells = cells;
-    _uploadGeometry(vx, vy, s, e, nv, nc);
+    if (!_uploadGeometry(vx, vy, s, e, nv, nc)) return -2;
 
     int run() {
       if (fastlottieTelemetryEnabled) _wasmKernelCalls++;
@@ -897,7 +939,7 @@ final class NativeCoverageWorkspace {
 
     var n = run();
     while (n == -1) {
-      out.reallocate(out._count * 2, 0);
+      out.reallocate(out._count < 32 ? 32 : out._count * 2, 0);
       n = run();
     }
     return n;
@@ -945,7 +987,7 @@ final class NativeCoverageWorkspace {
       return -2;
     }
     if (cells > _peakCells) _peakCells = cells;
-    _uploadGeometry(vx, vy, s, e, nv, nc);
+    if (!_uploadGeometry(vx, vy, s, e, nv, nc)) return -2;
 
     int run() {
       if (fastlottieTelemetryEnabled) _wasmKernelCalls++;
@@ -975,7 +1017,7 @@ final class NativeCoverageWorkspace {
 
     var n = run();
     while (out != null && n == -1) {
-      out.reallocate(out._count * 2, 0);
+      out.reallocate(out._count < 32 ? 32 : out._count * 2, 0);
       n = run();
     }
     return n;
@@ -1047,7 +1089,11 @@ final class NativeCoverageWorkspace {
     if (cells > _peakCells) _peakCells = cells;
     final needed = count * 6;
     if (needed > _ptsCap) {
-      if (_pts != 0) _kernels!.free(_pts);
+      if (_pts != 0) {
+        _kernels!.free(_pts);
+        _pts = 0;
+        _ptsCap = 0;
+      }
       final cap = needed < 96 ? 96 : needed * 2;
       _pts = _allocate(cap * 4);
       _ptsCap = cap;
@@ -1125,7 +1171,15 @@ final class NativeCoverageWorkspace {
     dispose();
   }
 
+  bool _disposed = false;
+
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    if (identical(_shared, this)) {
+      _shared = null;
+      _users = 0;
+    }
     if (_state != 0) {
       _kernels!.denseFree(_state);
     }

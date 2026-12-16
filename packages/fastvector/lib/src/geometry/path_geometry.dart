@@ -108,6 +108,48 @@ void flattenBezierContour(
         ly = ny;
       }
     }
+  } else if (transform != null) {
+    final (ma, mb, mc, md, mtx, mty) = transform;
+    final startIdx = closingCurve ? 0 : count - 1;
+    var lx = pts[startIdx * 6], ly = pts[startIdx * 6 + 1];
+    out.addVertex(ma * lx + mc * ly + mtx, mb * lx + md * ly + mty);
+    for (var step = 1; step <= limit; step++) {
+      final int pIdx, cIdx;
+      if (closingCurve) {
+        pIdx = (count - step + 1) % count;
+        cIdx = (count - step) % count;
+      } else {
+        pIdx = count - step;
+        cIdx = count - step - 1;
+      }
+      final p = pIdx * 6;
+      final c = cIdx * 6;
+      final ox = pts[p + 2], oy = pts[p + 3];
+      final ix = pts[c + 4], iy = pts[c + 5];
+      final nx = pts[c], ny = pts[c + 1];
+      if (ox.abs() <= 1e-4 &&
+          oy.abs() <= 1e-4 &&
+          ix.abs() <= 1e-4 &&
+          iy.abs() <= 1e-4) {
+        out.addVertex(ma * nx + mc * ny + mtx, mb * nx + md * ny + mty);
+      } else {
+        final x1 = pts[p] + ox, y1 = pts[p + 1] + oy;
+        final x2 = nx + ix, y2 = ny + iy;
+        out.addCubic(
+          ma * lx + mc * ly + mtx,
+          mb * lx + md * ly + mty,
+          ma * x1 + mc * y1 + mtx,
+          mb * x1 + md * y1 + mty,
+          ma * x2 + mc * y2 + mtx,
+          mb * x2 + md * y2 + mty,
+          ma * nx + mc * ny + mtx,
+          mb * nx + md * ny + mty,
+          flatnessSq,
+        );
+      }
+      lx = nx;
+      ly = ny;
+    }
   } else {
     final startIdx = closingCurve ? 0 : count - 1;
     var lx = pts[startIdx * 6], ly = pts[startIdx * 6 + 1];
@@ -222,7 +264,7 @@ void _extractSubsegment(
   final i0 = start + s;
   final i1 = start + ((s + 1) % count);
   final segLen0 = cum[s + 1] - cum[s];
-  final t0 = segLen0 <= 1e-12 ? 0.0 : (d0 - cum[s]) / segLen0;
+  final t0 = segLen0 <= 1e-12 ? 0.0 : ((d0 - cum[s]) / segLen0).clamp(0.0, 1.0);
   out.addVertex(
     src.vx[i0] + (src.vx[i1] - src.vx[i0]) * t0,
     src.vy[i0] + (src.vy[i1] - src.vy[i0]) * t0,
@@ -257,7 +299,7 @@ void dashPolyPath(
   Float64Scratch cumScratch,
 ) {
   final count = values.length;
-  if (cycle <= 0) return;
+  if (count == 0 || !cycle.isFinite || cycle <= 0 || !offset.isFinite) return;
   final phase = offset % cycle;
   var first = 0;
   var consumed = phase;
@@ -282,10 +324,13 @@ void dashPolyPath(
     }
     final mLen = cum[segCount];
     if (mLen <= 1e-7) continue;
+    if (mLen + cycle <= mLen) continue;
 
     var index = first;
     var distance = 0.0;
     var remaining = values[first] - consumed;
+    if (remaining < 0.0) remaining = 0.0;
+    var stalled = 0;
     while (distance < mLen - 1e-7) {
       final segEnd = math.min(mLen, distance + remaining);
       if (index.isEven && segEnd > distance + 1e-7) {
@@ -301,9 +346,15 @@ void dashPolyPath(
           dst,
         );
       }
-      distance = segEnd;
+      if (segEnd <= distance) {
+        if (++stalled >= count) break;
+      } else {
+        stalled = 0;
+        distance = segEnd;
+      }
       index = (index + 1) % count;
       remaining = values[index];
+      if (!remaining.isFinite || remaining < 0.0) remaining = 0.0;
     }
   }
 }

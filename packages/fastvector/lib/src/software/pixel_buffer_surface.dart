@@ -39,10 +39,15 @@ final class PixelBufferSurface implements VectorSurface {
   NativePixelBuffer get buffer =>
       _buffer ?? (throw StateError('PixelBufferSurface has been disposed'));
 
+  static const int _maxPixelCount =
+      0x1FFFFFFF; // Fits 32-bit byte counts (2 GiB).
+
   static int _pixelCount(int width, int height, int stride) {
     RangeError.checkValueInInterval(width, 0, 65535, 'width');
     RangeError.checkValueInInterval(height, 0, 65535, 'height');
-    if (stride < width) throw ArgumentError.value(stride, 'rowStride');
+    if (stride < width || (height > 0 && stride > _maxPixelCount ~/ height)) {
+      throw ArgumentError.value(stride, 'rowStride');
+    }
     return stride * height;
   }
 

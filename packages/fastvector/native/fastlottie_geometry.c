@@ -80,7 +80,7 @@ static int cubic(FLPolyline *out, double x0, double y0, double x1,
     }
   }
   const double limit_sq = flatness_sq * 16.0;
-#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
   typedef struct {
     float64x2_t p0, p1, p2, p3;
     int depth;
@@ -371,12 +371,12 @@ FL_EXPORT int64_t fl_expand_stroke(
   // Note: finite float32 values always satisfy |v| <= 3.4e38 < 1e100.
   {
     int i = 0;
-#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
     const uint32x4_t exp_mask = vdupq_n_u32(0x7F800000u);
     uint32x4_t bad = vdupq_n_u32(0);
     for (; i <= vertices - 4; i += 4) {
-      const uint32x4_t bx = vld1q_u32((const uint32_t *)(sx + i));
-      const uint32x4_t by = vld1q_u32((const uint32_t *)(sy + i));
+      const uint32x4_t bx = vreinterpretq_u32_f32(vld1q_f32(sx + i));
+      const uint32x4_t by = vreinterpretq_u32_f32(vld1q_f32(sy + i));
       bad = vorrq_u32(bad, vceqq_u32(vandq_u32(bx, exp_mask), exp_mask));
       bad = vorrq_u32(bad, vceqq_u32(vandq_u32(by, exp_mask), exp_mask));
     }

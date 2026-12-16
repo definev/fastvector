@@ -11,6 +11,9 @@
 #include "fastlottie_tile.h"
 
 #include <math.h>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 
 #if defined(__APPLE__) && !defined(__wasm__)
 #include <time.h>
@@ -101,25 +104,26 @@ static inline int fl_tile_isfinite(double v) {
 #endif
 
 static inline int fl_tile_f32_all_finite(const float *p, int32_t n) {
-  const uint32_t *u = (const uint32_t *)p;
   int32_t i = 0;
-#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
   const uint32x4_t vexp = vdupq_n_u32(0x7F800000u);
   uint32x4_t bad = vdupq_n_u32(0);
   for (; i <= n - 4; i += 4) {
-    const uint32x4_t v = vld1q_u32(u + i);
+    const uint32x4_t v = vreinterpretq_u32_f32(vld1q_f32(p + i));
     bad = vorrq_u32(bad, vceqq_u32(vandq_u32(v, vexp), vexp));
   }
   if (FL_TILE_UNLIKELY(vmaxvq_u32(bad) != 0)) return 0;
 #endif
   for (; i < n; ++i) {
-    if (FL_TILE_UNLIKELY((u[i] & 0x7F800000u) == 0x7F800000u)) return 0;
+    uint32_t bits;
+    memcpy(&bits, p + i, sizeof(bits));
+    if (FL_TILE_UNLIKELY((bits & 0x7F800000u) == 0x7F800000u)) return 0;
   }
   return 1;
 }
 
 static inline int fl_ctz64(uint64_t v) {
-#if defined(_MSC_VER) && defined(_M_X64)
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
   unsigned long i;
   _BitScanForward64(&i, v);
   return (int)i;
@@ -129,7 +133,7 @@ static inline int fl_ctz64(uint64_t v) {
 }
 
 static inline int fl_clz64(uint64_t v) {
-#if defined(_MSC_VER) && defined(_M_X64)
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
   unsigned long i;
   _BitScanReverse64(&i, v);
   return 63 - (int)i;
@@ -370,17 +374,19 @@ static inline int fl_tile_ensure_stroke_scratch(FLTileEngine *e, int32_t vertice
   }
   if (e->stroke_out_vcap < 8192) {
     float *ox = (float *)realloc(e->stroke_out_x, 8192 * sizeof(float));
-    float *oy = (float *)realloc(e->stroke_out_y, 8192 * sizeof(float));
-    if (!ox || !oy) return 0;
+    if (!ox) return 0;
     e->stroke_out_x = ox;
+    float *oy = (float *)realloc(e->stroke_out_y, 8192 * sizeof(float));
+    if (!oy) return 0;
     e->stroke_out_y = oy;
     e->stroke_out_vcap = 8192;
   }
   if (e->stroke_out_ccap < 256) {
     int32_t *os = (int32_t *)realloc(e->stroke_out_s, 256 * sizeof(int32_t));
-    int32_t *oe = (int32_t *)realloc(e->stroke_out_e, 256 * sizeof(int32_t));
-    if (!os || !oe) return 0;
+    if (!os) return 0;
     e->stroke_out_s = os;
+    int32_t *oe = (int32_t *)realloc(e->stroke_out_e, 256 * sizeof(int32_t));
+    if (!oe) return 0;
     e->stroke_out_e = oe;
     e->stroke_out_ccap = 256;
   }
@@ -1420,17 +1426,25 @@ FL_EXPORT void fl_tile_flush(
   FLTileEngine *e = tile_state;
   if (!dense_state || !e || !dst || dst_len <= 0 || stride <= 0) return;
 
+  const int32_t W = e->width, H = e->height;
+  if (W <= 0 || H <= 0 || origin_x > 0 || origin_y > 0 ||
+      (int64_t)W - origin_x > stride ||
+      (int64_t)(H - 1 - origin_y) * stride + ((int64_t)W - origin_x) > dst_len) {
+    return;
+  }
+
   const int do_time = FL_TILE_UNLIKELY(e->prof != NULL) && (e->prof[FL_TPROF_FLAGS] & 1);
   int64_t edge_ns = 0;
   int64_t sweep_ns = 0;
 
-  const int32_t W = e->width, H = e->height;
   const int32_t tx_cnt = e->tiles_x8, ty_cnt = e->tiles_y8;
   const int32_t rw = e->row_words;
   const int32_t nwords = ty_cnt * rw;
   const int use_temporal =
-      e->temporal_mode && e->prev_valid && !load_dst_backdrop && is_final_flush;
-  const int save_temporal = e->temporal_mode && is_final_flush;
+      e->temporal_mode && e->prev_valid && !load_dst_backdrop && is_final_flush &&
+      !e->frame_dirty_mid;
+  const int save_temporal =
+      e->temporal_mode && is_final_flush && !load_dst_backdrop && !e->frame_dirty_mid;
   int all_dirty = 0;
 
   if (!load_dst_backdrop) {
@@ -1606,6 +1620,8 @@ FL_EXPORT void fl_tile_flush(
     e->cur_sigs = tmp_s;
     e->cur_sig_cap = tmp_cap;
     e->prev_valid = 1;
+  } else if (is_final_flush) {
+    e->prev_valid = 0;
   }
 
   if (!is_final_flush) {
@@ -2081,7 +2097,10 @@ FL_EXPORT void fl_tile_submit_and_flush(
     int32_t origin_x, int32_t origin_y, int32_t stride,
     int32_t load_dst_backdrop, int32_t is_final_flush) {
   if (batch_bytes > 0) {
-    fl_tile_submit_batch_impl(tile_state, batch_bytes, 1);
+    if (fl_tile_submit_batch_impl(tile_state, batch_bytes, 1) < 0) {
+      FLTileEngine *e = tile_state;
+      if (e) e->frame_dirty_mid = 1;
+    }
   }
   fl_tile_flush(dense_state, tile_state, dst, dst_len,
                 origin_x, origin_y, stride, load_dst_backdrop, is_final_flush);
