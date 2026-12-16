@@ -1,0 +1,54 @@
+name: IosLottieBench
+options:
+  bundleIdPrefix: com.fastlottie
+  deploymentTarget:
+    iOS: "15.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+packages:
+  Lottie:
+    url: https://github.com/airbnb/lottie-spm.git
+    exactVersion: 4.6.1
+  DotLottie:
+    path: ../../build/bench/ios/deps/dotlottie-ios
+targets:
+  IosLottieBench:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: IosLottieBench
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+        CADisableMinimumFrameDurationOnPhone: true
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fastlottie.iosbench
+        DEVELOPMENT_TEAM: 58QX4YRH77
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+      configs:
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: -O
+          SWIFT_COMPILATION_MODE: wholemodule
+          DEBUG_INFORMATION_FORMAT: dwarf
+    dependencies:
+      - package: Lottie
+        product: Lottie
+      - package: DotLottie
+        product: DotLottie

@@ -10,14 +10,19 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show FramePhase;
 
 import 'package:fastlottie/fastlottie.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
-const String _appFilesDir =
+String _appFilesDir =
     '/storage/emulated/0/Android/data/com.example.fastlottie_example/files';
-const double _budgetMs = 1000.0 / 90.0; // Pixel 7a 90 Hz = 11.111 ms
+
+const MethodChannel _iosMetricsChannel = MethodChannel(
+  'fastlottie/ios_metrics',
+);
 
 final class _FixtureEntry {
   const _FixtureEntry({
@@ -39,8 +44,12 @@ List<_FixtureEntry> _parseManifest(String path) {
     if (line.isEmpty || line.startsWith('#')) continue;
     final cols = line.split('\t');
     if (cols.length < 3) continue;
+    final rawPath = cols[2];
+    final resolvedPath = rawPath.startsWith('/')
+        ? rawPath
+        : '$_appFilesDir/$rawPath';
     entries.add(
-      _FixtureEntry(name: cols[0], category: cols[1], jsonPath: cols[2]),
+      _FixtureEntry(name: cols[0], category: cols[1], jsonPath: resolvedPath),
     );
   }
   return entries;
@@ -84,6 +93,8 @@ class _StressScreenState extends State<_StressScreen>
   String _modeName = 'raster';
   int _warmupSec = 3;
   int _measureSec = 10;
+  double _refreshHz = 60.0;
+  double _budgetMs = 1000.0 / 60.0;
 
   late final FastLottieRasterCache _rasterCache = FastLottieRasterCache(
     maximumBytes: 64 * 1024 * 1024,
@@ -115,9 +126,15 @@ class _StressScreenState extends State<_StressScreen>
   final List<double> _buildMs = <double>[];
   final List<double> _rasterMs = <double>[];
   final List<double> _totalMs = <double>[];
+  final List<int> _rasterFinishUs = <int>[];
   int _overBudgetUi = 0;
   int _overBudgetRaster = 0;
   int _overBudgetTotal = 0;
+
+  Map<String, dynamic>? _iosSampleStart;
+  Map<String, dynamic>? _iosSampleEnd;
+  final List<Map<String, dynamic>> _iosSamples = <Map<String, dynamic>>[];
+  final Stopwatch _measureWall = Stopwatch();
 
   final ScrollController _scrollController = ScrollController();
   Ticker? _scrollTicker;
@@ -154,6 +171,8 @@ class _StressScreenState extends State<_StressScreen>
       _buildMs.add(b);
       _rasterMs.add(r);
       _totalMs.add(tot);
+      final rf = t.timestampInMicroseconds(FramePhase.rasterFinish);
+      if (rf > 0) _rasterFinishUs.add(rf);
       if (b > _budgetMs) _overBudgetUi++;
       if (r > _budgetMs) _overBudgetRaster++;
       if (tot > _budgetMs) _overBudgetTotal++;
@@ -180,11 +199,54 @@ class _StressScreenState extends State<_StressScreen>
     })..start();
   }
 
+  Future<Map<String, dynamic>?> _sampleIosMetrics() async {
+    if (!Platform.isIOS) return null;
+    try {
+      final raw = await _iosMetricsChannel.invokeMapMethod<String, dynamic>(
+        'sampleMetrics',
+      );
+      return raw;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _iosSetKeepAwake(bool enabled) async {
+    if (!Platform.isIOS) return;
+    try {
+      await _iosMetricsChannel.invokeMethod<void>('keepAwake', enabled);
+    } catch (_) {}
+  }
+
+  Future<void> _iosNotifyDone(String message) async {
+    if (!Platform.isIOS) return;
+    try {
+      await _iosMetricsChannel.invokeMethod<void>('notifyDone', message);
+    } catch (_) {}
+  }
+
   Future<void> _boot() async {
     try {
+      if (Platform.isIOS) {
+        final dir = await _iosMetricsChannel.invokeMethod<String>(
+          'documentsDir',
+        );
+        if (dir != null && dir.isNotEmpty) {
+          _appFilesDir = dir;
+        } else {
+          final home = Platform.environment['HOME'] ?? '';
+          _appFilesDir = '$home/Documents';
+        }
+      }
+      final views = WidgetsBinding.instance.platformDispatcher.views;
+      final hz = views.isNotEmpty ? views.first.display.refreshRate : 60.0;
+      _refreshHz = hz > 1.0 ? hz : 60.0;
+      _budgetMs = 1000.0 / _refreshHz;
+      await _iosSetKeepAwake(true);
+
       final cfgFile = File('$_appFilesDir/stress_config.json');
       if (!cfgFile.existsSync()) {
-        setState(() => _status = 'Waiting for stress_config.json');
+        setState(() => _status = 'Waiting for ${cfgFile.path}');
         return;
       }
       final cfg =
@@ -268,10 +330,17 @@ class _StressScreenState extends State<_StressScreen>
       _ttffMs = _ttffUiPostFrameMs + firstRasterMs;
 
       if (_scenario == 'S5') {
-        // Cold launch storm: wait 500ms settle so meminfo can snapshot, then emit result
+        // Cold launch storm: wait settle so meminfo/Mach can snapshot, then emit result
+        _iosSampleStart = await _sampleIosMetrics();
+        _measureWall
+          ..reset()
+          ..start();
         File('$_appFilesDir/WARMUP_DONE').writeAsStringSync('OK\n');
         await Future<void>.delayed(const Duration(milliseconds: 800));
-        _finish();
+        _measureWall.stop();
+        _iosSampleEnd = await _sampleIosMetrics();
+        if (_iosSampleEnd != null) _iosSamples.add(_iosSampleEnd!);
+        await _finish();
         return;
       }
 
@@ -287,6 +356,8 @@ class _StressScreenState extends State<_StressScreen>
       _buildMs.clear();
       _rasterMs.clear();
       _totalMs.clear();
+      _rasterFinishUs.clear();
+      _iosSamples.clear();
       _overBudgetUi = 0;
       _overBudgetRaster = 0;
       _overBudgetTotal = 0;
@@ -302,18 +373,126 @@ class _StressScreenState extends State<_StressScreen>
       _basePictureHits = _pictureCache.hits;
       _basePictureMisses = _pictureCache.misses;
       _measuring = true;
+      _iosSampleStart = await _sampleIosMetrics();
+      if (_iosSampleStart != null) _iosSamples.add(_iosSampleStart!);
+      _measureWall
+        ..reset()
+        ..start();
       File('$_appFilesDir/WARMUP_DONE').writeAsStringSync('OK\n');
 
-      await Future<void>.delayed(Duration(seconds: _measureSec));
+      if (Platform.isIOS) {
+        final steps = math.max(1, _measureSec);
+        for (var i = 0; i < steps; i++) {
+          await Future<void>.delayed(const Duration(seconds: 1));
+          final s = await _sampleIosMetrics();
+          if (s != null) _iosSamples.add(s);
+        }
+      } else {
+        await Future<void>.delayed(Duration(seconds: _measureSec));
+      }
+      _measureWall.stop();
+      _iosSampleEnd = _iosSamples.isNotEmpty
+          ? _iosSamples.last
+          : await _sampleIosMetrics();
       _measuring = false;
-      _finish();
+      await _finish();
     } catch (e, st) {
       File('$_appFilesDir/STRESS_ERROR').writeAsStringSync('$e\n$st');
+      await _iosNotifyDone('FASTLOTTIE_STRESS_ERROR: $e');
       setState(() => _status = 'ERROR: $e');
     }
   }
 
-  void _finish() {
+  Map<String, Object?>? _buildIosOsMetrics() {
+    final end = _iosSampleEnd;
+    if (end == null) return null;
+    final start = _iosSampleStart;
+    final wallS = math.max(0.001, _measureWall.elapsedMicroseconds / 1e6);
+    var cpuPct = 0.0;
+    if (start != null) {
+      final u0 = (start['cpu_user_us'] as num?)?.toDouble() ?? 0.0;
+      final s0 = (start['cpu_system_us'] as num?)?.toDouble() ?? 0.0;
+      final u1 = (end['cpu_user_us'] as num?)?.toDouble() ?? 0.0;
+      final s1 = (end['cpu_system_us'] as num?)?.toDouble() ?? 0.0;
+      final dCpu = (u1 + s1) - (u0 + s0);
+      if (dCpu > 0) {
+        cpuPct = 100.0 * (dCpu / 1e6) / wallS;
+      }
+    }
+    final footprints =
+        _iosSamples
+            .map((e) => (e['phys_footprint_bytes'] as num?)?.toDouble() ?? 0.0)
+            .where((v) => v > 0)
+            .toList()
+          ..sort();
+    const mib = 1024.0 * 1024.0;
+    final endFp = (end['phys_footprint_bytes'] as num?)?.toDouble() ?? 0.0;
+    final peakFp = footprints.isNotEmpty ? footprints.last : endFp;
+    final medFp = footprints.isNotEmpty ? _pctSorted(footprints, 0.50) : endFp;
+
+    var deliveredFps = 0.0;
+    var presentGaps = 0;
+    var presentGapPct = 0.0;
+    var maxGapMs = 0.0;
+    final gapThreshMs = _budgetMs * 1.5;
+    if (_rasterFinishUs.length >= 2) {
+      final ts = List<int>.from(_rasterFinishUs)..sort();
+      final spanS = (ts.last - ts.first) / 1e6;
+      final gaps = <double>[];
+      for (var i = 1; i < ts.length; i++) {
+        final g = (ts[i] - ts[i - 1]) / 1000.0;
+        gaps.add(g);
+        if (g > gapThreshMs) presentGaps++;
+        if (g > maxGapMs) maxGapMs = g;
+      }
+      if (spanS > 0) {
+        deliveredFps = (ts.length - 1) / spanS;
+      }
+      if (gaps.isNotEmpty) {
+        presentGapPct = 100.0 * presentGaps / gaps.length;
+      }
+    }
+
+    return <String, Object?>{
+      'cpu_pct_all_threads': double.parse(cpuPct.toStringAsFixed(1)),
+      'wall_sec': double.parse(wallS.toStringAsFixed(2)),
+      'phys_footprint_mib': double.parse((endFp / mib).toStringAsFixed(1)),
+      'phys_footprint_median_mib': double.parse(
+        (medFp / mib).toStringAsFixed(1),
+      ),
+      'phys_footprint_peak_mib': double.parse(
+        (peakFp / mib).toStringAsFixed(1),
+      ),
+      'internal_mib': double.parse(
+        (((end['internal_bytes'] as num?)?.toDouble() ?? 0.0) / mib)
+            .toStringAsFixed(1),
+      ),
+      'compressed_mib': double.parse(
+        (((end['compressed_bytes'] as num?)?.toDouble() ?? 0.0) / mib)
+            .toStringAsFixed(1),
+      ),
+      'resident_mib': double.parse(
+        (((end['resident_bytes'] as num?)?.toDouble() ?? 0.0) / mib)
+            .toStringAsFixed(1),
+      ),
+      'reusable_mib': double.parse(
+        (((end['reusable_bytes'] as num?)?.toDouble() ?? 0.0) / mib)
+            .toStringAsFixed(1),
+      ),
+      'refresh_hz': double.parse(_refreshHz.toStringAsFixed(1)),
+      'delivered_fps': double.parse(deliveredFps.toStringAsFixed(1)),
+      'present_gaps_gt_1_5x': presentGaps,
+      'present_gap_pct': double.parse(presentGapPct.toStringAsFixed(2)),
+      'max_gap_ms': double.parse(maxGapMs.toStringAsFixed(2)),
+      'thermal_state': end['thermal_state'] ?? -1,
+      'low_power_mode': end['low_power_mode'] ?? false,
+      'app_active': end['app_active'] ?? true,
+      'scale': end['scale'] ?? 0.0,
+      'hardware_surface_active': _rasterCache.isHardwareSurfaceActive,
+    };
+  }
+
+  Future<void> _finish() async {
     _finished = true;
     final bSorted = List<double>.from(_buildMs)..sort();
     final rSorted = List<double>.from(_rasterMs)..sort();
@@ -346,6 +525,9 @@ class _StressScreenState extends State<_StressScreen>
           : 0.0,
       'jank_pct_total': n > 0 ? _r3(100.0 * _overBudgetTotal / n) : 0.0,
       'peak_rss_bytes': ProcessInfo.maxRss,
+      'refresh_hz': _r3(_refreshHz),
+      'budget_ms': _r3(_budgetMs),
+      if (Platform.isIOS) 'os_metrics': _buildIosOsMetrics(),
       'cache_telemetry': _modeName == 'vector'
           ? <String, Object?>{
               'picture_hits_window': _pictureCache.hits - _basePictureHits,
@@ -402,7 +584,10 @@ class _StressScreenState extends State<_StressScreen>
     File('$_appFilesDir/stress_result.json')
         .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(report));
     File('$_appFilesDir/STRESS_DONE').writeAsStringSync('OK\n');
-    print('FASTLOTTIE_STRESS_DONE: $_scenario ($_modeName)');
+    final doneMsg = 'FASTLOTTIE_STRESS_DONE: $_scenario ($_modeName)';
+    print(doneMsg);
+    await _iosSetKeepAwake(false);
+    await _iosNotifyDone(doneMsg);
   }
 
   Widget _buildBody() {
