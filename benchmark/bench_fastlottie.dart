@@ -250,13 +250,14 @@ void main(List<String> args) {
 
       // Timed rounds
       final perRoundUs = <double>[];
+      final swFreq = Stopwatch().frequency;
       for (var r = 0; r < rounds; r++) {
         final sw = Stopwatch()..start();
         for (final f in frameValues) {
           renderSceneSoftware(activeScene, f, pixels, size, size, ws);
         }
         sw.stop();
-        perRoundUs.add(sw.elapsedMicroseconds / frameValues.length);
+        perRoundUs.add(sw.elapsedTicks * 1e6 / (swFreq * frameValues.length));
       }
 
       perRoundUs.sort();

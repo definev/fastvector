@@ -418,7 +418,9 @@ def format_report(data: dict) -> str:
                 b = rltg[name]["sizes"][k]["median_us"]
                 c = tvg[name]["sizes"][k]["median_us"]
                 fps = fl[name]["sizes"][k]["fps_median"]
-                lines.append(f"| `{name}` | {cat} | **{a:.1f}** | {b:.1f} | {c:.1f} | **{b/a:.2f}×** | **{c/a:.2f}×** | {fps:.0f} |")
+                vs_rl = f"{b/a:.2f}×" if a > 0 else "∞"
+                vs_tv = f"{c/a:.2f}×" if a > 0 else "∞"
+                lines.append(f"| `{name}` | {cat} | **{a:.1f}** | {b:.1f} | {c:.1f} | **{vs_rl}** | **{vs_tv}** | {fps:.0f} |")
         else:
             lines.append("| Fixture | Nhóm | `fastlottie` (µs) | `ThorVG 1T` (µs) | `fastlottie` vs `ThorVG 1T` | `fastlottie` FPS |")
             lines.append("| :--- | :--- | ---: | ---: | ---: | ---: |")
@@ -426,7 +428,8 @@ def format_report(data: dict) -> str:
                 a = fl[name]["sizes"][k]["median_us"]
                 c = tvg[name]["sizes"][k]["median_us"]
                 fps = fl[name]["sizes"][k]["fps_median"]
-                lines.append(f"| `{name}` | {cat} | **{a:.1f}** | {c:.1f} | **{c/a:.2f}×** | {fps:.0f} |")
+                vs_tv = f"{c/a:.2f}×" if a > 0 else "∞"
+                lines.append(f"| `{name}` | {cat} | **{a:.1f}** | {c:.1f} | **{vs_tv}** | {fps:.0f} |")
         lines.append("")
 
     # Secondary modes comparison at 256x256
