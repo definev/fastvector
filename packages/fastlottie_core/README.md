@@ -70,14 +70,14 @@ Features outside the supported 2D vector subset (such as image layers, text laye
 
 ## Live Styling (`FastLottieStyle` & `LottieTarget`)
 
-Override solid colors, gradients, opacity, stroke widths, and transforms — including **keyframed dynamic overrides** (`rgbKeyframes`, `strokeWidthKeyframes`, `opacityKeyframes`, `rotationKeyframes`, `positionXYKeyframes`, `scaleXYKeyframes`) — without re-parsing the source:
+Override semantic color slots (`sid`), gradients, opacity, stroke widths, and sub-layer transforms — including **keyframed dynamic overrides** (`rgbKeyframes`, `strokeWidthKeyframes`, `opacityKeyframes`, `rotationKeyframes`, `positionXYKeyframes`, `scaleXYKeyframes`) — without re-parsing the source.
 
-| Original | Color Override | + Stroke Width | + Transform | Keyframed Live Style |
+Below is a single compiled duotone icon (`doc/assets/icons/compass.json`) with four semantic color slots (`surface`, `fill`, `stroke`, `accent`) and named layers (`Compass`, `Needle`):
+
+| Original | Semantic Color Slots | + Ring Stroke Width | + Needle Transform | Keyframed Live Style |
 | :---: | :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-original.png" width="124" alt="Original monochrome settings icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-color.png" width="124" alt="Blue settings icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-stroke.png" width="124" alt="Purple bold stroke settings icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-transform.png" width="124" alt="Orange rotated and scaled settings icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-live.gif" width="124" alt="Keyframed color and strokeWidth animation" /> |
-| Unmodified source | `rgb(0x0364F7)` | `strokeWidth(2.6)` | `rotateBy(24)` · `scaleBy(1.08)` | `rgbKeyframes` + `strokeWidthKeyframes` |
-
-<sub>Icon from <code>useAnimations</code> (MIT License, bundled in workspace <code>example/assets/ui/settings.json</code>).</sub>
+| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-original.png" width="124" alt="Original Indigo compass icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-color.png" width="124" alt="Emerald and Amber slot-styled compass" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-stroke.png" width="124" alt="Purple compass with thick ring stroke" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-transform.png" width="124" alt="Orange compass with rotated scaled needle" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-live.gif" width="124" alt="Keyframed palette and ring stroke animation" /> |
+| Default palette | `slot('surface' / 'fill' / 'stroke' / 'accent')` | `path(['Compass', 'Outline', '**']).strokeWidth(10)` | `path(['Needle']).rotateBy(-82)` · `scaleBy(1.16)` | `rgbKeyframes` + `strokeWidthKeyframes` |
 
 ```dart
 import 'package:fastlottie_core/fastlottie_core.dart';
@@ -91,16 +91,28 @@ final styled = base.withStyle(
   FastLottieStyle(
     themeId: 'dark', // Applied for dotLottie v2 bundles; ignored on JSON/TGS
     values: [
-      LottieTarget.originalRgb(0x000000).rgbKeyframes(const [
-        (frame: 0, value: 0x0364F7, hold: false),
-        (frame: 17, value: 0x7C3AED, hold: false),
-        (frame: 34, value: 0xF43F5E, hold: false),
-        (frame: 50, value: 0x0364F7, hold: false),
+      LottieTarget.slot('surface').rgbKeyframes(const [
+        (frame: 0, value: 0xEEF2FF, hold: false),
+        (frame: 20, value: 0xFFF1F2, hold: false),
+        (frame: 40, value: 0xECFDF5, hold: false),
+        (frame: 60, value: 0xEEF2FF, hold: false),
       ]),
-      const LottieTarget.all().strokeWidthKeyframes(const [
-        (frame: 0, value: 1.4, hold: false),
-        (frame: 25, value: 2.8, hold: false),
-        (frame: 50, value: 1.4, hold: false),
+      LottieTarget.slot('stroke').rgbKeyframes(const [
+        (frame: 0, value: 0x312E81, hold: false),
+        (frame: 20, value: 0x9F1239, hold: false),
+        (frame: 40, value: 0x065F46, hold: false),
+        (frame: 60, value: 0x312E81, hold: false),
+      ]),
+      LottieTarget.slot('accent').rgbKeyframes(const [
+        (frame: 0, value: 0x06B6D4, hold: false),
+        (frame: 20, value: 0xF59E0B, hold: false),
+        (frame: 40, value: 0x10B981, hold: false),
+        (frame: 60, value: 0x06B6D4, hold: false),
+      ]),
+      LottieTarget.path(['Compass', 'Outline', '**']).strokeWidthKeyframes(const [
+        (frame: 0, value: 7.5, hold: false),
+        (frame: 30, value: 13.5, hold: false),
+        (frame: 60, value: 7.5, hold: false),
       ]),
     ],
   ),
