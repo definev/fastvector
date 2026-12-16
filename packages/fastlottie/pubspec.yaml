@@ -23,6 +23,8 @@ flutter:
       android:
         package: dev.fastlottie
         pluginClass: FastLottiePlugin
+      ios:
+        pluginClass: FastLottiePlugin
   assets:
     - path: lib/src/wasm/fastlottie_worker.js
       platforms: [web]

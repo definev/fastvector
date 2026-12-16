@@ -11,6 +11,11 @@ import 'package:fastlottie_core/workers.dart'
         isFlutterTestEnvironment,
         isSharedNativeCacheSupported,
         nativeSurfaceClose,
+        nativeSurfaceHostCreate,
+        nativeSurfaceHostDispose,
+        nativeSurfaceHostIsAttached,
+        nativeSurfaceHostRingSlots,
+        nativeSurfaceHostTrimPool,
         nativeSurfaceRegister;
 import 'package:fastvector/kernels.dart' show fastlottieTelemetryEnabled;
 import 'package:fastvector_flutter/fastvector_flutter.dart';
@@ -23,7 +28,7 @@ import 'android_surface_ffi_stub.dart'
 import 'composition.dart';
 import 'worker_assets.dart';
 
-part 'android_surface_bridge.dart';
+part 'hardware_surface_bridge.dart';
 part 'picture_cache.dart';
 part 'raster_cache.dart';
 part 'raster_coordinator.dart';
@@ -826,7 +831,7 @@ class FastLottiePlayer extends ChangeNotifier {
     if (_disposed ||
         shared == null ||
         !shared.useHardwareSurfaces ||
-        !_AndroidSurfaceBridge.isSupported ||
+        !_HardwareSurfaceBridge.isSupported ||
         !shared.enabled ||
         isPoster ||
         composition.isStatic ||
