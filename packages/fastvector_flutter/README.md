@@ -4,7 +4,7 @@ Flutter `Canvas`, `Picture`, and `ui.Image` adapters plus bundled WebAssembly SI
 
 > **Pre-1.0 notice:** `fastvector_flutter` is currently `0.1.x` while its standalone public API stabilizes after being extracted from [`fastlottie`](https://pub.dev/packages/fastlottie).
 
-![FastVector Flutter bridges](https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastvector-flutter-bridge.svg)
+![FastVector Flutter bridges](https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fastvector-flutter-bridge.svg)
 
 `fastvector_flutter` connects `fastvector` to Flutter in three ways:
 
@@ -28,9 +28,9 @@ flutter pub add fastvector fastvector_flutter
 
 Use `FlutterVectorCanvas` inside a `CustomPainter`, `RenderObject.paint`, or `ui.PictureRecorder` — or replay a portable `VectorCommandRecorder` recorded in pure Dart:
 
-| Rounded Rect & Gradient | Cubic Bézier & Radial | Clip & Blend Modes | Gaussian Blur Layer |
+| Linear gradient | Radial gradient | Clip and multiply | Gaussian blur |
 | :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-rounded-gradient.png" width="128" alt="Rounded rect with linear gradient" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-bezier-radial.png" width="128" alt="Bezier with radial gradient" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-clip-blend.png" width="128" alt="Clip path with blend mode" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-blur-layer.png" width="128" alt="Gaussian blur layer" /> |
+| <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-rounded-gradient.png" width="132" alt="Three overlapping rounded cards" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-bezier-radial.png" width="132" alt="A droplet drawn with cubic curves" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-clip-blend.png" width="132" alt="Sun and hills clipped to a circle" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-blur-layer.png" width="132" alt="Two blurred discs" /> |
 
 ```dart
 import 'package:fastvector/fastvector.dart';
@@ -74,7 +74,7 @@ Render animated or static vector frames off-screen with `SoftwareVectorBackend`,
 
 | CPU `PixelBufferSurface` Output | Upload & Readback Behavior |
 | :---: | :--- |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fv-anim-blur-blend.gif" width="144" alt="Animated software rendered frames" /> | **`FlutterPixelBridge.toImage(surface)`** uploads premultiplied BGRA8888 rows via `ImmutableBuffer` + `ImageDescriptor.raw` on native, and `decodeImageFromPixels` on Flutter Web (avoiding browser BMP stride bugs).<br><br>**`FlutterPixelBridge.fromImage(image)`** reads an existing `ui.Image` back into an owned `PixelBufferSurface`. |
+| <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fv-anim-blur-blend.gif" width="144" alt="Animated software rendered frames" /> | **`FlutterPixelBridge.toImage(surface)`** uploads premultiplied BGRA8888 rows via `ImmutableBuffer` + `ImageDescriptor.raw` on native, and `decodeImageFromPixels` on Flutter Web (avoiding browser BMP stride bugs).<br><br>**`FlutterPixelBridge.fromImage(image)`** reads an existing `ui.Image` back into an owned `PixelBufferSurface`. |
 
 ```dart
 import 'dart:ui' as ui;

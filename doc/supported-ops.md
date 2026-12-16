@@ -6,6 +6,12 @@ compilation reports unsupported features with an `UnsupportedLottieException`
 and JSON path. Lenient compilation can omit extra metadata and unsupported
 optional layer effects with warnings. See the [user guide](user-guide.md#4-handling-unsupported-features).
 
+| [Round corners (`rd`)](assets/operators/round-corners.json) | [Repeater (`rp`)](assets/operators/repeater.json) | [Trim paths (`tm`)](assets/operators/trim.json) |
+| :---: | :---: | :---: |
+| <img src="assets/fl-mod-round-corners.gif" width="124" alt="Corner radius from 0 to 48 px" /> | <img src="assets/fl-mod-repeater.gif" width="124" alt="Rotating group of 12 static copies" /> | <img src="assets/fl-mod-trim.gif" width="124" alt="Arc from 22% to 88% of a circle" /> |
+
+The square changes its corner radius. The wheel rotates as one layer with 12 fixed copies. The arc animates the end of a path from 22% to 88%. Select a heading to inspect the JSON.
+
 | Category | Supported |
 | --- | --- |
 | Layer | Shape (`ty:4`), null (`ty:3`), solid (`ty:1`), precomp (`ty:0`); stacking, parent transform, hidden, `ip`/`op`; 2D layer-level blend modes (`bm:0..16`); normal and inverted alpha/luma mattes from the immediately preceding layer (`tt:1..4`); layer masks (`hasMask`, `masksProperties`: Add `'a'`, Subtract `'s'`, Intersect `'i'`, Difference `'f'`, None `'n'`, invert `inv`, opacity, and expansion `x`) |

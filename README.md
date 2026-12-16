@@ -18,6 +18,13 @@
 
 ---
 
+<p align="center">
+  <a href="doc/assets/icons/heart.json"><img src="doc/assets/fl-ui-heart.gif" width="102" alt="Pulsing heart" /></a>
+  <a href="doc/assets/icons/bell.json"><img src="doc/assets/fl-ui-bell.gif" width="102" alt="Swinging brass bell" /></a>
+  <a href="doc/assets/icons/spark.json"><img src="doc/assets/fl-ui-spark.gif" width="102" alt="Lightning bolt" /></a>
+  <a href="doc/assets/icons/compass.json"><img src="doc/assets/fl-ui-compass.gif" width="102" alt="Pocket compass" /></a>
+</p>
+
 ## Overview
 
 This monorepo contains two layered families of packages:

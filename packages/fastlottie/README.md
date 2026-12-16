@@ -1,15 +1,21 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/logo.svg" alt="FastLottie logo" width="120" />
+  <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/logo.svg" alt="FastLottie logo" width="120" />
 </p>
 
 <h1 align="center">FastLottie</h1>
 
 <p align="center">
-  <strong>High-performance 2D Lottie (<code>.json</code>), dotLottie (<code>.lottie</code>), and Telegram sticker (<code>.tgs</code>) renderer for Flutter</strong>
+  Play Lottie JSON, dotLottie files and Telegram stickers in Flutter.
 </p>
 
 <p align="center">
-  Compile-once UTF-8 parser · Off-UI C/Wasm software rasterization · Live theming &amp; styling · Zero PlatformView overhead
+  <a href="https://github.com/definev/fastlottie/blob/main/example/assets/tgs/emoji_u1f41f.tgs"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-fish.gif" width="120" alt="Blue fish" /></a>
+  <a href="https://github.com/definev/fastlottie/blob/main/example/assets/tgs/emoji_u1f419.tgs"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-octopus.gif" width="120" alt="Red octopus" /></a>
+  <a href="https://github.com/definev/fastlottie/blob/main/example/assets/tgs/emoji_u1f421.tgs"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-blowfish.gif" width="120" alt="Pufferfish" /></a>
+</p>
+
+<p align="center">
+  <sub>Rendered with FastLottie from <a href="https://github.com/definev/fastlottie/blob/main/example/assets/ATTRIBUTION.md">Google Animated Noto Emoji</a> (CC BY 4.0). Select a sticker to see its .tgs file.</sub>
 </p>
 
 ---
@@ -23,14 +29,7 @@
 - **Zero PlatformView tax** — Renders directly inside Flutter's own compositing tree (`LeafRenderObjectWidget`) at 90–120 Hz, with shared vsync tickers and automatic reduced-motion support.
 - **Fail-fast diagnostics** — Unsupported features throw `UnsupportedLottieException` with the exact JSON path instead of silently misrendering (with opt-in `FastLottieCompliance.lenient`).
 
-> Looking for head-to-head numbers vs `ThorVG`, `rlottie`, `tlottie`, `dotlottie-android`, `lottie-android`, and `lottie-ios`? See **[Performance Benchmarks](https://github.com/definev/fastvector/blob/main/doc/benchmarks.md)**.
-
-| Rocket (`emoji_u1f680.tgs`) | Fire (`emoji_u1f525.tgs`) | Rainbow (`emoji_u1f308.tgs`) | Party (`emoji_u1f973.tgs`) |
-| :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-noto-rocket.gif" width="136" alt="Animated Noto Emoji Rocket" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-noto-fire.gif" width="136" alt="Animated Noto Emoji Fire" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-noto-rainbow.gif" width="136" alt="Animated Noto Emoji Rainbow" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-noto-party.gif" width="136" alt="Animated Noto Emoji Party" /> |
-| Gradients · masks · flame morph | Path morphing · layered shapes | Trim paths · curved strokes | Precomps · confetti · morphing |
-
-<sub>Rendered by FastLottie from Google Animated Noto Emoji (CC BY 4.0).</sub>
+> Looking for head-to-head numbers vs `ThorVG`, `rlottie`, `tlottie`, `dotlottie-android`, `lottie-android`, and `lottie-ios`? See **[Performance Benchmarks](https://github.com/definev/fastlottie/blob/main/doc/benchmarks.md)**.
 
 ---
 
@@ -114,45 +113,51 @@ FastLottie.network(
 
 ---
 
-## Live Styling & Theming (`FastLottieStyle`)
+## Animated icons
 
-Design Lottie icons with semantic color slots (`sid`: `surface`, `fill`, `stroke`, `accent`) and named layers, then recolor palettes, adjust individual stroke weights, or transform specific sub-layers at runtime **without reloading the source or restarting playback**.
+<p align="center">
+  <a href="https://github.com/definev/fastlottie/blob/main/doc/assets/icons/heart.json"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-ui-heart.gif" width="102" alt="Pulsing heart" /></a>
+  <a href="https://github.com/definev/fastlottie/blob/main/doc/assets/icons/bell.json"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-ui-bell.gif" width="102" alt="Swinging brass bell" /></a>
+  <a href="https://github.com/definev/fastlottie/blob/main/doc/assets/icons/spark.json"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-ui-spark.gif" width="102" alt="Lightning bolt" /></a>
+  <a href="https://github.com/definev/fastlottie/blob/main/doc/assets/icons/compass.json"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-ui-compass.gif" width="102" alt="Pocket compass" /></a>
+</p>
 
-### Custom Multi-Slot Duotone Icons
+Select an icon to open its Lottie JSON. Copy the compass into `assets/icons/` to try the styles below.
 
-Each icon below (`doc/assets/icons/*.json`) exposes four semantic color slots (`surface`, `fill`, `stroke`, `accent`) plus named layers for path targeting:
+### Styling a compass
 
-| `heart.json` | `bell.json` | `spark.json` | `compass.json` |
-| :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-heart.gif" width="132" alt="Animated duotone heart icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-bell.gif" width="132" alt="Animated duotone notification bell icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-spark.gif" width="132" alt="Animated duotone spark bolt icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-ui-compass.gif" width="132" alt="Animated duotone compass icon" /> |
-| `Heart` · `Sparkle` | `Bell` · `Badge` | `Ring` · `Bolt` | `Compass` · `Needle` |
+These three animations use the same [compass.json](https://github.com/definev/fastlottie/blob/main/doc/assets/icons/compass.json).
+From left to right, the compass switches from day to night, then turns the needle 82° counterclockwise and thickens the rim.
 
-### Styling One Compiled Icon (`compass.json`)
+<p align="center">
+  <a href="https://github.com/definev/fastlottie/blob/main/doc/assets/icons/compass.json"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-compass-day.gif" width="112" alt="Day palette with a cream dial" /></a>
+  <a href="https://github.com/definev/fastlottie/blob/main/doc/assets/icons/compass.json"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-compass-night.gif" width="112" alt="Night palette with a navy dial" /></a>
+  <a href="https://github.com/definev/fastlottie/blob/main/doc/assets/icons/compass.json"><img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-compass-bearing.gif" width="112" alt="Night palette with a wider rim and a rotated needle" /></a>
+</p>
 
-Every variant below is derived from the **same** compiled `compass.json` via `FastLottieStyle`:
-
-| Original | Semantic Color Slots | + Targeted Stroke Width | + Sub-Layer Transform | Keyframed Live Style |
-| :---: | :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-original.png" width="124" alt="Original Indigo compass icon" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-color.png" width="124" alt="Emerald and Amber slot-styled compass" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-stroke.png" width="124" alt="Purple compass with thick ring stroke" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-transform.png" width="124" alt="Orange compass with rotated scaled needle" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-style-live.gif" width="124" alt="Keyframed palette and ring stroke animation" /> |
-| Default palette | `slot('surface' / 'fill' / 'stroke' / 'accent')` | `path(['Compass', 'Outline', '**']).strokeWidth(10)` | `path(['Needle']).rotateBy(-82)` · `scaleBy(1.16)` | `rgbKeyframes` + `strokeWidthKeyframes` |
+The icon defines four color slots. Change three for night mode and keep the red tip visible in both palettes.
 
 ```dart
-// 1. Recolor semantic slots (works without indexProperties: true):
+FastLottieStyle compassStyle({required bool night}) => FastLottieStyle(
+  values: [
+    LottieTarget.slot('surface').rgb(night ? 0x182B38 : 0xF5F1E6),
+    LottieTarget.slot('fill').rgb(night ? 0x243F50 : 0xFFFCF4),
+    LottieTarget.slot('stroke').rgb(night ? 0xBFE7DE : 0x234858),
+    LottieTarget.slot('accent').rgb(0xF65A42),
+  ],
+);
+
 FastLottie.asset(
   'assets/icons/compass.json',
   width: 96,
   height: 96,
-  style: FastLottieStyle(
-    values: [
-      LottieTarget.slot('surface').rgb(0xECFDF5),
-      LottieTarget.slot('fill').rgb(0xD1FAE5),
-      LottieTarget.slot('stroke').rgb(0x047857),
-      LottieTarget.slot('accent').rgb(0xF59E0B),
-    ],
-  ),
+  style: compassStyle(night: true),
 );
+```
 
-// 2. Combine slot colors with targeted path strokeWidth & sub-layer transforms:
+For the third compass, enable property indexing when loading the asset. This lets you target the rim and needle by name.
+
+```dart
 final base = await FastLottieComposition.loadAsset(
   'assets/icons/compass.json',
   options: const FastLottieOptions(indexProperties: true),
@@ -160,10 +165,7 @@ final base = await FastLottieComposition.loadAsset(
 final emphasized = base.withStyle(
   FastLottieStyle(
     values: [
-      LottieTarget.slot('surface').rgb(0xFFF7ED),
-      LottieTarget.slot('fill').rgb(0xFFEDD5),
-      LottieTarget.slot('stroke').rgb(0xC2410C),
-      LottieTarget.slot('accent').rgb(0xEF4444),
+      ...compassStyle(night: true).values,
       LottieTarget.path(['Compass', 'Outline', '**']).strokeWidth(10),
       LottieTarget.path(['Needle']).rotateBy(-82),
       LottieTarget.path(['Needle']).scaleBy(1.16),
@@ -177,8 +179,6 @@ final emphasized = base.withStyle(
 ---
 
 ## Choosing a Render Mode (`FastLottieRenderMode`)
-
-![FastLottie render modes](https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastlottie-render-modes.svg)
 
 | Mode | How it renders | Best suited for |
 | :--- | :--- | :--- |
@@ -279,9 +279,11 @@ player.dispose();
 
 ## Shape Modifiers, Diagnostics & Web Support
 
-| Round Corners (`rd`) | Repeater (`rp`) | Trim Paths & Dashes (`tm`) |
+| [Round corners (`rd`)](https://github.com/definev/fastlottie/blob/main/doc/assets/operators/round-corners.json) | [Repeater (`rp`)](https://github.com/definev/fastlottie/blob/main/doc/assets/operators/repeater.json) | [Trim paths (`tm`)](https://github.com/definev/fastlottie/blob/main/doc/assets/operators/trim.json) |
 | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-round-corners.gif" width="136" alt="Animated round corners" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-repeater.gif" width="136" alt="Animated radial repeater" /> | <img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fl-mod-trim.gif" width="136" alt="Animated trim paths" /> |
+| <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-mod-round-corners.gif" width="124" alt="Corner radius from 0 to 48 px" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-mod-repeater.gif" width="124" alt="Rotating group of 12 static copies" /> | <img src="https://raw.githubusercontent.com/definev/fastlottie/main/doc/assets/fl-mod-trim.gif" width="124" alt="Arc from 22% to 88% of a circle" /> |
+
+The square changes its corner radius. The wheel rotates as one layer with 12 fixed copies. The arc animates the end of a path from 22% to 88%. Select a heading to inspect the JSON.
 
 - **Supported subset:** Shape, null, solid, and precomp layers (stretch & time remapping), 17 blend modes, alpha/luma mattes, masks, cubic Bézier morphing, animated Round Corners, static Repeaters, Trim Paths, Merge Paths, linear/radial gradients, animated dashes, Inner Shadow, and compiled property/path expressions.
 - **Error handling & lenient mode:** Out-of-scope features (text, image layers, 3D layers, dotLottie state machines) throw `UnsupportedLottieException` with `e.jsonPath`. Pass `FastLottieOptions(compliance: FastLottieCompliance.lenient)` to tolerate extra metadata and omit unsupported optional layer effects while inspecting `composition.warnings`.
@@ -291,11 +293,11 @@ player.dispose();
 
 ## Guides & Documentation
 
-- [User Guide](https://github.com/definev/fastvector/blob/main/packages/fastlottie/doc/user-guide.md) — Loading patterns, scroll/visibility tuning, error handling, and Web Worker setup.
-- [Choosing a Rendering Mode](https://github.com/definev/fastvector/blob/main/packages/fastlottie/doc/choosing-a-mode.md) — Deep dive into `.raster()`, `.poster()`, `.vector()`, and `prepareRaster`.
-- [Supported Features & Designer Checklist](https://github.com/definev/fastvector/blob/main/packages/fastlottie/doc/supported-features.md) — Supported 2D subset and `UnsupportedLottieException` guide.
-- [Migrating from `package:lottie`](https://github.com/definev/fastvector/blob/main/packages/fastlottie/doc/migrating-from-lottie.md) — API mapping and behavioral differences.
-- [Performance Benchmarks](https://github.com/definev/fastvector/blob/main/doc/benchmarks.md) — Head-to-head software renderer & Flutter release benchmarks.
+- [User Guide](https://github.com/definev/fastlottie/blob/main/packages/fastlottie/doc/user-guide.md) — Loading patterns, scroll/visibility tuning, error handling, and Web Worker setup.
+- [Choosing a Rendering Mode](https://github.com/definev/fastlottie/blob/main/packages/fastlottie/doc/choosing-a-mode.md) — Deep dive into `.raster()`, `.poster()`, `.vector()`, and `prepareRaster`.
+- [Supported Features & Designer Checklist](https://github.com/definev/fastlottie/blob/main/packages/fastlottie/doc/supported-features.md) — Supported 2D subset and `UnsupportedLottieException` guide.
+- [Migrating from `package:lottie`](https://github.com/definev/fastlottie/blob/main/packages/fastlottie/doc/migrating-from-lottie.md) — API mapping and behavioral differences.
+- [Performance Benchmarks](https://github.com/definev/fastlottie/blob/main/doc/benchmarks.md) — Head-to-head software renderer & Flutter release benchmarks.
 
 ## Related Packages
 
