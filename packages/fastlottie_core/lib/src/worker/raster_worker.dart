@@ -9,6 +9,8 @@ import '../cache/cache_codec_stub.dart'
     if (dart.library.ffi) '../cache/cache_codec_io.dart';
 import '../cache/lz4.dart';
 import '../cache/rle32.dart';
+import '../cache/shared_native_cache_stub.dart'
+    if (dart.library.ffi) '../cache/shared_native_cache_io.dart';
 import '../platform/isolate_stub.dart'
     if (dart.library.io) '../platform/isolate_io.dart';
 import '../platform/worker_cancel_stub.dart'
@@ -85,8 +87,8 @@ int resolveWorkerSourceIndex(int sampleIdx, int totalFrames, double frameStep) {
   final top = math.max(0, minY - 1);
   final rawWidth = math.min(width, maxX + 2) - left;
   final rawHeight = math.min(height, maxY + 2) - top;
-  final alignW = width <= 64 ? 8 : 16;
-  final alignH = height <= 64 ? 8 : 16;
+  final alignW = width <= 64 ? 8 : 32;
+  final alignH = height <= 64 ? 8 : 32;
   final cropW = math.min(width, ((rawWidth + alignW - 1) ~/ alignW) * alignW);
   final cropH = math.min(height, ((rawHeight + alignH - 1) ~/ alignH) * alignH);
   return (
@@ -117,6 +119,8 @@ void softwareWorkerEntry(WorkerEndpoint endpoint) {
   final pixels = NativePixelBuffer(defaultPixelCap);
   var croppedU32 = Uint32List(0);
   var smallPixelStreak = 0;
+  var warmHitStreak = 0;
+  var sharedCacheId = 0;
   // Reusable concrete WasmGC byte/pixel scratch buffers so dart2wasm avoids
   // cross-type Uint8List.sublistView(Uint32List) (6x-40x slower) and
   // NativePixelBuffer.slice Uint32List views (TFA polymorphism).
@@ -255,6 +259,38 @@ void softwareWorkerEntry(WorkerEndpoint endpoint) {
     }
   }
 
+  void recordWarmHit() {
+    if (++warmHitStreak == 16) {
+      ws.trimScratch(aggressive: true);
+      if (croppedU32.length > defaultPixelCap) {
+        croppedU32 = Uint32List(0);
+      }
+    }
+  }
+
+  void releaseSceneIfSharedCached(
+    String contentKey,
+    String entryKey,
+    int totalFrames, {
+    required bool poster,
+  }) {
+    if (sharedCacheId == 0 || !scenes.containsKey(contentKey)) return;
+    if (!sharedNativeCacheHasAllFrames(
+      sharedCacheId,
+      entryKey,
+      poster ? 1 : totalFrames,
+    )) {
+      return;
+    }
+    sceneEntries.remove(contentKey);
+    sceneTouchCounts.remove(contentKey);
+    final scene = scenes.remove(contentKey);
+    if (scene != null) {
+      ws.releaseScene(scene);
+      ws.trimScratch(aggressive: true);
+    }
+  }
+
   void touchSceneEntry(
     String contentKey,
     String entryKey,
@@ -329,6 +365,267 @@ void softwareWorkerEntry(WorkerEndpoint endpoint) {
           ? (repSceneMissing, requestId: id, contentKey: key)
           : (repFrameError, requestId: id, message: error),
     );
+  }
+
+  final sharedPeekMeta = Int32List(7);
+
+  void renderSurfaceJob({
+    required int reqId,
+    required String entryKey,
+    required String contentKey,
+    required int frameIndex,
+    required double startFrame,
+    required double frameStep,
+    required int width,
+    required int height,
+    required int totalFrames,
+    required bool poster,
+    required int surfaceHandle,
+  }) {
+    try {
+      final srcIdx = resolveWorkerSourceIndex(
+        frameIndex,
+        totalFrames,
+        frameStep,
+      );
+      final pxCount = width * height;
+      final cacheOnly = surfaceHandle == 0;
+      if (cacheOnly) {
+        if (sharedCacheId != 0 &&
+            sharedNativeCachePeekMeta(
+              sharedCacheId,
+              entryKey,
+              srcIdx,
+              sharedPeekMeta,
+            )) {
+          recordWarmHit();
+          endpoint.send((
+            repSurfaceReady,
+            requestId: reqId,
+            frameIndex: frameIndex,
+            presented: false,
+            vectorCount: 0,
+            compressedCount: 1,
+            renderMicros: 0,
+          ));
+          return;
+        }
+      } else if (sharedCacheId != 0) {
+        final scratchAddr = pixels.typedList.length >= pxCount
+            ? pixels.rawAddress
+            : 0;
+        final scratchCap = scratchAddr != 0 ? pixels.typedList.length : 0;
+        final hitRes = sharedNativeCachePresentSurfaceRaw(
+          sharedCacheId,
+          entryKey,
+          srcIdx,
+          surfaceHandle,
+          width,
+          height,
+          scratchRawAddress: scratchAddr,
+          scratchCapPixels: scratchCap,
+        );
+        if (hitRes != 0) {
+          recordWarmHit();
+          releaseSceneIfSharedCached(
+            contentKey,
+            entryKey,
+            totalFrames,
+            poster: poster,
+          );
+          endpoint.send((
+            repSurfaceReady,
+            requestId: reqId,
+            frameIndex: frameIndex,
+            presented: hitRes > 0,
+            vectorCount: 0,
+            compressedCount: hitRes > 0 ? 1 : 0,
+            renderMicros: 0,
+          ));
+          return;
+        }
+      }
+
+      if (store.diskCacheDirectory != null) {
+        ensurePixels(pxCount);
+        if (store.tryReadFrameU32(
+          entryKey: entryKey,
+          width: width,
+          height: height,
+          totalFrames: totalFrames,
+          poster: poster,
+          frameIndex: srcIdx,
+          dstPixels: pixels.typedList,
+        )) {
+          final pres = cacheOnly
+              ? 0
+              : nativeSurfacePresentRawAddress(
+                  surfaceHandle,
+                  pixels.rawAddress,
+                  width,
+                  height,
+                );
+          if (sharedCacheId != 0) {
+            sharedNativeCacheStoreFromU32(
+              sharedCacheId,
+              entryKey,
+              srcIdx,
+              totalFrames,
+              pixels.typedList,
+              width,
+              height,
+              computeFingerprint: false,
+            );
+          }
+          recordWarmHit();
+          endpoint.send((
+            repSurfaceReady,
+            requestId: reqId,
+            frameIndex: frameIndex,
+            presented: pres > 0,
+            vectorCount: 0,
+            compressedCount: (cacheOnly || pres > 0) ? 1 : 0,
+            renderMicros: 0,
+          ));
+          return;
+        }
+      }
+
+      final scene = scenes[contentKey];
+      if (scene == null) {
+        reportMissing(reqId, contentKey);
+        return;
+      }
+
+      final useCanon =
+          !poster &&
+          totalFrames > 1 &&
+          scene.hasCanonicalSourceFrames &&
+          srcIdx >= 0 &&
+          srcIdx < totalFrames;
+      final canonIdx = useCanon
+          ? scene.canonicalSourceFrame(srcIdx, totalFrames)
+          : srcIdx;
+      if (canonIdx != srcIdx && sharedCacheId != 0) {
+        if (cacheOnly) {
+          if (sharedNativeCachePeekMeta(
+            sharedCacheId,
+            entryKey,
+            canonIdx,
+            sharedPeekMeta,
+          )) {
+            recordWarmHit();
+            endpoint.send((
+              repSurfaceReady,
+              requestId: reqId,
+              frameIndex: frameIndex,
+              presented: false,
+              vectorCount: 0,
+              compressedCount: 1,
+              renderMicros: 0,
+            ));
+            return;
+          }
+        } else {
+          final scratchAddr = pixels.typedList.length >= pxCount
+              ? pixels.rawAddress
+              : 0;
+          final scratchCap = scratchAddr != 0 ? pixels.typedList.length : 0;
+          final hitCanon = sharedNativeCachePresentSurfaceRaw(
+            sharedCacheId,
+            entryKey,
+            canonIdx,
+            surfaceHandle,
+            width,
+            height,
+            scratchRawAddress: scratchAddr,
+            scratchCapPixels: scratchCap,
+          );
+          if (hitCanon != 0) {
+            recordWarmHit();
+            endpoint.send((
+              repSurfaceReady,
+              requestId: reqId,
+              frameIndex: frameIndex,
+              presented: hitCanon > 0,
+              vectorCount: 0,
+              compressedCount: hitCanon > 0 ? 1 : 0,
+              renderMicros: 0,
+            ));
+            return;
+          }
+        }
+      }
+
+      warmHitStreak = 0;
+      touchSceneEntry(contentKey, entryKey, totalFrames, poster: poster);
+      ensurePixels(pxCount);
+      final renderFrame = (poster || frameStep <= 0.0 || totalFrames <= 1)
+          ? startFrame
+          : scene.start + canonIdx;
+      final startedMicros = fastlottieTelemetryEnabled
+          ? telemetryClock!.elapsedMicroseconds
+          : 0;
+      renderSceneSoftware(scene, renderFrame, pixels, width, height, ws);
+      final renderMicros = fastlottieTelemetryEnabled
+          ? telemetryClock!.elapsedMicroseconds - startedMicros
+          : 0;
+      // Present immediately to ANativeWindow before compressing to minimize latency.
+      final pres = cacheOnly
+          ? 0
+          : nativeSurfacePresentRawAddress(
+              surfaceHandle,
+              pixels.rawAddress,
+              width,
+              height,
+            );
+      if (sharedCacheId != 0) {
+        sharedNativeCacheStoreFromU32(
+          sharedCacheId,
+          entryKey,
+          srcIdx,
+          totalFrames,
+          pixels.typedList,
+          width,
+          height,
+          computeFingerprint: false,
+        );
+        if (canonIdx != srcIdx) {
+          sharedNativeCacheStoreFromU32(
+            sharedCacheId,
+            entryKey,
+            canonIdx,
+            totalFrames,
+            pixels.typedList,
+            width,
+            height,
+            computeFingerprint: false,
+          );
+        }
+        releaseSceneIfSharedCached(
+          contentKey,
+          entryKey,
+          totalFrames,
+          poster: poster,
+        );
+      }
+      recordPixelUse(pxCount);
+      endpoint.send((
+        repSurfaceReady,
+        requestId: reqId,
+        frameIndex: frameIndex,
+        presented: pres > 0,
+        vectorCount: 1,
+        compressedCount: 0,
+        renderMicros: renderMicros,
+      ));
+    } catch (error) {
+      endpoint.send((
+        repFrameError,
+        requestId: reqId,
+        message: error.toString(),
+      ));
+    }
   }
 
   void renderStripJob({
@@ -1171,6 +1468,8 @@ void softwareWorkerEntry(WorkerEndpoint endpoint) {
         store.maximumDiskBytes = diskLimit;
         store.computeFingerprints = deduplicateUploads;
         store.setDiskDirectory(diskDir);
+      case (opConfigureShared, sharedCacheId: final int id):
+        sharedCacheId = id;
       case (
         opRegisterScene,
         contentKey: final String contentKey,
@@ -1500,6 +1799,33 @@ void softwareWorkerEntry(WorkerEndpoint endpoint) {
           poster: poster,
           cancelSlot: cancelSlot,
           cancelToken: cancelToken,
+        );
+      case (
+        opRenderSurface,
+        requestId: final int reqId,
+        entryKey: final String entryKey,
+        contentKey: final String contentKey,
+        frameIndex: final int frameIndex,
+        startFrame: final double startFrame,
+        frameStep: final double frameStep,
+        width: final int width,
+        height: final int height,
+        totalFrames: final int totalFrames,
+        poster: final bool poster,
+        surfaceHandle: final int surfaceHandle,
+      ):
+        renderSurfaceJob(
+          reqId: reqId,
+          entryKey: entryKey,
+          contentKey: contentKey,
+          frameIndex: frameIndex,
+          startFrame: startFrame,
+          frameStep: frameStep,
+          width: width,
+          height: height,
+          totalFrames: totalFrames,
+          poster: poster,
+          surfaceHandle: surfaceHandle,
         );
       case (opDeleteDisk, entryKey: final String entryKey):
         store.deleteDiskEntry(entryKey);

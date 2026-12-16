@@ -212,7 +212,7 @@ final class _CompilePool {
 
   final int _maxWorkers = math.max(
     1,
-    math.min(2, Platform.numberOfProcessors ~/ 2),
+    math.min(4, Platform.numberOfProcessors ~/ 2),
   );
   final _workers = <_CompileWorker>[];
   final _queue = Queue<_CompileJob>();

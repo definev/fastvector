@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:fastlottie_core/src/cache/bitstream_cache.dart';
 import 'package:fastlottie_core/src/cache/lz4.dart';
+import 'package:fastlottie_core/workers.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -387,5 +388,185 @@ void main() {
     );
     expect(out, newPixels);
     expect(reader.recoveredCorruptions, 0);
+  });
+
+  test('loop-preserving RAM eviction prevents Belady LRU thrashing when concurrent loops exceed budget and reclaims stale loops', () {
+    // 4 distinct 8-frame animations with incompressible frames (~9.5 KB/frame
+    // -> ~76 KB per full loop). Budget = 180 KB fits 2 full loops, NOT 4.
+    const w = 53, h = 45, framesPerLoop = 8;
+    final rng = Random(7);
+    final clips = <String, List<Uint8List>>{};
+    for (final name in ['clip_a', 'clip_b', 'clip_c', 'clip_d']) {
+      clips[name] = List.generate(
+        framesPerLoop,
+        (_) => Uint8List.fromList(
+          List.generate(w * h * 4, (_) => rng.nextInt(256)),
+        ),
+      );
+    }
+
+    final store = BitstreamStore(maximumRamBytes: 180 * 1024);
+    addTearDown(store.dispose);
+    final scratch = Lz4Scratch();
+    final out = Uint8List(w * h * 4);
+
+    // Interleave all 4 loops concurrently across 3 full cycles.
+    // Under pure LRU, all 4 thrash to ~0% hit rate; under loop-preserving
+    // eviction, 2 loops stay 100% resident (~50% total hit rate on cycles 2-3).
+    var cycleHits = 0;
+    var cycleLookups = 0;
+    for (var cycle = 0; cycle < 3; cycle++) {
+      for (var f = 0; f < framesPerLoop; f++) {
+        for (final entry in clips.entries) {
+          final hit = store.tryReadFrame(
+            entryKey: entry.key,
+            width: w,
+            height: h,
+            totalFrames: framesPerLoop,
+            poster: false,
+            frameIndex: f,
+            dstBgra: out,
+          );
+          if (cycle >= 1) {
+            cycleLookups++;
+            if (hit) cycleHits++;
+          }
+          if (!hit) {
+            store.storeFrame(
+              entryKey: entry.key,
+              width: w,
+              height: h,
+              totalFrames: framesPerLoop,
+              poster: false,
+              frameIndex: f,
+              srcBgra: entry.value[f],
+              scratch: scratch,
+            );
+          }
+        }
+      }
+    }
+    expect(store.ramBytes, lessThanOrEqualTo(store.maximumRamBytes));
+    final completedClips = clips.keys
+        .where((k) => store.hasAllFrames(k, framesPerLoop))
+        .length;
+    expect(completedClips, greaterThanOrEqualTo(2));
+    expect(cycleHits / cycleLookups, greaterThanOrEqualTo(0.45));
+
+    // Now simulate scrolling past clips a..d (they go cold) to a brand-new
+    // clip_e: once cold, clip_e reclaims RAM and warms 100% completely.
+    final clipE = List.generate(
+      framesPerLoop,
+      (_) =>
+          Uint8List.fromList(List.generate(w * h * 4, (_) => rng.nextInt(256))),
+    );
+    for (var cycle = 0; cycle < 8; cycle++) {
+      for (var f = 0; f < framesPerLoop; f++) {
+        if (!store.tryReadFrame(
+          entryKey: 'clip_e',
+          width: w,
+          height: h,
+          totalFrames: framesPerLoop,
+          poster: false,
+          frameIndex: f,
+          dstBgra: out,
+        )) {
+          store.storeFrame(
+            entryKey: 'clip_e',
+            width: w,
+            height: h,
+            totalFrames: framesPerLoop,
+            poster: false,
+            frameIndex: f,
+            srcBgra: clipE[f],
+            scratch: scratch,
+          );
+        }
+      }
+    }
+    expect(store.hasAllFrames('clip_e', framesPerLoop), isTrue);
+  });
+
+  test('shared native C compressed cache stores, decodes bit-exact, enforces loop-preserving budget, and frees cleanly', () {
+    if (!isSharedNativeCacheSupported) return;
+    final cacheId = sharedNativeCacheCreate(256 * 1024);
+    expect(cacheId, isNonZero);
+    addTearDown(() => sharedNativeCacheDestroy(cacheId));
+
+    const w = 48, h = 48, total = 6;
+    final frames = List.generate(total, (f) {
+      final buf = Uint32List(w * h);
+      // Draw a moving solid+gradient patch so FLQ/RLE32 exercise bbox cropping.
+      for (var y = 8 + f; y < 32 + f; y++) {
+        for (var x = 6 + f; x < 30 + f; x++) {
+          buf[y * w + x] =
+              0xFF000000 |
+              (((x * 7 + f * 13) & 0xFF) << 16) |
+              ((y * 5) << 8) |
+              0x40;
+        }
+      }
+      return buf;
+    });
+
+    final meta6 = Uint32List(6);
+    for (var f = 0; f < total; f++) {
+      expect(
+        sharedNativeCacheStoreFromU32(
+          cacheId,
+          'native_clip',
+          f,
+          total,
+          frames[f],
+          w,
+          h,
+          outMeta6: meta6,
+        ),
+        isTrue,
+      );
+    }
+    expect(sharedNativeCacheRamBytes(cacheId), greaterThan(0));
+    expect(
+      sharedNativeCacheHasAllFrames(cacheId, 'native_clip', total),
+      isTrue,
+    );
+
+    final decoded = Uint32List(w * h);
+    for (var f = 0; f < total; f++) {
+      decoded.fillRange(0, decoded.length, 0);
+      expect(
+        sharedNativeCacheDecodeToU32(
+          cacheId,
+          'native_clip',
+          f,
+          decoded,
+          0,
+          w,
+          0,
+          0,
+          skipZeroRuns: true,
+        ),
+        isTrue,
+      );
+      expect(decoded, orderedEquals(frames[f]));
+    }
+
+    // Empty frame round-trip.
+    final blank = Uint32List(w * h);
+    expect(
+      sharedNativeCacheStoreFromU32(cacheId, 'blank_clip', 0, 1, blank, w, h),
+      isTrue,
+    );
+    final meta7 = Int32List(7);
+    expect(sharedNativeCachePeekMeta(cacheId, 'blank_clip', 0, meta7), isTrue);
+    expect(meta7[0], 0); // FL_CODEC_EMPTY
+
+    sharedNativeCacheEvictEntry(cacheId, 'native_clip');
+    expect(
+      sharedNativeCacheHasAllFrames(cacheId, 'native_clip', total),
+      isFalse,
+    );
+    sharedNativeCacheClear(cacheId);
+    expect(sharedNativeCacheRamBytes(cacheId), 0);
   });
 }

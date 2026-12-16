@@ -620,6 +620,9 @@ final class NativePixelBuffer {
   late Uint32List typedList;
   bool _disposed = false;
 
+  /// Raw native memory address of the backing off-heap buffer, or 0 if Dart heap.
+  int get rawAddress => _disposed ? 0 : (ptr?.address ?? 0);
+
   /// Borrowed until the owner is resized or disposed.
   NativePixelBuffer slice(int start, int count) {
     if (_disposed) throw StateError('NativePixelBuffer has been disposed');

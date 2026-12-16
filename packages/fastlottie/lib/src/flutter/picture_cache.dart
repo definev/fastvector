@@ -119,6 +119,10 @@ class FastLottiePictureCache {
         maxCommands = user.cache.maximumCommands;
       }
     }
+    if (entry.activeWindowMaxFrames > 0 &&
+        entry.activeWindowMaxFrames < maxFrames) {
+      maxFrames = entry.activeWindowMaxFrames;
+    }
     while (entry.pictures.isNotEmpty &&
         (entry.pictures.length > maxFrames ||
             entry.cachedCommands > maxCommands)) {
@@ -140,6 +144,7 @@ class FastLottiePictureCache {
       picture.dispose();
       return;
     }
+    entry.activeWindowMaxFrames = 0;
     final previous = entry.pictures.remove(frame);
     if (previous != null) {
       previous.dispose();
@@ -153,6 +158,42 @@ class FastLottiePictureCache {
     _totalCommands += entry.commandsPerFrame;
 
     _trimEntry(entry, limits);
+    _trim();
+  }
+
+  /// Stores a shared active-frame picture for oversized loops that do not retain
+  /// all loop frames, deduplicating simultaneous players and 90/120 Hz repaints
+  /// with at most [maxFrames] retained pictures.
+  void _storeActive(
+    _PictureEntry entry,
+    double frame,
+    ui.Picture picture, {
+    required int maxFrames,
+  }) {
+    if (_disposed || entry.retired || maxFrames <= 0) {
+      picture.dispose();
+      return;
+    }
+    entry.activeWindowMaxFrames = maxFrames;
+    final previous = entry.pictures.remove(frame);
+    if (previous != null) {
+      previous.dispose();
+      _totalFrames--;
+      entry.cachedCommands -= entry.commandsPerFrame;
+      _totalCommands -= entry.commandsPerFrame;
+    }
+    entry.pictures[frame] = picture;
+    _totalFrames++;
+    entry.cachedCommands += entry.commandsPerFrame;
+    _totalCommands += entry.commandsPerFrame;
+
+    while (entry.pictures.length > maxFrames) {
+      final oldestKey = entry.pictures.keys.first;
+      entry.pictures.remove(oldestKey)!.dispose();
+      _totalFrames--;
+      entry.cachedCommands -= entry.commandsPerFrame;
+      _totalCommands -= entry.commandsPerFrame;
+    }
     _trim();
   }
 
@@ -231,6 +272,9 @@ final class _PictureEntry {
   final pictures = <double, ui.Picture>{};
   final users = Set<FastLottiePlayer>.identity();
   int cachedCommands = 0;
+  int activeWindowMaxFrames = 0;
+  double? lastDirectFrame;
+  int directFrameRepeats = 0;
   bool retired = false;
 
   void dispose() {

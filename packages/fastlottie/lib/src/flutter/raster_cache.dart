@@ -116,6 +116,7 @@ class FastLottieRasterCache {
     this.progressiveFirstFrame = true,
     this.deduplicateImageUploads = true,
     this.allowUiVectorFallback = true,
+    this.useHardwareSurfaces = true,
     String? diskCacheDirectory,
     int? workerCount,
   }) {
@@ -205,6 +206,12 @@ class FastLottieRasterCache {
   /// synchronous vector rasterization on the Flutter UI thread.
   final bool allowUiVectorFallback;
 
+  /// When true on supported Android devices (API 29+), streams rasterized
+  /// frames directly from worker threads into zero-copy `HardwareBuffer`
+  /// textures (`ImageTextureEntry` + `ANativeWindow`), avoiding
+  /// `ui.decodeImageFromPixels`, `ImmutableBuffer` copies, and Vulkan VMA churn.
+  final bool useHardwareSurfaces;
+
   /// Number of image uploads avoided by reusing a texture with a matching
   /// 64-bit content fingerprint.
   int get skippedImageUploads => _coordinator.skippedImageUploads;
@@ -241,6 +248,7 @@ class FastLottieRasterCache {
   final _unpinnedAnims = LinkedHashSet<_RasterEntry>.identity();
   final _unpinnedPosters = LinkedHashSet<_RasterEntry>.identity();
   final _demotableEntries = LinkedHashSet<_RasterEntry>.identity();
+  final _parkedStrips = LinkedHashSet<_StripBuffer>.identity();
   final _disposalQueue = <ui.Image>[];
   int _disposalHead = 0, _deadBytes = 0;
   bool _disposed = false, _disposalScheduled = false;
@@ -250,6 +258,11 @@ class FastLottieRasterCache {
   _RasterCacheLifecycleObserver? _lifecycleObserver;
   int _touchSeq = 0;
   bool _enabled = true;
+  int _parkedBytes = 0;
+  int _residentStripHits = 0;
+  int _surfaceGpuBytes = 0;
+  int _hardwareSurfaceEntries = 0;
+  int _surfacePresents = 0;
 
   /// Whether the cache accepts raster requests.
   bool get enabled => _enabled;
@@ -377,14 +390,35 @@ class FastLottieRasterCache {
   /// The most recent raster pipeline error observed by any entry, if any.
   Object? get lastError => _lastError;
 
-  /// Total raster buffer bytes reserved for admitted entries.
-  int get reservedBytes => _reserved;
+  /// Total raster buffer bytes reserved for admitted entries and parked strips.
+  int get reservedBytes => _reserved + _parkedBytes;
+
+  /// GPU bytes currently retained in parked resident loop strips.
+  int get parkedGpuBytes => _parkedBytes;
+
+  /// Number of frame lookups satisfied directly from resident parked GPU strips.
+  int get residentStripHits => _residentStripHits;
+
+  bool get _canParkStrips => framesPerStrip == null;
 
   /// Estimated bytes of raster pixel payload retained by live entries.
-  int get bytes => _bytes;
+  int get bytes => _bytes + _surfaceGpuBytes;
 
   /// Alias for [bytes]; engine and GPU overhead are excluded.
-  int get gpuBytes => _bytes;
+  int get gpuBytes => _bytes + _surfaceGpuBytes;
+
+  /// Estimated GPU bytes held by live Android zero-copy hardware surfaces.
+  int get surfaceGpuBytes => _surfaceGpuBytes;
+
+  /// Number of entries currently backed by an active hardware surface texture.
+  int get hardwareSurfaceEntries => _hardwareSurfaceEntries;
+
+  /// Total frames presented directly to hardware surfaces from worker threads.
+  int get surfacePresents => _surfacePresents;
+
+  /// Whether Android zero-copy hardware surfaces are active for this cache.
+  bool get isHardwareSurfaceActive =>
+      useHardwareSurfaces && _AndroidSurfaceBridge.isSupported;
 
   /// Reported compressed frame bytes retained by the workers.
   int get compressedRamBytes => _coordinator.workerPool.compressedRamBytes;
@@ -451,6 +485,22 @@ class FastLottieRasterCache {
     if (limit == null || limit >= c.frameRate) return 0;
     return (limit * 1000).round();
   }
+
+  static const int _hardwareSurfaceRingSlots = 4;
+
+  static int _hardwareSurfaceBytes(int pw, int ph) =>
+      pw * ph * 4 * _hardwareSurfaceRingSlots;
+
+  bool _wantsHardwareSurface({
+    required bool poster,
+    required bool isStatic,
+    required int count,
+  }) =>
+      useHardwareSurfaces &&
+      _AndroidSurfaceBridge.isSupported &&
+      !poster &&
+      !isStatic &&
+      count > 1;
 
   static int _stripBufferBytes(int pw, int ph, int k) =>
       pw * (k * ph + k - 1) * 4;
@@ -560,7 +610,17 @@ class FastLottieRasterCache {
       if (fairShare < entryBudget) entryBudget = fairShare;
     }
 
-    final effectiveStrip = c.isStatic || poster || count <= 1
+    final wantHw = _wantsHardwareSurface(
+      poster: poster,
+      isStatic: c.isStatic,
+      count: count,
+    );
+    final hwWeight = wantHw ? _hardwareSurfaceBytes(pw, ph) : 0;
+    final useHw =
+        wantHw &&
+        hwWeight <= maximumBytes &&
+        hwWeight <= math.max<int>(minWeight, entryBudget);
+    final effectiveStrip = useHw || c.isStatic || poster || count <= 1
         ? 1
         : _resolveFramesPerStrip(
             pw,
@@ -568,16 +628,25 @@ class FastLottieRasterCache {
             count,
             entryBudget: math.max<int>(minWeight, entryBudget),
           );
-    final weight = c.isStatic || poster || count <= 1
-        ? minWeight
-        : _entryWeightForStrip(pw, ph, count, effectiveStrip);
+    final weight = useHw
+        ? hwWeight
+        : (c.isStatic || poster || count <= 1
+              ? minWeight
+              : _entryWeightForStrip(pw, ph, count, effectiveStrip));
     if (weight > maximumBytes) return null;
 
     bool fits() =>
-        _reserved + weight <=
+        _reserved + _parkedBytes + weight <=
         maximumBytes -
             (poster ? 0 : math.max(0, reservedPosterBytes - _posterWeight));
 
+    if (!fits()) {
+      // First reclaim parked resident loop strips (cheaper than evicting entries
+      // or demoting active strip heights) before checking feasibility.
+      while (!fits() && _parkedStrips.isNotEmpty) {
+        _evictParkedStrip(_parkedStrips.first);
+      }
+    }
     if (!fits()) {
       // O(1) feasibility check accounting for both unpinned eviction and
       // adaptive strip demotion (K -> K~/2 -> 1) before modifying any entry.
@@ -611,7 +680,8 @@ class FastLottieRasterCache {
     }
     if (!fits()) return null;
     final sourceFrames = c.isStatic ? 1 : math.max(1, c.frameCount);
-    final entryMinWeight = framesPerStrip == null || adaptiveStripBudget
+    final entryMinWeight =
+        useHw || framesPerStrip == null || adaptiveStripBudget
         ? math.min(weight, minWeight)
         : weight;
     entry = _RasterEntry(
@@ -624,6 +694,7 @@ class FastLottieRasterCache {
       framesPerStrip: effectiveStrip,
       frameStep: step,
       entryKey: formatBitstreamEntryKey(c.contentKey, pw, ph, sourceFrames),
+      useHardwareSurface: useHw,
     )..lastTouched = ++_touchSeq;
     _entries[key] = entry;
     _reserved += weight;
@@ -639,6 +710,29 @@ class FastLottieRasterCache {
   }
 
   void _demoteEntry(_RasterEntry entry) {
+    if (entry.useHardwareSurface) {
+      final newWeight = entry.minWeight;
+      final oldDemotable = entry.demotableBytes;
+      final diffWeight = entry.weight - newWeight;
+      entry.useHardwareSurface = false;
+      entry.surfaceFailed = true;
+      entry.stripGeneration++;
+      entry.weight = newWeight;
+      entry.framesPerStrip = 1;
+      _reserved -= diffWeight;
+      _totalDemotableBytes -= oldDemotable;
+      if (entry.users.isEmpty && !entry.poster) {
+        _unpinnedAnimBytes -= diffWeight;
+        _unpinnedAnimDemotableBytes -= oldDemotable;
+      }
+      _demotableEntries.remove(entry);
+      _coordinator.disposeEntrySurface(entry, immediate: true);
+      _coordinator.onEntryDemoted(entry);
+      if (entry.users.isNotEmpty) {
+        _coordinator._notifyUsers(entry);
+      }
+      return;
+    }
     final pw = entry.key.$2.width.toInt();
     final ph = entry.key.$2.height.toInt();
     final oldK = entry.framesPerStrip;
@@ -668,6 +762,8 @@ class FastLottieRasterCache {
     if (newK > 1 && newDemotable > 0) {
       _demotableEntries.add(entry);
     }
+
+    _clearEntryParkedStrips(entry);
 
     final bg = entry.background;
     if (bg != null) {
@@ -699,6 +795,7 @@ class FastLottieRasterCache {
   }
 
   void _releaseFailedEntryResources(_RasterEntry entry) {
+    _clearEntryParkedStrips(entry);
     final bg = entry.background;
     if (bg != null) {
       final bgImg = bg.image;
@@ -763,6 +860,7 @@ class FastLottieRasterCache {
       }
     }
     _coordinator.onEntryReleased(entry);
+    _coordinator.disposeEntrySurface(entry);
   }
 
   (_StripBuffer?, _RasterEntry?, int) _lookup(
@@ -811,7 +909,188 @@ class FastLottieRasterCache {
     }
   }
 
-  int get _liveFootprint => math.max(_reserved, _bytes);
+  int get _liveFootprint => math.max(_reserved + _parkedBytes, _bytes);
+
+  void _evictParkedStrip(_StripBuffer strip, {bool immediateDispose = false}) {
+    final owner = strip.owner;
+    if (owner != null && identical(owner.residentStrips[strip.start], strip)) {
+      owner.residentStrips.remove(strip.start);
+      owner.parkedBytes -= strip.byteSize;
+    }
+    if (_parkedStrips.remove(strip)) {
+      _parkedBytes -= strip.byteSize;
+    }
+    final img = strip.image;
+    if (img != null) {
+      final imgBytes = strip.byteSize;
+      _bytes -= imgBytes;
+      if (immediateDispose || _disposed) {
+        img.dispose();
+      } else {
+        _enqueueDisposal(img, imgBytes);
+      }
+    }
+  }
+
+  void _clearEntryParkedStrips(
+    _RasterEntry entry, {
+    bool immediateDispose = false,
+  }) {
+    if (entry.residentStrips.isEmpty) return;
+    final strips = entry.residentStrips.values.toList(growable: false);
+    entry.residentStrips.clear();
+    entry.parkedBytes = 0;
+    for (final strip in strips) {
+      if (_parkedStrips.remove(strip)) {
+        _parkedBytes -= strip.byteSize;
+      }
+      final img = strip.image;
+      if (img != null) {
+        final imgBytes = strip.byteSize;
+        _bytes -= imgBytes;
+        if (immediateDispose || _disposed) {
+          img.dispose();
+        } else {
+          _enqueueDisposal(img, imgBytes);
+        }
+      }
+    }
+  }
+
+  void _evictAllParkedStrips({bool immediateDispose = false}) {
+    while (_parkedStrips.isNotEmpty) {
+      _evictParkedStrip(
+        _parkedStrips.first,
+        immediateDispose: immediateDispose,
+      );
+    }
+  }
+
+  _StripBuffer? _takeParkedStrip(_RasterEntry entry, int stripStart) {
+    final strip = entry.residentStrips.remove(stripStart);
+    if (strip == null) return null;
+    entry.parkedBytes -= strip.byteSize;
+    if (_parkedStrips.remove(strip)) {
+      _parkedBytes -= strip.byteSize;
+    }
+    return strip;
+  }
+
+  /// Parks a displaced full-grid strip into [entry.residentStrips] when this
+  /// entry's estimated full loop fits in spare GPU headroom (scan-resistant so
+  /// huge streaming clips never pollute the resident pool or evict small loops).
+  /// Otherwise releases the strip's GPU texture into the deferred disposal queue.
+  void _parkOrDisposeStrip(_RasterEntry entry, _StripBuffer? strip) {
+    if (strip == null) return;
+    final img = strip.image;
+    if (img == null) return;
+    final stripBytes = strip.byteSize;
+
+    final alignedGrid =
+        strip.count > 0 &&
+        (entry.framesPerStrip <= 1 ||
+            (strip.start % entry.framesPerStrip == 0 &&
+                strip.count ==
+                    math.min(
+                      entry.framesPerStrip,
+                      entry.totalFrames - strip.start,
+                    )));
+    if (!_canParkStrips ||
+        _disposed ||
+        entry.retired ||
+        entry.poster ||
+        entry.totalFrames <= entry.framesPerStrip ||
+        !alignedGrid) {
+      _bytes -= stripBytes;
+      _enqueueDisposal(img, stripBytes);
+      return;
+    }
+
+    // Scan-resistance & non-thrashing admission: estimate remaining GPU bytes
+    // needed to complete this entry's full resident loop. Never evict parked
+    // strips belonging to another pinned entry — only consume unused headroom
+    // or parked strips from unpinned entries. This prevents multiple active
+    // streaming loops from evicting each other's parked strips for 0 hits.
+    final stripCountTotal =
+        (entry.totalFrames + entry.framesPerStrip - 1) ~/ entry.framesPerStrip;
+    final extraStripsNeeded = math.max(0, stripCountTotal - 1);
+    final avgStripBytes = entry.residentStrips.isEmpty
+        ? stripBytes
+        : ((entry.parkedBytes + stripBytes) ~/
+              (entry.residentStrips.length + 1));
+    final posterReserve = math.max(0, reservedPosterBytes - _posterWeight);
+    final maxAllowedTotal = maximumBytes - posterReserve;
+    // Cap the resident GPU strip pool to at most 1/3 of the cache budget
+    // (capped at 16 MiB) so parked RGBA textures keep small/hero loops 100%
+    // GPU-resident without inflating Mali/Adreno Vulkan PSS or squeezing
+    // active streaming buffers into urgent disposal pressure.
+    final maxParkedPool = math.min(maximumBytes ~/ 3, 16 * 1024 * 1024);
+    final freeInTotal = math.max(0, maxAllowedTotal - _reserved - _parkedBytes);
+    final freeInPool = math.max(0, maxParkedPool - _parkedBytes);
+    final freeNow = math.min(freeInTotal, freeInPool);
+
+    var unpinnedParked = 0;
+    for (final s in _parkedStrips) {
+      final owner = s.owner;
+      if (owner == null || owner.users.isEmpty) {
+        unpinnedParked += s.byteSize;
+      }
+    }
+    final availableHeadroom = freeNow + unpinnedParked;
+    final existing = entry.residentStrips[strip.start];
+    final existingBytes = existing?.byteSize ?? 0;
+    final remainingStrips = math.max(
+      1,
+      extraStripsNeeded -
+          (entry.residentStrips.length - (existing != null ? 1 : 0)),
+    );
+    final remainingLoopBytes = remainingStrips * avgStripBytes;
+
+    if (extraStripsNeeded <= 0 ||
+        stripBytes > availableHeadroom + existingBytes ||
+        remainingLoopBytes > availableHeadroom + existingBytes) {
+      _bytes -= stripBytes;
+      _enqueueDisposal(img, stripBytes);
+      return;
+    }
+
+    final previous = entry.residentStrips.remove(strip.start);
+    if (previous != null) {
+      entry.parkedBytes -= previous.byteSize;
+      if (_parkedStrips.remove(previous)) {
+        _parkedBytes -= previous.byteSize;
+      }
+      final prevImg = previous.image;
+      if (prevImg != null) {
+        final prevBytes = previous.byteSize;
+        _bytes -= prevBytes;
+        _enqueueDisposal(prevImg, prevBytes);
+      }
+    }
+
+    while (_reserved + _parkedBytes + stripBytes > maxAllowedTotal ||
+        _parkedBytes + stripBytes > maxParkedPool) {
+      _StripBuffer? victim;
+      for (final s in _parkedStrips) {
+        final owner = s.owner;
+        if (owner == null || owner.users.isEmpty) {
+          victim = s;
+          break;
+        }
+      }
+      if (victim == null) {
+        _bytes -= stripBytes;
+        _enqueueDisposal(img, stripBytes);
+        return;
+      }
+      _evictParkedStrip(victim);
+    }
+
+    entry.residentStrips[strip.start] = strip;
+    entry.parkedBytes += stripBytes;
+    _parkedStrips.add(strip);
+    _parkedBytes += stripBytes;
+  }
 
   void _recordFrameUpload(int imageBytes) {
     _frameUploadedBytes += imageBytes;
@@ -869,10 +1148,12 @@ class FastLottieRasterCache {
 
   void _drainByPressure() {
     const int maxBurstCount = 64;
+    const int softDeadBytes = 8 * 1024 * 1024;
     var drained = 0;
     while (_disposalHead < _disposalQueue.length &&
         drained < maxBurstCount &&
-        _liveFootprint + _deadBytes > maximumBytes) {
+        (_liveFootprint + _deadBytes > maximumBytes ||
+            _deadBytes >= softDeadBytes)) {
       _disposeQueuedOne();
       drained++;
     }
@@ -889,7 +1170,9 @@ class FastLottieRasterCache {
     _frameUploadedImages = 0;
     if (remaining <= 0) return;
 
-    if (_liveFootprint + _deadBytes > maximumBytes) {
+    const int softDeadBytes = 8 * 1024 * 1024;
+    if (_liveFootprint + _deadBytes > maximumBytes ||
+        _deadBytes >= softDeadBytes) {
       _drainByPressure();
     } else {
       final uploadHeavy =
@@ -897,15 +1180,15 @@ class FastLottieRasterCache {
       if (remaining <= disposalBatchSize && !uploadHeavy) {
         _drainDisposalBatch(remaining);
       } else {
-        final batch = uploadHeavy
-            ? math.max(1, disposalBatchSize ~/ 4)
-            : disposalBatchSize;
-        _drainDisposalBatch(batch, maxMicros: 350);
+        final batch = uploadHeavy ? 4 : disposalBatchSize;
+        _drainDisposalBatch(batch, maxMicros: uploadHeavy ? 250 : 350);
       }
     }
     if (_disposalHead < _disposalQueue.length) {
       _scheduleDisposal(
-        urgent: _liveFootprint + _deadBytes > maximumBytes,
+        urgent:
+            _liveFootprint + _deadBytes > maximumBytes ||
+            _deadBytes >= softDeadBytes,
         allowIdleWakeup: false,
       );
     }
@@ -986,6 +1269,10 @@ class FastLottieRasterCache {
       }
     }
     _coordinator.onEntryReleased(entry);
+    _coordinator.disposeEntrySurface(
+      entry,
+      immediate: immediateDispose || _disposed,
+    );
 
     void disposeImage(ui.Image? img) {
       if (img == null) return;
@@ -997,6 +1284,8 @@ class FastLottieRasterCache {
         _enqueueDisposal(img, imgBytes);
       }
     }
+
+    _clearEntryParkedStrips(entry, immediateDispose: immediateDispose);
 
     disposeImage(entry.rendering?.image);
     entry.rendering = null;
@@ -1019,6 +1308,7 @@ class FastLottieRasterCache {
   /// Evicts all unpinned entries (entries with no active players/widgets) to free GPU textures.
   void evictUnpinned() {
     _admissionGeneration++;
+    _evictAllParkedStrips(immediateDispose: true);
     while (_unpinnedAnims.isNotEmpty) {
       _evict(_unpinnedAnims.first, immediateDispose: true);
     }
@@ -1026,20 +1316,25 @@ class FastLottieRasterCache {
       _evict(_unpinnedPosters.first, immediateDispose: true);
     }
     _flushAllDisposals();
+    _AndroidSurfaceBridge.trimPool();
   }
 
   /// Releases all images, including active entries; players reacquire on draw.
   void clear() {
     _lastError = null;
     _admissionGeneration++;
+    _evictAllParkedStrips(immediateDispose: true);
     for (final entry in _entries.values.toList(growable: false)) {
       _evict(entry, immediateDispose: true);
     }
     _flushAllDisposals();
+    _AndroidSurfaceBridge.trimPool();
     _coordinator.clear(clearWorkerMemory: true);
     _unpinnedAnims.clear();
     _unpinnedPosters.clear();
     _demotableEntries.clear();
+    _parkedStrips.clear();
+    _parkedBytes = 0;
     _unpinnedAnimBytes = 0;
     _unpinnedPosterBytes = 0;
     _totalDemotableBytes = 0;
@@ -1104,6 +1399,7 @@ final class _StripBuffer {
     required this.cropH,
     required this.uniqueCount,
     required this.slotMap,
+    this.owner,
   });
 
   /// Cropped and slot-compacted GPU strip texture, or null for an all-blank strip.
@@ -1116,6 +1412,7 @@ final class _StripBuffer {
   final int cropH;
   final int uniqueCount;
   final Uint8List? slotMap;
+  final _RasterEntry? owner;
 
   bool get isEmpty =>
       image == null || cropW <= 0 || cropH <= 0 || uniqueCount <= 0;
@@ -1143,6 +1440,7 @@ class _RasterEntry {
     required this.framesPerStrip,
     required this.frameStep,
     required this.entryKey,
+    this.useHardwareSurface = false,
   });
 
   final (String, Size, bool, int) key;
@@ -1153,8 +1451,10 @@ class _RasterEntry {
   final int sourceFrames;
   int framesPerStrip;
   int stripGeneration = 0;
-  int get demotableBytes =>
-      framesPerStrip > 1 ? math.max(0, weight - minWeight) : 0;
+  bool useHardwareSurface;
+  int get demotableBytes => (useHardwareSurface || framesPerStrip > 1)
+      ? math.max(0, weight - minWeight)
+      : 0;
   final double frameStep;
   final String entryKey;
   int? workerShard;
@@ -1165,10 +1465,14 @@ class _RasterEntry {
   bool retriedWorkerFailure = false;
   int lastTouched = 0;
 
-  // Ping-pong double-buffer strip state.
+  // Ping-pong double-buffer + bounded resident loop strip state.
   _StripBuffer? rendering;
   int lastRenderingSlot = 0;
   _StripBuffer? background;
+  final residentStrips = <int, _StripBuffer>{};
+  int parkedBytes = 0;
+  int? lastMissFrameStamp;
+  FastLottiePlayer? lastMissPlayer;
   int inFlightStripStart = -1;
   int inFlightStripCount = 0;
   int desiredFrameIndex = -1;
@@ -1177,4 +1481,17 @@ class _RasterEntry {
   bool hasPlayedAdvance = false;
   bool queuedForRaster = false;
   bool queuedHighPriority = false;
+
+  // Zero-copy Android HardwareBuffer surface state (used when supported).
+  int? textureId;
+  int surfaceHandle = 0;
+  int surfaceBytes = 0;
+  bool surfaceCreating = false;
+  bool surfaceFailed = false;
+  bool surfaceHasFrame = false;
+  bool surfaceInFlight = false;
+  bool surfaceInFlightIsPrewarm = false;
+  bool surfacePrewarmed = false;
+  int lastRequestedSurfaceFrame = -1;
+  int pendingSurfaceFrame = -1;
 }

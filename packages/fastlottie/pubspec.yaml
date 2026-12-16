@@ -18,6 +18,11 @@ dependencies:
     sdk: flutter
 
 flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.fastlottie
+        pluginClass: FastLottiePlugin
   assets:
     - path: lib/src/wasm/fastlottie_worker.js
       platforms: [web]

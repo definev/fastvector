@@ -269,6 +269,7 @@ class _FastLottieState extends State<FastLottie>
     if (_useSharedClock) {
       return _sharedAnimation ??= _SharedClockAnimation(
         widget.composition.duration,
+        widget.composition.contentKey,
       );
     }
     return _controller;
@@ -300,6 +301,7 @@ class _FastLottieState extends State<FastLottie>
           _controllerInstance != null) {
         final shared = _sharedAnimation ??= _SharedClockAnimation(
           widget.composition.duration,
+          widget.composition.contentKey,
         );
         shared.setDuration(widget.composition.duration);
         shared.setProgress(_controllerInstance!.value);
@@ -338,25 +340,7 @@ class _FastLottieState extends State<FastLottie>
       _playback = nextPlayback;
       _updatePlayer();
     }
-    _prewarmIfEligible();
     _play();
-  }
-
-  void _prewarmIfEligible() {
-    if (!_canPrewarm || _player.rasterCache == null) return;
-    if (widget.width == null && widget.height == null) return;
-    final target = _resolveCompositionSize(
-      widget.width,
-      widget.height,
-      widget.composition,
-    );
-    if (!target.isFinite || target.isEmpty) return;
-    _player.prewarm(
-      destinationSize: target,
-      fit: widget.fit,
-      alignment: widget.alignment,
-      devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
-    );
   }
 
   void _play() {
@@ -370,6 +354,7 @@ class _FastLottieState extends State<FastLottie>
       _controllerInstance?.stop();
       final shared = _sharedAnimation ??= _SharedClockAnimation(
         widget.composition.duration,
+        widget.composition.contentKey,
       );
       shared.setDuration(widget.composition.duration);
       shared.setActive(_tickerEnabled);
@@ -410,18 +395,14 @@ class _FastLottieState extends State<FastLottie>
   @override
   void didUpdateWidget(FastLottie oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final needsPrewarm =
-        oldWidget.composition != widget.composition ||
-        oldWidget.mode != widget.mode ||
-        oldWidget.width != widget.width ||
-        oldWidget.height != widget.height ||
-        oldWidget.fit != widget.fit ||
-        oldWidget.alignment != widget.alignment;
     if (oldWidget.composition != widget.composition ||
         oldWidget.mode != widget.mode) {
       _updatePlayer();
       if (!oldWidget.composition.sharesAnimationWith(widget.composition)) {
-        _sharedAnimation?.reset(widget.composition.duration);
+        _sharedAnimation?.reset(
+          widget.composition.duration,
+          phaseKey: widget.composition.contentKey,
+        );
         if (_controllerInstance != null) {
           _controllerInstance!.stop();
           _controllerInstance!.duration = widget.composition.duration;
@@ -429,7 +410,6 @@ class _FastLottieState extends State<FastLottie>
         }
       }
     }
-    if (needsPrewarm) _prewarmIfEligible();
     _play();
   }
 
@@ -570,6 +550,8 @@ class _RenderFastLottie extends RenderBox {
 
   double? _lastSample;
   bool _listening = false;
+  bool _usingHardwareSurface = false;
+  bool _lastPrefersHardwareSurface = false;
   FastLottiePlayer? _prewarmedPlayer;
   Size? _prewarmedSize;
   double? _prewarmedDpr;
@@ -580,6 +562,9 @@ class _RenderFastLottie extends RenderBox {
 
   @override
   bool get isRepaintBoundary => _repaintBoundary;
+
+  @override
+  bool get alwaysNeedsCompositing => _player.prefersHardwareSurface;
 
   void update({
     required Size preferredSize,
@@ -649,26 +634,33 @@ class _RenderFastLottie extends RenderBox {
       }
     }
 
-    if (boundaryChanged) {
+    final prefersHw = _player.prefersHardwareSurface;
+    if (boundaryChanged || prefersHw != _lastPrefersHardwareSurface) {
+      _lastPrefersHardwareSurface = prefersHw;
       markNeedsCompositingBitsUpdate();
     }
     if (sizeChanged) {
       markNeedsLayout();
-    } else if (paintChanged) {
-      markNeedsPaint();
+    } else {
+      if (prewarmParamsChanged && hasSize) {
+        _maybePrewarm();
+      }
+      if (paintChanged) {
+        markNeedsPaint();
+      }
     }
   }
 
   void _attachListeners() {
     if (_listening) return;
     _listening = true;
-    _lastSample = _sample;
     if (!_player.isDisposed) {
       _player.addListener(_onPlayerInvalidate);
     }
     if (_animated) {
       _animation.addListener(_onAnimationTick);
     }
+    _lastSample = _sample;
   }
 
   void _detachListeners() {
@@ -686,17 +678,27 @@ class _RenderFastLottie extends RenderBox {
     final sample = _sample;
     if (sample == _lastSample) return;
     _lastSample = sample;
+    if (_usingHardwareSurface &&
+        _player.advanceHardwareSurface(_animation.value, _useFrameRate)) {
+      return;
+    }
     markNeedsPaint();
   }
 
   void _onPlayerInvalidate() {
     _lastSample = _sample;
+    final prefersHw = _player.prefersHardwareSurface;
+    if (prefersHw != _lastPrefersHardwareSurface) {
+      _lastPrefersHardwareSurface = prefersHw;
+      markNeedsCompositingBitsUpdate();
+    }
     markNeedsPaint();
   }
 
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
+    _lastPrefersHardwareSurface = _player.prefersHardwareSurface;
     _attachListeners();
   }
 
@@ -719,6 +721,10 @@ class _RenderFastLottie extends RenderBox {
   @override
   void performLayout() {
     size = constraints.constrain(_preferredSize);
+    _maybePrewarm();
+  }
+
+  void _maybePrewarm() {
     if (_prewarmOnLayout &&
         !_player.isDisposed &&
         _player.rasterCache != null &&
@@ -742,6 +748,29 @@ class _RenderFastLottie extends RenderBox {
   @override
   void paint(PaintingContext context, Offset offset) {
     if (size.isEmpty || _player.isDisposed) return;
+    final surface = _player.resolveHardwareSurface(
+      destinationSize: size,
+      progress: _reducedMotion ? 0 : _animation.value,
+      fit: _fit,
+      alignment: _alignment,
+      useFrameRate: _useFrameRate,
+      devicePixelRatio: _devicePixelRatio,
+    );
+    if (surface != null) {
+      _usingHardwareSurface = true;
+      context.addLayer(
+        TextureLayer(
+          rect: surface.targetLocal.shift(offset),
+          textureId: surface.textureId,
+          filterQuality: surface.filterQuality,
+        ),
+      );
+      return;
+    }
+    _usingHardwareSurface = false;
+    if (_player.hasPendingHardwareSurface) {
+      return;
+    }
     _player.draw(
       context.canvas,
       offset & size,
@@ -777,18 +806,43 @@ final class _SharedPlaybackClock {
 
   final _active = <_SharedClockAnimation>[];
   final _tickSnapshot = <_SharedClockAnimation>[];
+  final _phaseAnchors = <String, int>{};
+  static const int _maxPhaseAnchors = 256;
   Ticker? _ticker;
   int _lastElapsedUs = 0;
   bool _ticking = false;
 
+  void _rememberPhaseAnchor(String key, int anchorUs) {
+    _phaseAnchors.remove(key);
+    if (_phaseAnchors.length >= _maxPhaseAnchors) {
+      _phaseAnchors.remove(_phaseAnchors.keys.first);
+    }
+    _phaseAnchors[key] = anchorUs;
+  }
+
   void attach(_SharedClockAnimation animation) {
     if (_active.contains(animation)) return;
     _active.add(animation);
-    animation._anchorUs = _lastElapsedUs - animation._offsetUs;
     if (_ticker == null) {
       _lastElapsedUs = 0;
-      animation._anchorUs = -animation._offsetUs;
+      _phaseAnchors.clear();
       _ticker = Ticker(_onTick, debugLabel: 'fastlottie.sharedClock')..start();
+    }
+    if (animation._syncToPhase) {
+      final key = animation._phaseKey;
+      final existing = _phaseAnchors[key];
+      if (existing != null) {
+        _rememberPhaseAnchor(key, existing);
+        animation._anchorUs = existing;
+        final elapsed = _lastElapsedUs - existing;
+        final mod = elapsed >= 0 ? elapsed % animation._periodUs : 0;
+        animation._value = mod / animation._periodUs;
+      } else {
+        _rememberPhaseAnchor(key, _lastElapsedUs);
+        animation._anchorUs = _lastElapsedUs;
+      }
+    } else {
+      animation._anchorUs = _lastElapsedUs - animation._offsetUs;
     }
   }
 
@@ -799,6 +853,7 @@ final class _SharedPlaybackClock {
       _ticker?.dispose();
       _ticker = null;
       _lastElapsedUs = 0;
+      _phaseAnchors.clear();
     }
   }
 
@@ -835,13 +890,15 @@ final class _SharedClockAnimation extends Animation<double>
         AnimationEagerListenerMixin,
         AnimationLocalListenersMixin,
         AnimationLocalStatusListenersMixin {
-  _SharedClockAnimation(Duration duration)
+  _SharedClockAnimation(Duration duration, this._phaseKey)
     : _periodUs = duration.inMicroseconds > 0 ? duration.inMicroseconds : 1;
 
   int _periodUs;
+  String _phaseKey;
   int _offsetUs = 0;
   int _anchorUs = 0;
   double _value = 0.0;
+  bool _syncToPhase = true;
   bool _desiredActive = false;
   bool _clockAttached = false;
   int _listenerCount = 0;
@@ -874,6 +931,7 @@ final class _SharedClockAnimation extends Animation<double>
       _SharedPlaybackClock.instance.attach(this);
     } else {
       _offsetUs = (_value * _periodUs).round();
+      if (_offsetUs != 0) _syncToPhase = false;
       _SharedPlaybackClock.instance.detach(this);
     }
   }
@@ -892,17 +950,31 @@ final class _SharedClockAnimation extends Animation<double>
     if (_disposed) return;
     _value = value.clamp(0.0, 1.0);
     _offsetUs = (_value * _periodUs).round();
+    _syncToPhase = false;
     if (_clockAttached) {
       _anchorUs = _SharedPlaybackClock.instance._lastElapsedUs - _offsetUs;
     }
   }
 
-  void reset(Duration duration) {
+  void reset(Duration duration, {String? phaseKey}) {
     _periodUs = duration.inMicroseconds > 0 ? duration.inMicroseconds : 1;
+    if (phaseKey != null) _phaseKey = phaseKey;
     _value = 0.0;
     _offsetUs = 0;
+    _syncToPhase = true;
     if (_clockAttached) {
-      _anchorUs = _SharedPlaybackClock.instance._lastElapsedUs;
+      final clock = _SharedPlaybackClock.instance;
+      final existing = clock._phaseAnchors[_phaseKey];
+      if (existing != null) {
+        clock._rememberPhaseAnchor(_phaseKey, existing);
+        _anchorUs = existing;
+        final elapsed = clock._lastElapsedUs - existing;
+        final mod = elapsed >= 0 ? elapsed % _periodUs : 0;
+        _value = mod / _periodUs;
+      } else {
+        clock._rememberPhaseAnchor(_phaseKey, clock._lastElapsedUs);
+        _anchorUs = clock._lastElapsedUs;
+      }
     }
     notifyListeners();
   }

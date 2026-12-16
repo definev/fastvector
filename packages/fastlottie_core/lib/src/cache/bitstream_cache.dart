@@ -139,7 +139,16 @@ final class _RamEntry {
   int cachedCount = 0;
   int ramBytes = 0;
   bool oversized = false;
+  int lastHitClock = 0;
+  int lastActivityClock = 0;
+  int hitCount = 0;
   int _denseFirstHint = 0;
+
+  bool get isComplete => totalFrames > 0 && cachedCount >= totalFrames;
+
+  int get estimatedLoopBytes => totalFrames > 0 && cachedCount > 0
+      ? (ramBytes * totalFrames) ~/ cachedCount
+      : ramBytes;
 
   _RamFrame? getFrame(int index) {
     final d = dense;
@@ -2137,7 +2146,14 @@ class BitstreamStore {
   }
 
   void _lruTouch(_RamFrame frame) {
-    frame.lastUsed = ++_ramClock;
+    final now = ++_ramClock;
+    frame.lastUsed = now;
+    final entry = _ramEntries[frame.entryKey];
+    if (entry != null) {
+      entry.lastHitClock = now;
+      entry.lastActivityClock = now;
+      entry.hitCount++;
+    }
     if (identical(_lruTail, frame)) return;
     _lruUnlink(frame);
     _lruLinkTail(frame);
@@ -2177,6 +2193,7 @@ class BitstreamStore {
     );
     entry.setFrame(frameIndex, frame);
     entry.cachedCount++;
+    entry.lastActivityClock = frame.lastUsed;
     _lruLinkTail(frame);
     _updateOversizedFlag(entry);
   }
@@ -2214,6 +2231,10 @@ class BitstreamStore {
       prevCount + 1,
       prevBytes + byteLen,
     );
+    final now = ++_ramClock;
+    final incomingEst = knownTotal > 0
+        ? ((prevBytes + byteLen) * knownTotal) ~/ (prevCount + 1)
+        : (prevBytes + byteLen);
     if (isOversized) {
       _oversizedEntries.add(entryKey);
       // Evict only oversized entries' frames; never cannibalize smaller loops
@@ -2222,7 +2243,12 @@ class BitstreamStore {
       if (ramBytes + byteLen > maximumRamBytes) return;
     } else {
       _oversizedEntries.remove(entryKey);
-      _makeRamRoom(byteLen, protectedEntry: entryKey);
+      final admitted = _makeRamRoom(
+        byteLen,
+        protectedEntry: entryKey,
+        incomingEstBytes: incomingEst,
+      );
+      if (!admitted) return;
     }
     entry = _ramEntries[entryKey] ??= _RamEntry(entryKey, totalFrames);
     if (totalFrames > 0) entry.totalFrames = totalFrames;
@@ -2241,8 +2267,9 @@ class BitstreamStore {
       box: box,
       fpHi: fpHi,
       fpLo: fpLo,
-      lastUsed: ++_ramClock,
+      lastUsed: now,
     );
+    entry.lastActivityClock = now;
     entry.setFrame(frameIndex, frame);
     entry.cachedCount++;
     entry.ramBytes += byteLen;
@@ -2297,11 +2324,14 @@ class BitstreamStore {
     }
   }
 
-  void _makeRamRoom(int added, {String? protectedEntry}) {
+  bool _makeRamRoom(
+    int added, {
+    String? protectedEntry,
+    int incomingEstBytes = 0,
+  }) {
     while (ramBytes + added > maximumRamBytes) {
-      // Scan/loop-resistant eviction: evict frames from un-cacheable giant
-      // loops before cannibalizing smaller loops that can warm completely and
-      // release their compiled scenes.
+      // Tier 1: Evict frames from un-cacheable giant loops before cannibalizing
+      // smaller loops that can warm completely and release their compiled scenes.
       var evictedOversized = false;
       if (_oversizedEntries.isNotEmpty) {
         _RamEntry? victimEntry;
@@ -2326,10 +2356,109 @@ class BitstreamStore {
       }
       if (evictedOversized) continue;
 
+      final activeWindow = math.max(16, _ramEntries.length * 12);
+
+      // Tier 2: Evict any stale (cold / scrolled-off / GPU-resident) entry
+      // first, or break concurrent multi-loop warmup deadlocks by sacrificing
+      // the largest incomplete loop instead of nibbling every loop via LRU.
+      _RamEntry? coldVictim;
+      _RamEntry? largestActiveIncomplete;
+      for (final e in _ramEntries.values) {
+        if (e.cachedCount <= 0 || e.entryKey == protectedEntry) continue;
+        final isStale = (_ramClock - e.lastActivityClock) > activeWindow;
+        if (isStale) {
+          if (coldVictim == null ||
+              e.lastActivityClock < coldVictim.lastActivityClock) {
+            coldVictim = e;
+          }
+          continue;
+        }
+        if (!e.isComplete) {
+          if (largestActiveIncomplete == null ||
+              e.estimatedLoopBytes >
+                  largestActiveIncomplete.estimatedLoopBytes ||
+              (e.estimatedLoopBytes ==
+                      largestActiveIncomplete.estimatedLoopBytes &&
+                  e.entryKey.compareTo(largestActiveIncomplete.entryKey) > 0)) {
+            largestActiveIncomplete = e;
+          }
+        }
+      }
+
+      if (coldVictim != null) {
+        final victimFrame = coldVictim.takeFirstFrame();
+        if (victimFrame != null) {
+          _removeRamFrame(victimFrame);
+          continue;
+        }
+      }
+
+      if (largestActiveIncomplete != null) {
+        final incomingIsLarger =
+            protectedEntry != null &&
+            incomingEstBytes > 0 &&
+            (incomingEstBytes > largestActiveIncomplete.estimatedLoopBytes ||
+                (incomingEstBytes ==
+                        largestActiveIncomplete.estimatedLoopBytes &&
+                    protectedEntry.compareTo(largestActiveIncomplete.entryKey) >
+                        0));
+        if (incomingIsLarger) {
+          // Yield to smaller concurrent loops warming on this shard instead of
+          // ping-ponging frames with them.
+          return false;
+        }
+        final victimFrame = largestActiveIncomplete.takeFirstFrame();
+        if (victimFrame != null) {
+          _removeRamFrame(victimFrame);
+          continue;
+        }
+      }
+
+      // Tier 3: Protect concurrently-active complete loops (actively receiving
+      // worker RAM hits) from being cannibalized by an equal-or-larger
+      // streaming loop, preventing Belady LRU thrashing.
+      _RamEntry? largestHotComplete;
+      var hasAnyOtherEntry = false;
+      var allOthersHotComplete = true;
+      for (final e in _ramEntries.values) {
+        if (e.cachedCount <= 0 || e.entryKey == protectedEntry) continue;
+        hasAnyOtherEntry = true;
+        final hotComplete =
+            e.isComplete && (_ramClock - e.lastActivityClock) <= activeWindow;
+        if (hotComplete) {
+          if (largestHotComplete == null ||
+              e.ramBytes > largestHotComplete.ramBytes) {
+            largestHotComplete = e;
+          }
+        } else {
+          allOthersHotComplete = false;
+        }
+      }
+
+      if (protectedEntry != null &&
+          hasAnyOtherEntry &&
+          allOthersHotComplete &&
+          largestHotComplete != null) {
+        // Admit only if the incoming loop is meaningfully smaller than the
+        // largest hot complete loop (packing strictly more complete loops in
+        // RAM); otherwise reject admission so active complete loops stay 100%
+        // hit-rate intact.
+        if (incomingEstBytes > 0 &&
+            incomingEstBytes * 10 < largestHotComplete.ramBytes * 9) {
+          final victimFrame = largestHotComplete.takeFirstFrame();
+          if (victimFrame != null) {
+            _removeRamFrame(victimFrame);
+            continue;
+          }
+        }
+        return false;
+      }
+
       final oldest = _lruHead;
       if (oldest == null) break;
       _removeRamFrame(oldest);
     }
+    return ramBytes + added <= maximumRamBytes;
   }
 
   void _removeRamFrame(_RamFrame frame) {

@@ -379,6 +379,9 @@ final class NativePixelBuffer {
   Uint32List? _fallbackList;
   bool _disposed = false;
 
+  /// Raw native memory address of the backing off-heap buffer, or 0 if not FFI.
+  int get rawAddress => 0;
+
   // Wasm memory can grow during any allocation; fetch the current view.
   Uint32List get typedList => _disposed
       ? _emptyUint32

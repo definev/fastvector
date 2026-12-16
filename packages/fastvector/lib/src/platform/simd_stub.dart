@@ -25,6 +25,9 @@ final class NativePixelBuffer {
       throw UnsupportedError('Borrowed pixels require dart:ffi');
   Uint32List typedList;
 
+  /// Raw native memory address of the backing off-heap buffer, or 0 if Dart heap.
+  int get rawAddress => 0;
+
   NativePixelBuffer slice(int start, int count) => NativePixelBuffer._view(
     Uint32List.sublistView(typedList, start, start + count),
   );

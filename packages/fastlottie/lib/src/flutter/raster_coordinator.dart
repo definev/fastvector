@@ -15,6 +15,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
       maximumDiskBytes: cache.maximumDiskBytes,
       deduplicateImageUploads: cache.deduplicateImageUploads,
       diskCacheDirectory: diskCacheDirectory,
+      onSurfaceReady: _onSurfaceReady,
     );
   }
 
@@ -79,6 +80,25 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
   int _activeJobs = 0;
   bool _disposed = false;
   bool _pumpScheduled = false;
+  int _missEpoch = 0;
+  bool _missEpochPending = false;
+
+  int _currentMissGuardStamp() {
+    try {
+      final binding = SchedulerBinding.instance;
+      if (binding.schedulerPhase != SchedulerPhase.idle) {
+        return binding.currentFrameTimeStamp.inMicroseconds;
+      }
+    } catch (_) {}
+    if (!_missEpochPending) {
+      _missEpochPending = true;
+      scheduleMicrotask(() {
+        _missEpochPending = false;
+        _missEpoch++;
+      });
+    }
+    return -(_missEpoch + 1);
+  }
 
   // Cap the total of worker jobs and images being decoded. Browser uploads
   // also have a limit relative to the number of live workers.
@@ -309,15 +329,310 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
         player._rasterRejectedKey = null;
       }
     }
-    if (entry.rendering != null || entry.retired || entry.rasterError != null) {
+    if (entry.rendering != null ||
+        entry.surfaceHasFrame ||
+        entry.surfaceCreating ||
+        entry.retired ||
+        entry.rasterError != null) {
       return;
     }
     workerPool.touchDiskEntry(entry.entryKey);
+    if (entry.useHardwareSurface && !entry.surfaceFailed) {
+      if (!entry.surfacePrewarmed &&
+          !entry.surfaceInFlight &&
+          entry.textureId == null) {
+        entry.desiredFrameIndex = 0;
+        _requestSurfaceCachePrewarm(entry, 0);
+      }
+      return;
+    }
     if (entry.inFlightStripStart < 0) {
       final total = entry.totalFrames;
       final stripStart = _stripStartFor(entry, 0);
       final stripCount = _stripCountFor(entry, stripStart, total);
       _requestStrip(entry, stripStart, stripCount, highPriority: false);
+    }
+  }
+
+  int? lookupOrStartHardwareSurface(
+    FastLottiePlayer player,
+    Size rawPixels,
+    double relative,
+  ) {
+    final keySize = FastLottieRasterCache._rasterPixelSize(rawPixels);
+    final c = player.composition;
+    final poster = player.isPoster;
+    final rateKey = poster || c.isStatic
+        ? 0
+        : cache._rateKey(c, player.maximumFrameRate);
+
+    var entry = player._rasterEntry;
+    if (entry == null ||
+        entry.retired ||
+        entry.key.$2 != keySize ||
+        entry.key.$3 != poster ||
+        entry.key.$4 != rateKey) {
+      if (entry == null &&
+          player._rasterRejectedKey == (keySize, rateKey) &&
+          player._rasterRejectedGeneration == cache._admissionGeneration) {
+        return null;
+      }
+      cache._release(player);
+      entry = cache._acquire(player, keySize);
+      player._rasterEntry = entry;
+      if (entry == null) {
+        player._rasterRejectedKey = (keySize, rateKey);
+        player._rasterRejectedGeneration = cache._admissionGeneration;
+        return null;
+      } else {
+        player._rasterRejectedKey = null;
+      }
+    }
+    if (entry.rasterError != null ||
+        !entry.useHardwareSurface ||
+        entry.surfaceFailed) {
+      return null;
+    }
+
+    final total = entry.totalFrames;
+    final index = c.isStatic || entry.poster || total <= 1
+        ? 0
+        : (relative / entry.frameStep + 1e-7).floor().clamp(0, total - 1);
+    entry.desiredFrameIndex = index;
+    workerPool.touchDiskEntry(entry.entryKey);
+
+    final tid = entry.textureId;
+    if (entry.surfaceHasFrame && tid != null && entry.surfaceHandle != 0) {
+      cache._hits++;
+      if (index != entry.lastRequestedSurfaceFrame) {
+        _requestSurfaceFrame(entry, index);
+      }
+      return tid;
+    }
+    if (tid != null && entry.surfaceHandle != 0) {
+      if (!entry.surfaceInFlight && index != entry.lastRequestedSurfaceFrame) {
+        _requestSurfaceFrame(entry, index);
+      }
+      return null;
+    }
+    if (!entry.surfaceCreating) {
+      _ensureEntrySurface(entry);
+    }
+    return null;
+  }
+
+  bool advanceHardwareSurface(_RasterEntry entry, double relative) {
+    if (_disposed ||
+        !cache._enabled ||
+        entry.retired ||
+        entry.rasterError != null ||
+        !entry.surfaceHasFrame ||
+        entry.surfaceHandle == 0) {
+      return false;
+    }
+    final total = entry.totalFrames;
+    final index = entry.poster || total <= 1
+        ? 0
+        : (relative / entry.frameStep + 1e-7).floor().clamp(0, total - 1);
+    cache._hits++;
+    if (index != entry.lastRequestedSurfaceFrame) {
+      _requestSurfaceFrame(entry, index);
+    }
+    return true;
+  }
+
+  void _ensureEntrySurface(_RasterEntry entry) {
+    if (!entry.useHardwareSurface ||
+        entry.surfaceCreating ||
+        entry.surfaceFailed ||
+        entry.textureId != null ||
+        entry.retired ||
+        _disposed) {
+      return;
+    }
+    final pw = entry.key.$2.width.toInt();
+    final ph = entry.key.$2.height.toInt();
+    final res = _AndroidSurfaceBridge.createSurface(pw, ph);
+    if (res == null) {
+      entry.surfaceFailed = true;
+      return;
+    }
+    entry.surfaceCreating = true;
+    entry.textureId = res.textureId;
+    entry.surfaceHandle = res.surfaceHandle;
+    final ringBytes = FastLottieRasterCache._hardwareSurfaceBytes(pw, ph);
+    entry.surfaceBytes = ringBytes;
+    cache._surfaceGpuBytes += ringBytes;
+    cache._hardwareSurfaceEntries++;
+    final initialFrame = entry.desiredFrameIndex >= 0
+        ? entry.desiredFrameIndex
+        : 0;
+    _requestSurfaceFrame(entry, initialFrame);
+  }
+
+  void _requestSurfaceCachePrewarm(_RasterEntry entry, int frameIndex) {
+    if (_disposed ||
+        !cache._enabled ||
+        entry.retired ||
+        entry.rasterError != null ||
+        entry.users.isEmpty ||
+        entry.surfaceInFlight ||
+        entry.surfacePrewarmed) {
+      return;
+    }
+    entry.surfaceInFlight = true;
+    entry.surfaceInFlightIsPrewarm = true;
+    final c = entry.users.first.composition;
+    final pw = entry.key.$2.width.toInt();
+    final ph = entry.key.$2.height.toInt();
+    final effectiveStep = entry.poster || c.isStatic || entry.sourceFrames <= 1
+        ? 0.0
+        : entry.frameStep;
+    final shard = _workerShard(entry);
+    try {
+      workerPool.dispatchSurfaceFrame(
+        context: entry,
+        shard: shard,
+        dispatchedGen: entry.stripGeneration,
+        scene: c.sceneTemplate,
+        sourceBytes: c.workerSource,
+        contentKey: c.contentKey,
+        entryKey: entry.entryKey,
+        frameIndex: frameIndex,
+        startFrame: c.startFrame,
+        frameStep: effectiveStep,
+        width: pw,
+        height: ph,
+        totalFrames: entry.sourceFrames,
+        poster: entry.poster,
+        surfaceHandle: 0,
+        cacheOnlyPrewarm: true,
+      );
+    } catch (error) {
+      entry.surfaceInFlight = false;
+      entry.surfaceInFlightIsPrewarm = false;
+      onStripError(entry, error);
+    }
+  }
+
+  void _requestSurfaceFrame(_RasterEntry entry, int frameIndex) {
+    if (_disposed ||
+        !cache._enabled ||
+        entry.retired ||
+        entry.rasterError != null ||
+        entry.users.isEmpty ||
+        entry.surfaceHandle == 0) {
+      return;
+    }
+    entry.lastRequestedSurfaceFrame = frameIndex;
+    entry.desiredFrameIndex = frameIndex;
+    if (entry.surfaceInFlight) {
+      entry.pendingSurfaceFrame = frameIndex;
+      return;
+    }
+    entry.surfaceInFlight = true;
+    entry.surfaceInFlightIsPrewarm = false;
+    entry.pendingSurfaceFrame = -1;
+    final c = entry.users.first.composition;
+    final pw = entry.key.$2.width.toInt();
+    final ph = entry.key.$2.height.toInt();
+    final effectiveStep = entry.poster || c.isStatic || entry.sourceFrames <= 1
+        ? 0.0
+        : entry.frameStep;
+    final shard = _workerShard(entry);
+    try {
+      workerPool.dispatchSurfaceFrame(
+        context: entry,
+        shard: shard,
+        dispatchedGen: entry.stripGeneration,
+        scene: c.sceneTemplate,
+        sourceBytes: c.workerSource,
+        contentKey: c.contentKey,
+        entryKey: entry.entryKey,
+        frameIndex: frameIndex,
+        startFrame: c.startFrame,
+        frameStep: effectiveStep,
+        width: pw,
+        height: ph,
+        totalFrames: entry.sourceFrames,
+        poster: entry.poster,
+        surfaceHandle: entry.surfaceHandle,
+      );
+    } catch (error) {
+      entry.surfaceInFlight = false;
+      entry.surfaceInFlightIsPrewarm = false;
+      onStripError(entry, error);
+    }
+  }
+
+  void _onSurfaceReady(
+    _RasterEntry entry,
+    int dispatchedGen, {
+    required int frameIndex,
+    required bool presented,
+    required int vectorCount,
+    required int compressedCount,
+    required int renderMicros,
+  }) {
+    final wasPrewarm = entry.surfaceInFlightIsPrewarm;
+    entry.surfaceInFlight = false;
+    entry.surfaceInFlightIsPrewarm = false;
+    if (fastlottieTelemetryEnabled) {
+      cache._workerRenderMicros += renderMicros;
+    }
+    if (vectorCount > 0) cache._vectorRasterizedFrames += vectorCount;
+    if (compressedCount > 0) cache._compressedCacheHits += compressedCount;
+    if (presented) cache._surfacePresents++;
+
+    if (_disposed || entry.retired || entry.users.isEmpty) {
+      entry.pendingSurfaceFrame = -1;
+      return;
+    }
+    if (wasPrewarm) {
+      entry.surfacePrewarmed = true;
+    } else if (!entry.surfaceHasFrame) {
+      entry.surfaceCreating = false;
+      if (presented) {
+        entry.surfaceHasFrame = true;
+        _notifyUsers(entry);
+      } else {
+        disposeEntrySurface(entry, immediate: true);
+        entry.surfaceFailed = true;
+        _notifyUsers(entry);
+        return;
+      }
+    }
+    final pending = entry.pendingSurfaceFrame;
+    if (pending >= 0 && cache._enabled && entry.surfaceHandle != 0) {
+      entry.pendingSurfaceFrame = -1;
+      _requestSurfaceFrame(entry, pending);
+    }
+  }
+
+  void disposeEntrySurface(_RasterEntry entry, {bool immediate = false}) {
+    final tid = entry.textureId;
+    final handle = entry.surfaceHandle;
+    entry.textureId = null;
+    entry.surfaceHandle = 0;
+    entry.surfaceCreating = false;
+    entry.surfaceHasFrame = false;
+    entry.surfaceInFlight = false;
+    entry.surfaceInFlightIsPrewarm = false;
+    entry.pendingSurfaceFrame = -1;
+    entry.lastRequestedSurfaceFrame = -1;
+    if (entry.surfaceBytes > 0) {
+      cache._surfaceGpuBytes -= entry.surfaceBytes;
+      entry.surfaceBytes = 0;
+    }
+    if (tid != null) {
+      cache._hardwareSurfaceEntries--;
+    }
+    if (tid != null || handle != 0) {
+      _AndroidSurfaceBridge.disposeSurface(
+        tid ?? -1,
+        handle,
+        immediate: immediate || _disposed,
+      );
     }
   }
 
@@ -411,12 +726,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
       cache._bufferSwaps++;
       cache._hits++;
 
-      final displacedImg = displaced?.image;
-      if (displacedImg != null) {
-        final dBytes = displaced!.byteSize;
-        cache._bytes -= dBytes;
-        cache._enqueueDisposal(displacedImg, dBytes);
-      }
+      cache._parkOrDisposeStrip(entry, displaced);
       if (requestRaster && !entry.poster && total > back.count) {
         final nextStart = _nextStripStart(entry, back.start, back.count, total);
         _ensurePrefetch(entry, nextStart);
@@ -424,21 +734,72 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
       return (back, entry, slot);
     }
 
+    // 2.5. O(1) Resident GPU loop strip hit (zero worker decode, zero upload).
+    if (entry.residentStrips.isNotEmpty) {
+      final alignedStart =
+          entry.framesPerStrip <= 1 || entry.poster || total <= 1
+          ? index
+          : (index ~/ entry.framesPerStrip) * entry.framesPerStrip;
+      final parked = entry.residentStrips[alignedStart];
+      if (parked != null && _stripContains(parked.start, parked.count, index)) {
+        final promoted = cache._takeParkedStrip(entry, alignedStart)!;
+        final displaced = entry.rendering;
+        entry.rendering = promoted;
+        entry.desiredFrameIndex = index;
+        final slot = index - promoted.start;
+        entry.lastRenderingSlot = slot;
+        entry.hasPlayedAdvance = true;
+        cache._bufferSwaps++;
+        cache._hits++;
+        cache._residentStripHits++;
+
+        cache._parkOrDisposeStrip(entry, displaced);
+        if (requestRaster && !entry.poster && total > promoted.count) {
+          final nextStart = _nextStripStart(
+            entry,
+            promoted.start,
+            promoted.count,
+            total,
+          );
+          _ensurePrefetch(entry, nextStart);
+        }
+        return (promoted, entry, slot);
+      }
+    }
+
     // 3. Miss on exact index (seek, startup, or worker still in flight).
     cache._misses++;
     if (front != null && !_stripContains(front.start, front.count, index)) {
       entry.hasPlayedAdvance = true;
     }
+
+    // Multi-user intra-frame thrash guard: if multiple caller-driven players
+    // share one entry at conflicting phases within the same display frame, do
+    // not let the second player cancel the first player's in-flight strip or
+    // discard lookahead.
+    if (requestRaster && entry.users.length > 1) {
+      final frameStamp = _currentMissGuardStamp();
+      if (entry.lastMissFrameStamp == frameStamp &&
+          !identical(entry.lastMissPlayer, player) &&
+          (entry.inFlightStripStart >= 0 || entry.queuedForRaster)) {
+        if (front != null && front.count > 0) {
+          final fallbackSlot = entry.lastRenderingSlot.clamp(
+            0,
+            front.count - 1,
+          );
+          return (front, entry, fallbackSlot);
+        }
+        return (null, null, 0);
+      }
+      entry.lastMissFrameStamp = frameStamp;
+      entry.lastMissPlayer = player;
+    }
+
     if (requestRaster &&
         back != null &&
         !_stripContains(back.start, back.count, index)) {
       entry.background = null;
-      final staleImg = back.image;
-      if (staleImg != null) {
-        final sBytes = back.byteSize;
-        cache._bytes -= sBytes;
-        cache._enqueueDisposal(staleImg, sBytes);
-      }
+      cache._parkOrDisposeStrip(entry, back);
     }
 
     entry.desiredFrameIndex = index;
@@ -463,6 +824,11 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
         entry.retired ||
         entry.rasterError != null ||
         entry.users.isEmpty) {
+      return;
+    }
+    final resident = entry.residentStrips[nextStart];
+    if (resident != null &&
+        _stripContains(resident.start, resident.count, nextStart)) {
       return;
     }
     final back = entry.background;
@@ -561,15 +927,22 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
   int _shardForStrip(_RasterEntry entry, int stripStart) {
     final baseShard = _workerShard(entry);
     final workers = workerPool.workerCount;
-    // Fan out strips of a single/dual hero animation across idle worker shards
-    // when disk caching is inactive (avoids multi-isolate writes to one .flcache).
+    // Fan out strips of a single/dual large hero animation across idle worker
+    // shards when disk caching is inactive so high-resolution frames (~512px+)
+    // utilize both parallel CPU rendering and the combined compressed RAM pool
+    // across all workers. Small stickers stay on one shard to avoid duplicating
+    // scenes/workspaces across isolates.
+    final frameBytes =
+        entry.key.$2.width.toInt() * entry.key.$2.height.toInt() * 4;
     if (!kIsWeb &&
         workers > 1 &&
         workerPool.diskCacheDirectory == null &&
         cache._entries.length <= 2 &&
-        entry.framesPerStrip > 1 &&
+        frameBytes >= 512 * 1024 &&
         entry.totalFrames > entry.framesPerStrip) {
-      return (baseShard + (stripStart ~/ entry.framesPerStrip)) % workers;
+      final fanout = math.min(2, workers);
+      final stripOrdinal = stripStart ~/ math.max(1, entry.framesPerStrip);
+      return (baseShard + (stripOrdinal % fanout)) % workers;
     }
     return baseShard;
   }
@@ -807,6 +1180,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
 
   @override
   void onWorkerInterrupted(_RasterEntry entry, Object error) {
+    entry.surfaceInFlight = false;
     if (entry.retriedWorkerFailure) {
       onStripError(entry, error);
       return;
@@ -833,6 +1207,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
     final active = !_disposed && !entry.retired;
     if (active) {
       entry.rasterError = error;
+      disposeEntrySurface(entry);
       cache._releaseFailedEntryResources(entry);
     }
     _finishJob(entry, scheduleFollowup: false);
@@ -938,6 +1313,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
       cropH: cropH,
       uniqueCount: uniqueCount,
       slotMap: slotMap,
+      owner: entry,
     );
 
     if (isEmptyFront || wantedNow) {
@@ -955,12 +1331,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
       cache._renderedFrames += stripCount;
       if (displaced != null) {
         cache._bufferSwaps++;
-        final displacedImg = displaced.image;
-        if (displacedImg != null) {
-          final dBytes = displaced.byteSize;
-          cache._bytes -= dBytes;
-          cache._enqueueDisposal(displacedImg, dBytes);
-        }
+        cache._parkOrDisposeStrip(entry, displaced);
       }
       _notifyUsers(entry);
 
@@ -970,8 +1341,9 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
           entry.pendingStripStart < 0) {
         final nextStart = _nextStripStart(entry, stripStart, stripCount, total);
         final back = entry.background;
-        if (back == null ||
-            !_stripContains(back.start, back.count, nextStart)) {
+        if (!entry.residentStrips.containsKey(nextStart) &&
+            (back == null ||
+                !_stripContains(back.start, back.count, nextStart))) {
           entry.pendingStripStart = nextStart;
           entry.pendingStripCount = _stripCountFor(entry, nextStart, total);
         }
@@ -981,12 +1353,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
       entry.background = nextStrip;
       cache._bytes += imgBytes;
       cache._renderedFrames += stripCount;
-      final oldBackImg = oldBack?.image;
-      if (oldBackImg != null) {
-        final oBytes = oldBack!.byteSize;
-        cache._bytes -= oBytes;
-        cache._enqueueDisposal(oldBackImg, oBytes);
-      }
+      cache._parkOrDisposeStrip(entry, oldBack);
     } else if (!_stripContains(
           front.start,
           front.count,
@@ -1001,12 +1368,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
       cache._renderedFrames += stripCount;
       if (displaced != null) {
         cache._bufferSwaps++;
-        final displacedImg = displaced.image;
-        if (displacedImg != null) {
-          final dBytes = displaced.byteSize;
-          cache._bytes -= dBytes;
-          cache._enqueueDisposal(displacedImg, dBytes);
-        }
+        cache._parkOrDisposeStrip(entry, displaced);
       }
       _notifyUsers(entry);
     } else {
@@ -1067,6 +1429,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
               nextPending,
               nextPendingCount,
             )) &&
+        !entry.residentStrips.containsKey(nextPending) &&
         !(back != null &&
             _stripContains(back.start, back.count, nextPending))) {
       final resolvedCount = nextPendingCount > 0
@@ -1144,6 +1507,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
         if (idx < 0 ||
             (front != null &&
                 _coversStrip(front.start, front.count, idx, count)) ||
+            entry.residentStrips.containsKey(idx) ||
             (back != null && _stripContains(back.start, back.count, idx))) {
           continue;
         }
