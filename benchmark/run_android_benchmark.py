@@ -255,23 +255,23 @@ def format_android_report(data: dict) -> str:
     core_fx = [f for f, cat, _ in FIXTURES if cat != "Telegram TGS" and f != "features"]
 
     lines = []
-    lines.append("# Báo cáo Benchmark Software Renderer trên Android (Pixel 7a): 6 Engines\n")
-    lines.append("## 1. Thiết bị & Giao thức công bằng (Fairness Protocol)\n")
-    lines.append(f"- **Thiết bị:** {dev['model']} (`{dev['device']}`, SoC `{dev['soc']}`, Android {dev['android_release']}, `{dev['abi']}`, {dev['ram_gb']} GB RAM)")
+    lines.append("# Android (Pixel 7a) Software Renderer Benchmark Report: 6 Engines\n")
+    lines.append("## 1. Device & Fairness Protocol\n")
+    lines.append(f"- **Device:** {dev['model']} (`{dev['device']}`, SoC `{dev['soc']}`, Android {dev['android_release']}, `{dev['abi']}`, {dev['ram_gb']} GB RAM)")
     lines.append(f"- **CPU Topology:** `{', '.join(dev['cpu_max_khz'])}`")
-    lines.append(f"- **CPU Pinning (1T):** Tất cả benchmark đơn luồng đều được ghim cứng vào cùng 1 nhân lớn Cortex-X1 (`cpu{PIN_CPU}` @ 2.85 GHz) bằng `taskset -c {PIN_CPU}` / `sched_setaffinity(0, ...)` (xác nhận `actual_cpu == {PIN_CPU}`).")
-    lines.append("- **ART AOT:** Các thư viện Android Kotlin/Java (`lottie-android`, `dotlottie-android`) được biên dịch AOT trước khi đo bằng `cmd package compile -m speed -f` để loại bỏ chi phí JIT.")
-    lines.append("- **Các engine đo:**")
+    lines.append(f"- **CPU Pinning (1T):** All single-threaded benchmarks are pinned to the same Cortex-X1 big core (`cpu{PIN_CPU}` @ 2.85 GHz) via `taskset -c {PIN_CPU}` / `sched_setaffinity(0, ...)` (verified `actual_cpu == {PIN_CPU}`).")
+    lines.append("- **ART AOT:** Android Kotlin/Java libraries (`lottie-android`, `dotlottie-android`) are AOT-compiled before benchmarking via `cmd package compile -m speed -f` to eliminate JIT overhead.")
+    lines.append("- **Engines measured:**")
     lines.append(f"  - `fastlottie`: Flutter `--release` AOT (`{runs['fastlottie_ffi_1t'].get('dart_version', '').splitlines()[0]}`) + `libfastvector_simd.so` (`-O3`, NEON)")
     lines.append(f"  - `ThorVG 1.2`: upstream commit `{data['builds']['thorvg']['git']['commit']}`, NDK Clang `-O3`, NEON SIMD, `EngineOption::None`")
     lines.append(f"  - `rlottie (TG)`: `desktop-app/rlottie` commit `{data['builds']['rlottie_telegram']['git']['commit']}`, NDK Clang `-O3`, `LOTTIE_THREAD=OFF`, `LOTTIE_CACHE=OFF`")
     lines.append(f"  - `tlottie (Rust)`: `dkaraush/tlottie` v1.0.7 commit `{data['builds']['tlottie']['git']['commit']}`, `opt-level=3`, `lto=fat`, NEON SIMD")
-    lines.append("  - `lottie-android 6.7.1`: Airbnb official Android library (`com.airbnb.android:lottie:6.7.1`), vẽ trực tiếp lên `Canvas(Bitmap.ARGB_8888)` (Skia CPU, `RenderMode.HARDWARE` để tránh double-buffer), `enableMergePathsForKitKatAndAbove(true)`")
-    lines.append("  - `dotlottie-android 0.18.1`: LottieFiles official Android library (`com.github.LottieFiles:dotlottie-android:0.18.1`), `DotLottiePlayer` zero-copy `setSwTarget` trên `Bitmap` (1T `threads=0` và cấu hình mặc định)")
-    lines.append(f"- **Giao thức:** 16 fixtures (6 Core JSON + 10 Telegram TGS), {SAMPLE_FRAMES} frame/animation, {WARMUP} warmup + {ROUNDS} rounds, 3 độ phân giải `128×128`, `256×256`, `512×512`, cooldown nhiệt giữa mỗi engine.\n")
+    lines.append("  - `lottie-android 6.7.1`: Airbnb official Android library (`com.airbnb.android:lottie:6.7.1`), drawing directly onto `Canvas(Bitmap.ARGB_8888)` (Skia CPU, `RenderMode.HARDWARE` to avoid double-buffering), `enableMergePathsForKitKatAndAbove(true)`")
+    lines.append("  - `dotlottie-android 0.18.1`: LottieFiles official Android library (`com.github.LottieFiles:dotlottie-android:0.18.1`), `DotLottiePlayer` zero-copy `setSwTarget` on `Bitmap` (1T `threads=0` and default configuration)")
+    lines.append(f"- **Protocol:** 16 fixtures (6 Core JSON + 10 Telegram TGS), {SAMPLE_FRAMES} frames/animation, {WARMUP} warmup + {ROUNDS} rounds, 3 resolutions `128×128`, `256×256`, `512×512`, thermal cooldown between engines.\n")
 
     # Summary tables
-    lines.append("## 2. Tóm tắt điều hành (Geomean Median µs/frame — nhỏ hơn là nhanh hơn)\n")
+    lines.append("## 2. Executive Summary (Geomean Median µs/frame — lower is faster)\n")
     cols_summary = [
         ("fastlottie_ffi_retained", "`FL Retained` *(opt-in)*"),
         ("fastlottie_ffi_1t_notemporal", "`FL FFI 1T` *(strict)*"),
@@ -284,13 +284,13 @@ def format_android_report(data: dict) -> str:
     avail_cols = [(k, lbl) for k, lbl in cols_summary if k in runs]
 
     for title, subset in [
-        ("Nhóm 10 Telegram TGS chuẩn (42–64KB — hoàn toàn động)", tg_fx),
-        ("Nhóm 15/16 fixture động (loại trừ `features` tĩnh)", no_feat_fx),
-        ("Toàn bộ 16/16 fixture (strict `--temporal-tiles=0` cho FL)", all_fx),
-        ("Nhóm 5 Core JSON động (UI, Android Wave, Many Shapes, Morph)", core_fx),
+        ("10 Standard Telegram TGS Stickers (42–64KB — fully animated)", tg_fx),
+        ("15/16 Dynamic Fixtures (excluding static `features`)", no_feat_fx),
+        ("All 16/16 Fixtures (strict `--temporal-tiles=0` for FL)", all_fx),
+        ("5 Dynamic Core JSON Fixtures (UI, Android Wave, Many Shapes, Morph)", core_fx),
     ]:
         lines.append(f"### {title}\n")
-        lines.append("| Kích thước | " + " | ".join(lbl for _, lbl in avail_cols) + " |")
+        lines.append("| Size | " + " | ".join(lbl for _, lbl in avail_cols) + " |")
         lines.append("| :--- | " + " | ".join("---:" for _ in avail_cols) + " |")
         for sz in SIZES:
             k = f"{sz}x{sz}"
@@ -302,7 +302,7 @@ def format_android_report(data: dict) -> str:
         lines.append("")
 
     # Speedup summary vs each competitor (using strict FL FFI 1T on 10 TGS and 15 animated)
-    lines.append("### Hệ số tăng tốc của `fastlottie` FFI 1T Uncached *(strict)* so với các đối thủ\n")
+    lines.append("### Speedup of `fastlottie` FFI 1T Uncached *(strict)* vs Competitors\n")
     competitors = [
         ("tlottie_1t", "vs `tlottie` (Rust)"),
         ("thorvg_1t", "vs `ThorVG 1T`"),
@@ -311,7 +311,7 @@ def format_android_report(data: dict) -> str:
         ("lottie_android_1t", "vs `lottie-android`"),
     ]
     avail_comp = [(k, lbl) for k, lbl in competitors if k in runs]
-    lines.append("| Tập fixture | Kích thước | " + " | ".join(lbl for _, lbl in avail_comp) + " |")
+    lines.append("| Fixture Set | Size | " + " | ".join(lbl for _, lbl in avail_comp) + " |")
     lines.append("| :--- | :--- | " + " | ".join("---:" for _ in avail_comp) + " |")
     for sub_name, subset in [("10 Telegram TGS", tg_fx), ("16/16 Fixtures", all_fx)]:
         for sz in SIZES:
@@ -341,7 +341,7 @@ def format_android_report(data: dict) -> str:
     avail_modes = [(k, lbl) for k, lbl in all_modes if k in runs]
     for sz in SIZES:
         k = f"{sz}x{sz}"
-        lines.append(f"## 3.{SIZES.index(sz)+1}. Chi tiết tất cả chế độ — `{k}` (Median µs/frame)\n")
+        lines.append(f"## 3.{SIZES.index(sz)+1}. All Modes Detailed — `{k}` (Median µs/frame)\n")
         lines.append("| Fixture | " + " | ".join(lbl for _, lbl in avail_modes) + " |")
         lines.append("| :--- | " + " | ".join("---:" for _ in avail_modes) + " |")
         for name, _, _ in FIXTURES:
@@ -355,11 +355,11 @@ def format_android_report(data: dict) -> str:
             f"**{geomean([runs[rk]['fixtures'][f]['sizes'][k]['median_us'] for f in tg_fx]):.1f}**"
             for rk, _ in avail_modes
         ]
-        lines.append("| **Geomean (15 động)** | " + " | ".join(g15) + " |")
+        lines.append("| **Geomean (15 dynamic)** | " + " | ".join(g15) + " |")
         lines.append("| **Geomean (10 TGS)** | " + " | ".join(gtg) + " |\n")
 
     # Load / Parse / Compile
-    lines.append("## 4. Thời gian Load / Parse / Compile từ JSON trong RAM (Median µs)\n")
+    lines.append("## 4. Load / Parse / Compile Time from JSON in RAM (Median µs)\n")
     load_cols = [
         ("fastlottie_ffi_1t", "load_median_us", "`FL Total`"),
         ("fastlottie_ffi_1t", "compile_only_median_us", "`FL Compile`"),
@@ -382,7 +382,7 @@ def format_android_report(data: dict) -> str:
     lines.append("| **Geomean (16)** | " + " | ".join(gload) + " |\n")
 
     # Visual Parity
-    lines.append("## 5. Kiểm chứng độ chính xác hình ảnh (Visual Parity @ 256×256, PSNR dB / MAE)\n")
+    lines.append("## 5. Visual Parity Verification (@ 256×256, PSNR dB / MAE)\n")
     parity_pairs = [
         ("fastlottie_vs_thorvg", "FL vs ThorVG"),
         ("fastlottie_vs_tlottie", "FL vs tlottie"),
@@ -405,7 +405,7 @@ def format_android_report(data: dict) -> str:
     lines.append("")
 
     # Thermal & Affinity log
-    lines.append("## 6. Nhật ký CPU Affinity & Nhiệt độ thiết bị (Verification Log)\n")
+    lines.append("## 6. CPU Affinity & Device Temperature Log (Verification Log)\n")
     lines.append("| Run | Actual CPU | Peak RSS (MiB) | Thermal Status | Battery Temp (°C) |")
     lines.append("| :--- | ---: | ---: | ---: | ---: |")
     for rk, rdata in runs.items():

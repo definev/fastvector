@@ -338,28 +338,28 @@ def run_one(
 def format_report(full: dict, engines: list[tuple[str, str]], scenarios: list[tuple[str, str]]) -> str:
     results = full["results"]
     lines: list[str] = []
-    lines.append("# Báo cáo Stress Test Hiển thị End-to-End trên Màn hình iPhone 16 (60 Hz, A18)\n")
-    lines.append("## 1. Môi trường & Giao thức đo\n")
-    lines.append(f"- **Thiết bị:** {full['device']}")
-    lines.append(f"- **Thời điểm đo:** {full['timestamp']}")
-    lines.append("- **4 cấu hình On-Screen (Release AOT):**")
+    lines.append("# End-to-End On-Screen Display Stress Test Report — iPhone 16 (60 Hz, A18)\n")
+    lines.append("## 1. Environment & Measurement Protocol\n")
+    lines.append(f"- **Device:** {full['device']}")
+    lines.append(f"- **Timestamp:** {full['timestamp']}")
+    lines.append("- **4 On-Screen Configurations (Release AOT):**")
     lines.append("  1. `FastLottie Raster`: Flutter `--release` (Impeller/Metal) · `FastLottieRenderMode.raster()`")
     lines.append("  2. `FastLottie Vector (GPU)`: Flutter `--release` (Impeller/Metal) · `FastLottieRenderMode.vector()`")
     lines.append("  3. `dotlottie-ios 0.18.0`: Native iOS Release (Swift `-O -wholemodule`) · `DotLottieAnimation.view()` (ThorVG)")
     lines.append("  4. `lottie-ios 4.6.1`: Native iOS Release (Swift `-O -wholemodule`) · `LottieAnimationView` (`renderingEngine: .automatic`)")
-    lines.append(f"- **Cửa sổ đo:** {full['warmup_sec']}s warmup + {full['measure_sec']}s steady-state (~600 frames @ 60 Hz, budget `16.67 ms`).")
-    lines.append("- **Chỉ số đo đồng bộ (giống hệt nhau trên cả 2 app):**")
-    lines.append("  - **RAM (`phys_footprint`):** `task_info(TASK_VM_INFO).phys_footprint` — đúng chỉ số Xcode Memory Gauge & iOS Jetsam (bao gồm dirty heap, compressed, `IOSurface` và Metal GPU buffer do tiến trình sở hữu).")
-    lines.append("  - **CPU%:** `task_info(MACH_TASK_BASIC_INFO + TASK_THREAD_TIMES_INFO)` — tổng user+system mọi thread (`100%` = 1 nhân đầy).")
-    lines.append("  - **FPS / Frame timing:** Flutter dùng `FrameTiming` (`UI`, `Raster`, `Total` + `rasterFinish` delta); Native iOS dùng `CADisplayLink` (`.common` mode) cho delivered FPS & vsync gap `> 25 ms`, và `CFRunLoopObserver` cho main-thread busy time (`UI p50/p95`). Lưu ý `lottie-ios` ở chế độ `CoreAnimation` đẩy một phần render/VRAM sang `backboardd`.\n")
+    lines.append(f"- **Measurement window:** {full['warmup_sec']}s warmup + {full['measure_sec']}s steady-state (~600 frames @ 60 Hz, budget `16.67 ms`).")
+    lines.append("- **Synchronized metrics (identical in both apps):**")
+    lines.append("  - **RAM (`phys_footprint`):** `task_info(TASK_VM_INFO).phys_footprint` — matches Xcode Memory Gauge & iOS Jetsam (includes dirty heap, compressed memory, `IOSurface`, and process-owned Metal GPU buffers).")
+    lines.append("  - **CPU%:** `task_info(MACH_TASK_BASIC_INFO + TASK_THREAD_TIMES_INFO)` — total user + system time across all threads (`100%` = 1 full core).")
+    lines.append("  - **FPS / Frame timing:** Flutter uses `FrameTiming` (`UI`, `Raster`, `Total` + `rasterFinish` delta); native iOS uses `CADisplayLink` (`.common` mode) for delivered FPS & vsync gaps `> 25 ms`, and `CFRunLoopObserver` for main-thread busy time (`UI p50/p95`). Note that `lottie-ios` in `CoreAnimation` mode offloads part of rendering/VRAM to `backboardd`.\n")
 
-    lines.append("## 2. Tổng hợp theo từng Usecase Stress Test\n")
+    lines.append("## 2. Results by Stress Scenario\n")
     for sc_id, sc_title in scenarios:
         if sc_id not in results:
             continue
         lines.append(f"### {sc_id} — {sc_title}\n")
         if sc_id == "S5":
-            lines.append("| Cấu hình | Load/Parse 16 file (ms) | Cold TTFF (ms) | phys_footprint (MiB) | Internal / Compressed (MiB) | Ghi chú |")
+            lines.append("| Configuration | Load/Parse 16 files (ms) | Cold TTFF (ms) | phys_footprint (MiB) | Internal / Compressed (MiB) | Notes |")
             lines.append("| :--- | ---: | ---: | ---: | ---: | :--- |")
             for ek, elabel in engines:
                 if ek not in results[sc_id]:
@@ -372,7 +372,7 @@ def format_report(full: dict, engines: list[tuple[str, str]], scenarios: list[tu
                 elif ek == "lottie_ios":
                     note = f"CA={r.get('lottie_core_animation_views', 0)}, MT={r.get('lottie_main_thread_views', 0)}"
                 elif ek == "dotlottie_ios":
-                    note = "Đọc JSON; DotLottie init lazy khi mount view"
+                    note = "Reads JSON only; DotLottie initializes lazily on view mount"
                 lines.append(
                     f"| **{elabel}** | **{r['load_ms']:.1f}** | {r['ttff_ms']:.1f} | "
                     f"**{os_m['phys_footprint_mib']:.1f}** | "
@@ -381,7 +381,7 @@ def format_report(full: dict, engines: list[tuple[str, str]], scenarios: list[tu
             lines.append("")
         else:
             lines.append(
-                "| Cấu hình | **FPS thực tế** | **UI p50 / p95 (ms)** | **Raster p95 (ms)** | "
+                "| Configuration | **Delivered FPS** | **UI p50 / p95 (ms)** | **Raster p95 (ms)** | "
                 "**Total p50 / p95 (ms)** | **Jank (%)** | **CPU% (all)** | **Footprint end / peak (MiB)** | Thermal |"
             )
             lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |")

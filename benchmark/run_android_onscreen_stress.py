@@ -327,30 +327,30 @@ def run_one(engine_key: str, scenario: str, clk_tck: int) -> dict:
 def format_report(full: dict) -> str:
     results = full["results"]
     lines = []
-    lines.append("# Báo cáo Stress Test Hiển thị End-to-End trên Màn hình Pixel 7a (90 Hz)\n")
-    lines.append("## 1. Môi trường & Giao thức đo\n")
-    lines.append(f"- **Thiết bị:** Google Pixel 7a (Tensor G2 `GS201`, Android 17, `arm64-v8a`, màn hình **90 Hz** = ngân sách **11.11 ms/frame**, DPR `2.444`).")
-    lines.append(f"- **Thời điểm đo:** {full['timestamp']}")
-    lines.append("- **4 cấu hình On-Screen (`--release` AOT, ART `-m speed` cho Android native):**")
+    lines.append("# End-to-End On-Screen Display Stress Test Report — Pixel 7a (90 Hz)\n")
+    lines.append("## 1. Environment & Measurement Protocol\n")
+    lines.append(f"- **Device:** Google Pixel 7a (Tensor G2 `GS201`, Android 17, `arm64-v8a`, **90 Hz** display = **11.11 ms/frame** budget, DPR `2.444`).")
+    lines.append(f"- **Timestamp:** {full['timestamp']}")
+    lines.append("- **4 On-Screen Configurations (`--release` AOT, ART `-m speed` for native Android):**")
     lines.append("  1. `FastLottie Raster (default)`: Flutter `--release` (Impeller/Vulkan) · `FastLottieRenderMode.raster()` (off-UI C/NEON + shared `FastLottieRasterCache`)")
     lines.append("  2. `FastLottie Vector (GPU)`: Flutter `--release` (Impeller/Vulkan) · `FastLottieRenderMode.vector()` (GPU Impeller + `FastLottiePictureCache`)")
-    lines.append("  3. `dotlottie-android 0.18.1`: Native Android Release · `DotLottieDrawable` trên `ImageView` (C++/Rust ThorVG + Bitmap upload HWUI)")
+    lines.append("  3. `dotlottie-android 0.18.1`: Native Android Release · `DotLottieDrawable` on `ImageView` (C++/Rust ThorVG + Bitmap upload HWUI)")
     lines.append("  4. `lottie-android 6.7.1 HW`: Native Android Release · `LottieAnimationView` (`RenderMode.HARDWARE`, Kotlin + Android HWUI GPU)")
-    lines.append(f"- **Cửa sổ đo:** {WARMUP_SEC}s warmup + {MEASURE_SEC}s steady-state (~900 frames @ 90 Hz), cooldown về `Thermal Status = 0` giữa mỗi lượt.")
-    lines.append("- **Chỉ số đo đồng bộ tầng OS & Framework:** SurfaceFlinger delivered FPS & present gaps (`> 16.67 ms`), end-to-end FrameTiming / FrameMetrics (`UI`, `Raster/GPU`, `Total p50/p95`), tổng CPU% toàn tiến trình (`/proc/<pid>/stat`, 100% = 1 nhân đầy), Total PSS & Graphics RAM (`dumpsys meminfo`), và Cold TTFF.\n")
+    lines.append(f"- **Measurement window:** {WARMUP_SEC}s warmup + {MEASURE_SEC}s steady-state (~900 frames @ 90 Hz), cooled down to `Thermal Status = 0` between runs.")
+    lines.append("- **Synchronized OS & framework metrics:** SurfaceFlinger delivered FPS & present gaps (`> 16.67 ms`), end-to-end FrameTiming / FrameMetrics (`UI`, `Raster/GPU`, `Total p50/p95`), total process CPU% (`/proc/<pid>/stat`, 100% = 1 full core), Total PSS & Graphics RAM (`dumpsys meminfo`), and Cold TTFF.\n")
 
-    lines.append("## 2. Tổng hợp theo từng Usecase Stress Test\n")
+    lines.append("## 2. Results by Stress Scenario\n")
 
     for sc_id, sc_title in SCENARIOS:
         lines.append(f"### {sc_id} — {sc_title}\n")
         if sc_id == "S5":
-            lines.append("| Cấu hình | Load/Parse 16 file (ms) | Cold TTFF đo được (ms) | Total PSS (MiB) | Graphics (MiB) | Ghi chú đo TTFF |")
+            lines.append("| Configuration | Load/Parse 16 files (ms) | Cold TTFF (ms) | Total PSS (MiB) | Graphics (MiB) | TTFF Notes |")
             lines.append("| :--- | ---: | ---: | ---: | ---: | :--- |")
             notes_s5 = {
-                "fastlottie_raster": "Compile song song 4 worker + mount 16 widget + GPU raster frame đầu tiên",
-                "fastlottie_vector": "Compile & chuẩn bị scene song song 4 worker + mount 16 widget + Impeller frame đầu",
-                "dotlottie_android": "Load chỉ đọc JSON string; `DotLottieDrawable` parse/init lazy trên UI thread sau frame đầu",
-                "lottie_android": "Parse 16 `LottieComposition` song song (103ms) + mount & vẽ frame đầu (270ms)",
+                "fastlottie_raster": "Parallel compile on 4 workers + mount 16 widgets + first GPU raster frame",
+                "fastlottie_vector": "Parallel compile & scene prep on 4 workers + mount 16 widgets + first Impeller frame",
+                "dotlottie_android": "Load reads JSON strings only; `DotLottieDrawable` parses/inits lazily on UI thread after first frame",
+                "lottie_android": "Parallel parse of 16 `LottieComposition`s (103ms) + mount & first frame draw (270ms)",
             }
             for ek, elabel in ENGINES:
                 r = results[sc_id][ek]
@@ -362,7 +362,7 @@ def format_report(full: dict) -> str:
             lines.append("")
         else:
             lines.append(
-                "| Cấu hình | **FPS thực tế** | **Frame Total p50 / p95 (ms)** | "
+                "| Configuration | **Delivered FPS** | **Frame Total p50 / p95 (ms)** | "
                 "UI p95 (ms) | Raster p95 (ms) | **Jank >11.1ms (%)** | **CPU% (all threads)** | **Total PSS (MiB)** | Graphics (MiB) |"
             )
             lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
@@ -383,8 +383,8 @@ def format_report(full: dict) -> str:
             lines.append("")
 
     # Compact executive matrix
-    lines.append("## 3. Bảng so sánh nhanh: FPS / Frame p95 (ms) / CPU% / PSS (MiB)\n")
-    lines.append("| Kịch bản | `FastLottie Raster` | `FastLottie Vector` | `dotlottie-android 0.18.1` | `lottie-android 6.7.1` |")
+    lines.append("## 3. Quick Comparison: FPS / Frame p95 (ms) / CPU% / PSS (MiB)\n")
+    lines.append("| Scenario | `FastLottie Raster` | `FastLottie Vector` | `dotlottie-android 0.18.1` | `lottie-android 6.7.1` |")
     lines.append("| :--- | :--- | :--- | :--- | :--- |")
     for sc_id, sc_title in SCENARIOS:
         cells = []
@@ -401,7 +401,7 @@ def format_report(full: dict) -> str:
                 )
         lines.append(f"| **{sc_id}** {sc_title.split('(')[0].strip()} | " + " | ".join(cells) + " |")
     lines.append("")
-    lines.append("> **Chú thích FPS:** *(SF)* đo từ `dumpsys SurfaceFlinger --latency`; *(FT)* đo từ số lượng `FrameTiming` thực tế Flutter hoàn tất trong cửa sổ 10.0s (tối đa 90.0 FPS). Tất cả 20 lượt đo đều bắt đầu ở `Thermal Status = 0` (`34.4–36.0 °C`).\n")
+    lines.append("> **FPS Note:** *(SF)* is measured from `dumpsys SurfaceFlinger --latency`; *(FT)* is computed from actual Flutter `FrameTiming` completions inside the 10.0s window (capped at 90.0 FPS). All 20 runs started at `Thermal Status = 0` (`34.4–36.0 °C`).\n")
 
     return "\n".join(lines)
 

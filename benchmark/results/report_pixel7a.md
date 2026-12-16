@@ -1,57 +1,57 @@
-# Báo cáo Benchmark Software Renderer trên Android (Pixel 7a): 6 Engines
+# Android (Pixel 7a) Software Renderer Benchmark Report: 6 Engines
 
-## 1. Thiết bị & Giao thức công bằng (Fairness Protocol)
+## 1. Device & Fairness Protocol
 
-- **Thiết bị:** Google Pixel 7a (`lynx`, SoC `GS201`, Android 17, `arm64-v8a`, 7.3 GB RAM)
+- **Device:** Google Pixel 7a (`lynx`, SoC `GS201`, Android 17, `arm64-v8a`, 7.3 GB RAM)
 - **CPU Topology:** `cpu0:1803000, cpu1:1803000, cpu2:1803000, cpu3:1803000, cpu4:2348000, cpu5:2348000, cpu6:2850000, cpu7:2850000`
-- **CPU Pinning (1T):** Tất cả benchmark đơn luồng đều được ghim cứng vào cùng 1 nhân lớn Cortex-X1 (`cpu6` @ 2.85 GHz) bằng `taskset -c 6` / `sched_setaffinity(0, ...)` (xác nhận `actual_cpu == 6`).
-- **ART AOT:** Các thư viện Android Kotlin/Java (`lottie-android`, `dotlottie-android`) được biên dịch AOT trước khi đo bằng `cmd package compile -m speed -f` để loại bỏ chi phí JIT.
-- **Các engine đo:**
+- **CPU Pinning (1T):** All single-threaded benchmarks are pinned to the same Cortex-X1 big core (`cpu6` @ 2.85 GHz) via `taskset -c 6` / `sched_setaffinity(0, ...)` (verified `actual_cpu == 6`).
+- **ART AOT:** Android Kotlin/Java libraries (`lottie-android`, `dotlottie-android`) are AOT-compiled before benchmarking via `cmd package compile -m speed -f` to eliminate JIT overhead.
+- **Engines measured:**
   - `fastlottie`: Flutter `--release` AOT (`3.15.0-256.0.dev (dev) (Mon Dec 14 16:09:18 2026 -0800) on "android_arm64"`) + `libfastvector_simd.so` (`-O3`, NEON)
   - `ThorVG 1.2`: upstream commit `036cc46`, NDK Clang `-O3`, NEON SIMD, `EngineOption::None`
   - `rlottie (TG)`: `desktop-app/rlottie` commit `cbfdcdd`, NDK Clang `-O3`, `LOTTIE_THREAD=OFF`, `LOTTIE_CACHE=OFF`
   - `tlottie (Rust)`: `dkaraush/tlottie` v1.0.7 commit `b648861`, `opt-level=3`, `lto=fat`, NEON SIMD
-  - `lottie-android 6.7.1`: Airbnb official Android library (`com.airbnb.android:lottie:6.7.1`), vẽ trực tiếp lên `Canvas(Bitmap.ARGB_8888)` (Skia CPU, `RenderMode.HARDWARE` để tránh double-buffer), `enableMergePathsForKitKatAndAbove(true)`
-  - `dotlottie-android 0.18.1`: LottieFiles official Android library (`com.github.LottieFiles:dotlottie-android:0.18.1`), `DotLottiePlayer` zero-copy `setSwTarget` trên `Bitmap` (1T `threads=0` và cấu hình mặc định)
-- **Giao thức:** 16 fixtures (6 Core JSON + 10 Telegram TGS), 24 frame/animation, 3 warmup + 15 rounds, 3 độ phân giải `128×128`, `256×256`, `512×512`, cooldown nhiệt giữa mỗi engine.
+  - `lottie-android 6.7.1`: Airbnb official Android library (`com.airbnb.android:lottie:6.7.1`), drawing directly onto `Canvas(Bitmap.ARGB_8888)` (Skia CPU, `RenderMode.HARDWARE` to avoid double-buffering), `enableMergePathsForKitKatAndAbove(true)`
+  - `dotlottie-android 0.18.1`: LottieFiles official Android library (`com.github.LottieFiles:dotlottie-android:0.18.1`), `DotLottiePlayer` zero-copy `setSwTarget` on `Bitmap` (1T `threads=0` and default configuration)
+- **Protocol:** 16 fixtures (6 Core JSON + 10 Telegram TGS), 24 frames/animation, 3 warmup + 15 rounds, 3 resolutions `128×128`, `256×256`, `512×512`, thermal cooldown between engines.
 
-## 2. Tóm tắt điều hành (Geomean Median µs/frame — nhỏ hơn là nhanh hơn)
+## 2. Executive Summary (Geomean Median µs/frame — lower is faster)
 
-### Nhóm 10 Telegram TGS chuẩn (42–64KB — hoàn toàn động)
+### 10 Standard Telegram TGS Stickers (42–64KB — fully animated)
 
-| Kích thước | `FL Retained` *(opt-in)* | `FL FFI 1T` *(strict)* | `tlottie` (Rust) | `ThorVG 1T` | `dotLottie` 1T | `rlottie` (TG) | `lottie-android` |
+| Size | `FL Retained` *(opt-in)* | `FL FFI 1T` *(strict)* | `tlottie` (Rust) | `ThorVG 1T` | `dotLottie` 1T | `rlottie` (TG) | `lottie-android` |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **128x128** | **122.5** | **356.2** | 318.4 | 590.5 | 678.9 | 928.2 | 999.3 |
 | **256x256** | **267.0** | **620.0** | 806.3 | 951.4 | 1198.3 | 1462.3 | 1647.3 |
 | **512x512** | **1004.0** | **1255.0** | 1822.8 | 1787.9 | 2451.2 | 2790.4 | 2852.3 |
 
-### Nhóm 15/16 fixture động (loại trừ `features` tĩnh)
+### 15/16 Dynamic Fixtures (excluding static `features`)
 
-| Kích thước | `FL Retained` *(opt-in)* | `FL FFI 1T` *(strict)* | `tlottie` (Rust) | `ThorVG 1T` | `dotLottie` 1T | `rlottie` (TG) | `lottie-android` |
+| Size | `FL Retained` *(opt-in)* | `FL FFI 1T` *(strict)* | `tlottie` (Rust) | `ThorVG 1T` | `dotLottie` 1T | `rlottie` (TG) | `lottie-android` |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **128x128** | **61.4** | **152.2** | 135.4 | 254.9 | 300.9 | 394.5 | 434.9 |
 | **256x256** | **124.4** | **256.4** | 320.7 | 422.9 | 513.2 | 603.1 | 682.5 |
 | **512x512** | **392.5** | **524.9** | 751.4 | 830.7 | 1054.0 | 1155.5 | 1164.9 |
 
-### Toàn bộ 16/16 fixture (strict `--temporal-tiles=0` cho FL)
+### All 16/16 Fixtures (strict `--temporal-tiles=0` for FL)
 
-| Kích thước | `FL Retained` *(opt-in)* | `FL FFI 1T` *(strict)* | `tlottie` (Rust) | `ThorVG 1T` | `dotLottie` 1T | `rlottie` (TG) | `lottie-android` |
+| Size | `FL Retained` *(opt-in)* | `FL FFI 1T` *(strict)* | `tlottie` (Rust) | `ThorVG 1T` | `dotLottie` 1T | `rlottie` (TG) | `lottie-android` |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **128x128** | **37.6** | **131.5** | 98.8 | 219.7 | 258.5 | 293.6 | 371.2 |
 | **256x256** | **73.1** | **220.7** | 244.8 | 368.4 | 441.0 | 461.2 | 579.4 |
 | **512x512** | **214.6** | **454.7** | 625.1 | 730.3 | 913.1 | 912.7 | 997.9 |
 
-### Nhóm 5 Core JSON động (UI, Android Wave, Many Shapes, Morph)
+### 5 Dynamic Core JSON Fixtures (UI, Android Wave, Many Shapes, Morph)
 
-| Kích thước | `FL Retained` *(opt-in)* | `FL FFI 1T` *(strict)* | `tlottie` (Rust) | `ThorVG 1T` | `dotLottie` 1T | `rlottie` (TG) | `lottie-android` |
+| Size | `FL Retained` *(opt-in)* | `FL FFI 1T` *(strict)* | `tlottie` (Rust) | `ThorVG 1T` | `dotLottie` 1T | `rlottie` (TG) | `lottie-android` |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **128x128** | **15.4** | **27.8** | 24.5 | 47.5 | 59.1 | 71.3 | 82.4 |
 | **256x256** | **27.0** | **43.9** | 50.7 | 83.6 | 94.1 | 102.6 | 117.2 |
 | **512x512** | **60.0** | **91.8** | 127.7 | 179.3 | 194.9 | 198.1 | 194.3 |
 
-### Hệ số tăng tốc của `fastlottie` FFI 1T Uncached *(strict)* so với các đối thủ
+### Speedup of `fastlottie` FFI 1T Uncached *(strict)* vs Competitors
 
-| Tập fixture | Kích thước | vs `tlottie` (Rust) | vs `ThorVG 1T` | vs `dotLottie` 1T | vs `rlottie` (TG) | vs `lottie-android` |
+| Fixture Set | Size | vs `tlottie` (Rust) | vs `ThorVG 1T` | vs `dotLottie` 1T | vs `rlottie` (TG) | vs `lottie-android` |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
 | 10 Telegram TGS | **128x128** | **0.89×** | **1.66×** | **1.91×** | **2.61×** | **2.81×** |
 | 10 Telegram TGS | **256x256** | **1.30×** | **1.53×** | **1.93×** | **2.36×** | **2.66×** |
@@ -60,7 +60,7 @@
 | 16/16 Fixtures | **256x256** | **1.11×** | **1.67×** | **2.00×** | **2.09×** | **2.62×** |
 | 16/16 Fixtures | **512x512** | **1.37×** | **1.61×** | **2.01×** | **2.01×** | **2.19×** |
 
-## 3.1. Chi tiết tất cả chế độ — `128x128` (Median µs/frame)
+## 3.1. All Modes Detailed — `128x128` (Median µs/frame)
 
 | Fixture | FL FFI 1T | FL FFI Strict | FL Retained | FL Pure Dart | tlottie 1T | ThorVG 1T | ThorVG 4T | dotLottie 1T | dotLottie Def | rlottie 1T | lottie-android |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -80,10 +80,10 @@
 | `tg_topics_2` | 219.2 | 232.6 | 81.5 | 418.8 | 189.5 | 372.9 | 1060.7 | 431.5 | 445.6 | 634.6 | 689.1 |
 | `tg_vicat_1` | 858.0 | 903.2 | 316.0 | 1782.6 | 892.3 | 1564.3 | 3132.1 | 1821.0 | 1821.0 | 2034.9 | 1906.6 |
 | `tg_vicat_2` | 851.4 | 846.1 | 332.7 | 1645.7 | 878.0 | 1312.0 | 2160.7 | 1418.2 | 1424.1 | 2250.6 | 1591.2 |
-| **Geomean (15 động)** | **149.9** | **152.2** | **61.4** | **301.6** | **135.4** | **254.9** | **833.1** | **300.9** | **284.4** | **394.5** | **434.9** |
+| **Geomean (15 dynamic)** | **149.9** | **152.2** | **61.4** | **301.6** | **135.4** | **254.9** | **833.1** | **300.9** | **284.4** | **394.5** | **434.9** |
 | **Geomean (10 TGS)** | **342.1** | **356.2** | **122.5** | **667.3** | **318.4** | **590.5** | **1403.4** | **678.9** | **666.4** | **928.2** | **999.3** |
 
-## 3.2. Chi tiết tất cả chế độ — `256x256` (Median µs/frame)
+## 3.2. All Modes Detailed — `256x256` (Median µs/frame)
 
 | Fixture | FL FFI 1T | FL FFI Strict | FL Retained | FL Pure Dart | tlottie 1T | ThorVG 1T | ThorVG 4T | dotLottie 1T | dotLottie Def | rlottie 1T | lottie-android |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -103,10 +103,10 @@
 | `tg_topics_2` | 409.7 | 424.2 | 176.1 | 798.2 | 597.1 | 644.6 | 1815.0 | 801.6 | 803.7 | 1078.2 | 1194.9 |
 | `tg_vicat_1` | 1530.8 | 1606.7 | 962.2 | 3252.5 | 1963.2 | 2735.2 | 5905.6 | 3522.0 | 3506.3 | 3235.2 | 4265.2 |
 | `tg_vicat_2` | 1323.8 | 1334.6 | 891.7 | 2543.0 | 1798.3 | 2047.7 | 4361.2 | 2309.7 | 2311.1 | 3668.2 | 3451.8 |
-| **Geomean (15 động)** | **259.8** | **256.4** | **124.4** | **509.5** | **320.7** | **422.9** | **1322.6** | **513.2** | **490.8** | **603.1** | **682.5** |
+| **Geomean (15 dynamic)** | **259.8** | **256.4** | **124.4** | **509.5** | **320.7** | **422.9** | **1322.6** | **513.2** | **490.8** | **603.1** | **682.5** |
 | **Geomean (10 TGS)** | **599.3** | **620.0** | **267.0** | **1175.1** | **806.3** | **951.4** | **2246.5** | **1198.3** | **1167.3** | **1462.3** | **1647.3** |
 
-## 3.3. Chi tiết tất cả chế độ — `512x512` (Median µs/frame)
+## 3.3. All Modes Detailed — `512x512` (Median µs/frame)
 
 | Fixture | FL FFI 1T | FL FFI Strict | FL Retained | FL Pure Dart | tlottie 1T | ThorVG 1T | ThorVG 4T | dotLottie 1T | dotLottie Def | rlottie 1T | lottie-android |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -126,10 +126,10 @@
 | `tg_topics_2` | 866.0 | 912.4 | 737.3 | 1745.6 | 1287.0 | 1335.9 | 3803.5 | 1794.2 | 1764.8 | 2115.2 | 2398.6 |
 | `tg_vicat_1` | 3649.8 | 3593.5 | 3091.0 | 7183.0 | 5295.4 | 5883.4 | 20519.6 | 8005.9 | 7958.5 | 6712.6 | 8394.7 |
 | `tg_vicat_2` | 2409.5 | 2390.2 | 2258.0 | 4497.6 | 4028.9 | 3609.2 | 7220.3 | 4614.5 | 4612.5 | 7595.7 | 5331.2 |
-| **Geomean (15 động)** | **498.7** | **524.9** | **392.5** | **1047.2** | **751.4** | **830.7** | **2507.7** | **1054.0** | **1009.0** | **1155.5** | **1164.9** |
+| **Geomean (15 dynamic)** | **498.7** | **524.9** | **392.5** | **1047.2** | **751.4** | **830.7** | **2507.7** | **1054.0** | **1009.0** | **1155.5** | **1164.9** |
 | **Geomean (10 TGS)** | **1219.8** | **1255.0** | **1004.0** | **2401.2** | **1822.8** | **1787.9** | **4802.0** | **2451.2** | **2397.4** | **2790.4** | **2852.3** |
 
-## 4. Thời gian Load / Parse / Compile từ JSON trong RAM (Median µs)
+## 4. Load / Parse / Compile Time from JSON in RAM (Median µs)
 
 | Fixture | `FL Total` | `FL Compile` | `tlottie` | `ThorVG` | `rlottie` | `dotLottie` | `lottie-android` |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -151,7 +151,7 @@
 | `tg_vicat_2` | 9965.0 | 4077.9 | 3227.2 | 4672.9 | 4070.8 | 17310.7 | 22023.7 |
 | **Geomean (16)** | **2718.3** | **1104.3** | **775.0** | **965.2** | **988.5** | **4017.9** | **5262.1** |
 
-## 5. Kiểm chứng độ chính xác hình ảnh (Visual Parity @ 256×256, PSNR dB / MAE)
+## 5. Visual Parity Verification (@ 256×256, PSNR dB / MAE)
 
 | Fixture | FL vs ThorVG | FL vs tlottie | FL vs rlottie | FL vs dotLottie | FL vs lottie-android |
 | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -172,7 +172,7 @@
 | `tg_vicat_1` | 41.50 dB / 0.650 | 42.10 dB / 0.724 | 34.98 dB / 3.462 | 41.53 dB / 0.625 | 36.36 dB / 1.221 |
 | `tg_vicat_2` | 42.43 dB / 0.424 | 42.57 dB / 0.447 | 36.76 dB / 2.059 | 42.44 dB / 0.415 | 37.46 dB / 0.800 |
 
-## 6. Nhật ký CPU Affinity & Nhiệt độ thiết bị (Verification Log)
+## 6. CPU Affinity & Device Temperature Log (Verification Log)
 
 | Run | Actual CPU | Peak RSS (MiB) | Thermal Status | Battery Temp (°C) |
 | :--- | ---: | ---: | ---: | ---: |
