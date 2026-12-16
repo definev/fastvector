@@ -34,6 +34,7 @@ migrate_working_dir/
 /packages/*/build/
 /packages/*/android/.cxx/
 /packages/*/android/.gradle/
+/packages/*/ios/*/.swiftpm/
 /packages/*/coverage/
 /coverage/
 

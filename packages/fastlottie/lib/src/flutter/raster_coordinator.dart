@@ -452,7 +452,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
     }
     final pw = entry.key.$2.width.toInt();
     final ph = entry.key.$2.height.toInt();
-    final res = _AndroidSurfaceBridge.createSurface(pw, ph);
+    final res = _HardwareSurfaceBridge.createSurface(pw, ph);
     if (res == null) {
       entry.surfaceFailed = true;
       return;
@@ -628,7 +628,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
       cache._hardwareSurfaceEntries--;
     }
     if (tid != null || handle != 0) {
-      _AndroidSurfaceBridge.disposeSurface(
+      _HardwareSurfaceBridge.disposeSurface(
         tid ?? -1,
         handle,
         immediate: immediate || _disposed,
@@ -663,7 +663,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
         return (null, null, 0);
       }
       cache._release(player);
-      entry = cache._acquire(player, keySize);
+      entry = cache._acquire(player, keySize, allowHardwareSurface: false);
       player._rasterEntry = entry;
       if (entry == null) {
         player._rasterRejectedKey = (keySize, rateKey);
@@ -679,6 +679,12 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
     if (entry.rasterError != null) {
       cache._misses++;
       return (null, null, 0);
+    }
+    if (entry.useHardwareSurface &&
+        entry.textureId == null &&
+        !entry.surfaceHasFrame &&
+        !entry.surfaceCreating) {
+      cache._convertUnusedSurfaceToStrip(entry);
     }
 
     final total = entry.totalFrames;

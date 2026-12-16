@@ -62,6 +62,19 @@ int nativeSurfacePresentRawAddress(
   int height,
 ) => -1;
 
+bool nativeSurfaceHostIsAttached() => false;
+
+int nativeSurfaceHostRingSlots() => 4;
+
+({int textureId, int nativeObjPtr})? nativeSurfaceHostCreate(
+  int width,
+  int height,
+) => null;
+
+void nativeSurfaceHostDispose(int textureId, {required bool immediate}) {}
+
+void nativeSurfaceHostTrimPool() {}
+
 int sharedNativeCachePresentSurfaceRaw(
   int cacheId,
   String entryKey,

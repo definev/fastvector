@@ -166,6 +166,88 @@ static int fl_ensure_android_window_api(void) {
 }
 #endif
 
+// Pluggable host surface backend (used by iOS CVPixelBuffer/IOSurface plugin so
+// fastlottie_core stays framework-free and immune to linker dead-code stripping).
+typedef void (*fl_surface_retain_fn)(void *obj);
+typedef void (*fl_surface_release_fn)(void *obj);
+typedef int32_t (*fl_surface_lock_fn)(
+    void *obj, uint32_t **out_bits,
+    int32_t *out_w, int32_t *out_h, int32_t *out_stride_px);
+typedef void (*fl_surface_unlock_present_fn)(void *obj);
+typedef int32_t (*fl_surface_host_is_attached_fn)(void);
+typedef int64_t (*fl_surface_host_create_fn)(
+    int32_t width, int32_t height, int64_t *out_obj_ptr);
+typedef void (*fl_surface_host_dispose_fn)(int64_t texture_id, int32_t immediate);
+typedef void (*fl_surface_host_trim_pool_fn)(void);
+
+typedef struct FlSurfaceHostOps {
+    int32_t is_bgra;
+    int32_t ring_slots;
+    fl_surface_retain_fn retain;
+    fl_surface_release_fn release;
+    fl_surface_lock_fn lock;
+    fl_surface_unlock_present_fn unlock_present;
+    fl_surface_host_is_attached_fn is_attached;
+    fl_surface_host_create_fn create_surface;
+    fl_surface_host_dispose_fn dispose_surface;
+    fl_surface_host_trim_pool_fn trim_pool;
+} FlSurfaceHostOps;
+
+static FlSurfaceHostOps g_host_ops;
+static int32_t g_has_host_ops = 0;
+
+FL_EXPORT void fastlottie_surface_set_host_ops(const FlSurfaceHostOps *ops) {
+    if (!ops || !ops->retain || !ops->release || !ops->lock ||
+        !ops->unlock_present || !ops->is_attached || !ops->create_surface ||
+        !ops->dispose_surface || !ops->trim_pool) {
+        g_has_host_ops = 0;
+        memset(&g_host_ops, 0, sizeof(g_host_ops));
+        return;
+    }
+    g_host_ops = *ops;
+    g_has_host_ops = 1;
+}
+
+FL_EXPORT int32_t fastlottie_surface_host_is_attached(void) {
+    return (g_has_host_ops && g_host_ops.is_attached) ? g_host_ops.is_attached() : 0;
+}
+
+FL_EXPORT int32_t fastlottie_surface_host_ring_slots(void) {
+    return (g_has_host_ops && g_host_ops.ring_slots > 0) ? g_host_ops.ring_slots : 4;
+}
+
+FL_EXPORT int64_t fastlottie_surface_host_create(
+    int32_t width, int32_t height, int64_t *out_obj_ptr) {
+    if (out_obj_ptr) *out_obj_ptr = 0;
+    if (!g_has_host_ops || !g_host_ops.create_surface) return -1;
+    return g_host_ops.create_surface(width, height, out_obj_ptr);
+}
+
+FL_EXPORT void fastlottie_surface_host_dispose(
+    int64_t texture_id, int32_t immediate) {
+    if (g_has_host_ops && g_host_ops.dispose_surface) {
+        g_host_ops.dispose_surface(texture_id, immediate);
+    }
+}
+
+FL_EXPORT void fastlottie_surface_host_trim_pool(void) {
+    if (g_has_host_ops && g_host_ops.trim_pool) {
+        g_host_ops.trim_pool();
+    }
+}
+
+static inline void fl_zero_rect_rows(uint32_t *dst, int32_t stride,
+                                     int32_t bw, int32_t bh) {
+    if (stride == bw) {
+        memset(dst, 0, (size_t)bw * (size_t)bh * sizeof(uint32_t));
+    } else {
+        for (int32_t y = 0; y < bh; ++y) {
+            memset(dst + (size_t)y * (size_t)stride, 0,
+                   (size_t)bw * sizeof(uint32_t));
+        }
+    }
+}
+
 #if !defined(_WIN32)
 static pthread_once_t g_surface_once = PTHREAD_ONCE_INIT;
 static void fl_init_surface_table_once(void) {
@@ -218,20 +300,29 @@ static void fl_surface_release_ref(FlSurfaceSlot *slot) {
         slot->closed = 0;
     }
     fl_mutex_unlock(&g_surface_table_lock);
+    if (win_to_release) {
+        if (g_has_host_ops && g_host_ops.release) {
+            g_host_ops.release(win_to_release);
+        }
 #if defined(__ANDROID__)
-    if (win_to_release && p_win_release) {
-        p_win_release((ANativeWindow *)win_to_release);
-    }
-#else
-    (void)win_to_release;
+        else if (p_win_release) {
+            p_win_release((ANativeWindow *)win_to_release);
+        }
 #endif
+    }
 }
 
 FL_EXPORT uint64_t fastlottie_surface_register(int64_t native_window_ptr,
                                                int32_t width, int32_t height) {
-#if defined(__ANDROID__)
     if (native_window_ptr == 0 || width <= 0 || height <= 0) return 0;
-    if (!fl_ensure_android_window_api()) return 0;
+    const int use_host = g_has_host_ops && g_host_ops.retain;
+    if (!use_host) {
+#if defined(__ANDROID__)
+        if (!fl_ensure_android_window_api()) return 0;
+#else
+        return 0;
+#endif
+    }
     fl_ensure_surface_table();
     fl_mutex_lock(&g_surface_table_lock);
     int found = -1;
@@ -248,11 +339,16 @@ FL_EXPORT uint64_t fastlottie_surface_register(int64_t native_window_ptr,
     FlSurfaceSlot *slot = &g_surfaces[found];
     uint32_t gen = g_surface_next_gen++;
     if (gen == 0) gen = g_surface_next_gen++;
-    ANativeWindow *win = (ANativeWindow *)(uintptr_t)native_window_ptr;
-    // Take our own ref so FastLottiePlugin can safely pool and reuse the
-    // backing ANativeWindow across entries while old handles release cleanly.
-    p_win_acquire(win);
-    slot->win = (void *)win;
+    void *win = (void *)(uintptr_t)native_window_ptr;
+    if (use_host) {
+        g_host_ops.retain(win);
+    }
+#if defined(__ANDROID__)
+    else {
+        p_win_acquire((ANativeWindow *)win);
+    }
+#endif
+    slot->win = win;
     slot->width = width;
     slot->height = height;
     slot->gen = gen;
@@ -260,16 +356,12 @@ FL_EXPORT uint64_t fastlottie_surface_register(int64_t native_window_ptr,
     slot->closed = 0;
     slot->refs = 0;
     fl_mutex_unlock(&g_surface_table_lock);
-    if (p_win_set_geom) {
-        p_win_set_geom(win, width, height, WINDOW_FORMAT_RGBA_8888);
+#if defined(__ANDROID__)
+    if (!use_host && p_win_set_geom) {
+        p_win_set_geom((ANativeWindow *)win, width, height, WINDOW_FORMAT_RGBA_8888);
     }
-    return ((uint64_t)gen << 16) | (uint64_t)(found + 1);
-#else
-    (void)native_window_ptr;
-    (void)width;
-    (void)height;
-    return 0;
 #endif
+    return ((uint64_t)gen << 16) | (uint64_t)(found + 1);
 }
 
 // Marks the surface closed and synchronizes with any active op_lock holder so
@@ -302,17 +394,63 @@ FL_EXPORT void fastlottie_surface_close(uint64_t handle) {
     fl_mutex_unlock(&g_surface_table_lock);
     fl_mutex_unlock(&slot->op_lock);
 
+    if (win_to_release) {
+        if (g_has_host_ops && g_host_ops.release) {
+            g_host_ops.release(win_to_release);
+        }
 #if defined(__ANDROID__)
-    if (win_to_release && p_win_release) {
-        p_win_release((ANativeWindow *)win_to_release);
-    }
-#else
-    (void)win_to_release;
+        else if (p_win_release) {
+            p_win_release((ANativeWindow *)win_to_release);
+        }
 #endif
+    }
 }
 
 FL_EXPORT int32_t fastlottie_surface_present_u32(
     uint64_t handle, const uint32_t *src_bgra, int32_t width, int32_t height) {
+    if (!src_bgra || width <= 0 || height <= 0) return -1;
+    if (g_has_host_ops && g_host_ops.lock && g_host_ops.unlock_present) {
+        FlSurfaceSlot *slot = fl_surface_acquire(handle);
+        if (!slot) return -1;
+        int32_t ok = -1;
+        fl_mutex_lock(&slot->op_lock);
+        if (!slot->closed && slot->win) {
+            uint32_t *dst = NULL;
+            int32_t bw = 0, bh = 0, stride = 0;
+            if (g_host_ops.lock(slot->win, &dst, &bw, &bh, &stride) > 0 && dst) {
+                const int32_t copy_w = width < bw ? width : bw;
+                const int32_t copy_h = height < bh ? height : bh;
+                if (g_host_ops.is_bgra && stride == width && copy_w == width &&
+                    copy_w == bw && copy_h == bh) {
+                    memcpy(dst, src_bgra,
+                           (size_t)copy_w * (size_t)copy_h * sizeof(uint32_t));
+                } else {
+                    for (int32_t y = 0; y < copy_h; ++y) {
+                        uint32_t *drow = dst + (size_t)y * (size_t)stride;
+                        const uint32_t *srow = src_bgra + (size_t)y * (size_t)width;
+                        if (g_host_ops.is_bgra) {
+                            memcpy(drow, srow, (size_t)copy_w * sizeof(uint32_t));
+                        } else {
+                            fl_copy_bgra_to_rgba_row(drow, srow, copy_w);
+                        }
+                        if (copy_w < bw) {
+                            memset(drow + copy_w, 0,
+                                   (size_t)(bw - copy_w) * sizeof(uint32_t));
+                        }
+                    }
+                    for (int32_t y = copy_h; y < bh; ++y) {
+                        memset(dst + (size_t)y * (size_t)stride, 0,
+                               (size_t)bw * sizeof(uint32_t));
+                    }
+                }
+                g_host_ops.unlock_present(slot->win);
+                ok = 1;
+            }
+        }
+        fl_mutex_unlock(&slot->op_lock);
+        fl_surface_release_ref(slot);
+        return ok;
+    }
 #if defined(__ANDROID__)
     if (!src_bgra || width <= 0 || height <= 0) return -1;
     FlSurfaceSlot *slot = fl_surface_acquire(handle);
@@ -359,6 +497,64 @@ static int32_t fl_surface_present_cropped_u32(
     uint64_t handle, const uint32_t *crop_bgra,
     int32_t full_w, int32_t full_h,
     int32_t min_x, int32_t min_y, int32_t crop_w, int32_t crop_h) {
+    if (g_has_host_ops && g_host_ops.lock && g_host_ops.unlock_present) {
+        FlSurfaceSlot *slot = fl_surface_acquire(handle);
+        if (!slot) return -1;
+        int32_t ok = -1;
+        fl_mutex_lock(&slot->op_lock);
+        if (!slot->closed && slot->win) {
+            uint32_t *dst = NULL;
+            int32_t bw = 0, bh = 0, stride = 0;
+            if (g_host_ops.lock(slot->win, &dst, &bw, &bh, &stride) > 0 && dst) {
+                if (!crop_bgra || crop_w <= 0 || crop_h <= 0 ||
+                    min_x >= bw || min_y >= bh) {
+                    fl_zero_rect_rows(dst, stride, bw, bh);
+                } else {
+                    const int32_t y0 = min_y < 0 ? 0 : min_y;
+                    const int32_t y1 = (min_y + crop_h) < bh ? (min_y + crop_h) : bh;
+                    const int32_t x0 = min_x < 0 ? 0 : min_x;
+                    const int32_t x1 = (min_x + crop_w) < bw ? (min_x + crop_w) : bw;
+                    const int32_t copy_w = x1 - x0;
+                    for (int32_t y = 0; y < y0; ++y) {
+                        memset(dst + (size_t)y * (size_t)stride, 0,
+                               (size_t)bw * sizeof(uint32_t));
+                    }
+                    for (int32_t y = y0; y < y1; ++y) {
+                        uint32_t *drow = dst + (size_t)y * (size_t)stride;
+                        if (x0 > 0) {
+                            memset(drow, 0, (size_t)x0 * sizeof(uint32_t));
+                        }
+                        if (copy_w > 0) {
+                            const uint32_t *srow =
+                                crop_bgra + (size_t)(y - min_y) * (size_t)crop_w +
+                                (size_t)(x0 - min_x);
+                            if (g_host_ops.is_bgra) {
+                                memcpy(drow + x0, srow,
+                                       (size_t)copy_w * sizeof(uint32_t));
+                            } else {
+                                fl_copy_bgra_to_rgba_row(drow + x0, srow, copy_w);
+                            }
+                        }
+                        if (x1 < bw) {
+                            memset(drow + x1, 0,
+                                   (size_t)(bw - x1) * sizeof(uint32_t));
+                        }
+                    }
+                    for (int32_t y = y1; y < bh; ++y) {
+                        memset(dst + (size_t)y * (size_t)stride, 0,
+                               (size_t)bw * sizeof(uint32_t));
+                    }
+                }
+                g_host_ops.unlock_present(slot->win);
+                ok = 1;
+            }
+        }
+        fl_mutex_unlock(&slot->op_lock);
+        fl_surface_release_ref(slot);
+        (void)full_w;
+        (void)full_h;
+        return ok;
+    }
 #if defined(__ANDROID__)
     FlSurfaceSlot *slot = fl_surface_acquire(handle);
     if (!slot) return -1;
@@ -1282,6 +1478,89 @@ FL_EXPORT int32_t fastlottie_shared_cache_present_surface(
     uint32_t *scratch_u32, int32_t scratch_cap_px) {
     FlFramePayload *p = fl_shared_cache_acquire_payload(cache_id, entry_key, frame_idx);
     if (!p) return 0;
+
+    // Fast path for native-BGRA8888 CPU-cached unified-memory surfaces (iOS
+    // CVPixelBuffer/IOSurface): decode compressed payload directly into the
+    // locked surface with zero scratch buffer copy and zero channel swizzle.
+    if (g_has_host_ops && g_host_ops.is_bgra &&
+        g_host_ops.lock && g_host_ops.unlock_present) {
+        const int32_t cw = p->codec == FL_CODEC_EMPTY ? 0 : (p->max_x - p->min_x + 1);
+        const int32_t ch = p->codec == FL_CODEC_EMPTY ? 0 : (p->max_y - p->min_y + 1);
+        if (p->codec == FL_CODEC_EMPTY ||
+            (cw > 0 && ch > 0 && p->min_x >= 0 && p->min_y >= 0)) {
+            FlSurfaceSlot *slot = fl_surface_acquire(surface_handle);
+            if (!slot) {
+                fl_payload_release(p);
+                return -1;
+            }
+            int32_t handled = 0;
+            int32_t ok = -1;
+            fl_mutex_lock(&slot->op_lock);
+            if (!slot->closed && slot->win) {
+                uint32_t *dst = NULL;
+                int32_t bw = 0, bh = 0, stride = 0;
+                if (p->codec == FL_CODEC_EMPTY ||
+                    (p->min_x + cw <= slot->width && p->min_y + ch <= slot->height)) {
+                    if (g_host_ops.lock(slot->win, &dst, &bw, &bh, &stride) > 0 && dst) {
+                        if (p->codec == FL_CODEC_EMPTY) {
+                            fl_zero_rect_rows(dst, stride, bw, bh);
+                            g_host_ops.unlock_present(slot->win);
+                            handled = 1;
+                            ok = 1;
+                        } else if (p->min_x + cw <= bw && p->min_y + ch <= bh) {
+                            if (p->codec == FL_CODEC_FLQ) {
+                                fl_zero_rect_rows(dst, stride, bw, bh);
+                                ok = fastlottie_flq_decode_strided(
+                                    fl_payload_bytes(p), p->byte_len,
+                                    dst, 0, stride, p->min_x, p->min_y, cw, ch, 1) > 0 ? 1 : -1;
+                            } else {
+                                const int32_t x0 = p->min_x;
+                                const int32_t x1 = p->min_x + cw;
+                                const int32_t y0 = p->min_y;
+                                const int32_t y1 = p->min_y + ch;
+                                for (int32_t y = 0; y < y0; ++y) {
+                                    memset(dst + (size_t)y * (size_t)stride, 0,
+                                           (size_t)bw * sizeof(uint32_t));
+                                }
+                                for (int32_t y = y0; y < y1; ++y) {
+                                    uint32_t *drow = dst + (size_t)y * (size_t)stride;
+                                    if (x0 > 0) {
+                                        memset(drow, 0, (size_t)x0 * sizeof(uint32_t));
+                                    }
+                                    if (x1 < bw) {
+                                        memset(drow + x1, 0,
+                                               (size_t)(bw - x1) * sizeof(uint32_t));
+                                    }
+                                }
+                                for (int32_t y = y1; y < bh; ++y) {
+                                    memset(dst + (size_t)y * (size_t)stride, 0,
+                                           (size_t)bw * sizeof(uint32_t));
+                                }
+                                ok = fl_decode_payload_to_u32(
+                                    p, dst, 0, stride, p->min_x, p->min_y, 0) > 0 ? 1 : -1;
+                            }
+                            g_host_ops.unlock_present(slot->win);
+                            handled = 1;
+                        } else {
+                            // Dimension mismatch; unlock without presenting dirty data.
+                            fl_zero_rect_rows(dst, stride, bw, bh);
+                            g_host_ops.unlock_present(slot->win);
+                        }
+                    } else {
+                        handled = 1;
+                        ok = -1;
+                    }
+                }
+            }
+            fl_mutex_unlock(&slot->op_lock);
+            fl_surface_release_ref(slot);
+            if (handled) {
+                fl_payload_release(p);
+                return ok;
+            }
+        }
+    }
+
     if (p->codec == FL_CODEC_EMPTY) {
         const int32_t res = fl_surface_present_cropped_u32(
             surface_handle, NULL, width, height, 0, 0, 0, 0);

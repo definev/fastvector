@@ -418,7 +418,7 @@ class FastLottieRasterCache {
 
   /// Whether Android zero-copy hardware surfaces are active for this cache.
   bool get isHardwareSurfaceActive =>
-      useHardwareSurfaces && _AndroidSurfaceBridge.isSupported;
+      useHardwareSurfaces && _HardwareSurfaceBridge.isSupported;
 
   /// Reported compressed frame bytes retained by the workers.
   int get compressedRamBytes => _coordinator.workerPool.compressedRamBytes;
@@ -486,10 +486,8 @@ class FastLottieRasterCache {
     return (limit * 1000).round();
   }
 
-  static const int _hardwareSurfaceRingSlots = 4;
-
   static int _hardwareSurfaceBytes(int pw, int ph) =>
-      pw * ph * 4 * _hardwareSurfaceRingSlots;
+      pw * ph * 4 * _HardwareSurfaceBridge.ringSlots;
 
   bool _wantsHardwareSurface({
     required bool poster,
@@ -497,7 +495,7 @@ class FastLottieRasterCache {
     required int count,
   }) =>
       useHardwareSurfaces &&
-      _AndroidSurfaceBridge.isSupported &&
+      _HardwareSurfaceBridge.isSupported &&
       !poster &&
       !isStatic &&
       count > 1;
@@ -549,7 +547,11 @@ class FastLottieRasterCache {
     return targetK;
   }
 
-  _RasterEntry? _acquire(FastLottiePlayer player, Size size) {
+  _RasterEntry? _acquire(
+    FastLottiePlayer player,
+    Size size, {
+    bool allowHardwareSurface = true,
+  }) {
     if (_disposed) return null;
     _ensureLifecycleObserver();
     if (fastlottieTelemetryEnabled) _admissionAttempts++;
@@ -610,11 +612,13 @@ class FastLottieRasterCache {
       if (fairShare < entryBudget) entryBudget = fairShare;
     }
 
-    final wantHw = _wantsHardwareSurface(
-      poster: poster,
-      isStatic: c.isStatic,
-      count: count,
-    );
+    final wantHw =
+        allowHardwareSurface &&
+        _wantsHardwareSurface(
+          poster: poster,
+          isStatic: c.isStatic,
+          count: count,
+        );
     final hwWeight = wantHw ? _hardwareSurfaceBytes(pw, ph) : 0;
     final useHw =
         wantHw &&
@@ -707,6 +711,76 @@ class FastLottieRasterCache {
     entry.users.add(player);
     _coordinator.onEntryPinned(entry);
     return entry;
+  }
+
+  /// Converts an entry that reserved a hardware surface (e.g. during
+  /// cache-only `prewarm`) into a standard `ui.Image` Mini-Strip entry when its
+  /// first actual renderer is `Canvas.draw` (`FastLottiePlayer.draw`) rather
+  /// than a `FastLottie` widget `TextureLayer`. Prevents `player.draw()` from
+  /// getting stuck at `K=1` ping-pong while holding unused 3x/4x surface quota.
+  void _convertUnusedSurfaceToStrip(_RasterEntry entry) {
+    if (!entry.useHardwareSurface ||
+        entry.textureId != null ||
+        entry.surfaceHasFrame ||
+        entry.surfaceCreating ||
+        entry.retired) {
+      return;
+    }
+    final pw = entry.key.$2.width.toInt();
+    final ph = entry.key.$2.height.toInt();
+    final count = entry.totalFrames;
+    final poster = entry.poster;
+    final posterReserve = poster
+        ? 0
+        : math.max(0, reservedPosterBytes - _posterWeight);
+    final availableHeadroom =
+        math.max<int>(
+          0,
+          maximumBytes - posterReserve - _reserved - _parkedBytes,
+        ) +
+        entry.weight;
+    final pinnedCount =
+        _entries.length - _unpinnedAnims.length - _unpinnedPosters.length;
+    var entryBudget = availableHeadroom;
+    if (pinnedCount >= 4 && _reserved >= maximumBytes ~/ 2) {
+      final nonPosterCeiling = math.max<int>(0, maximumBytes - posterReserve);
+      final fairShare = nonPosterCeiling ~/ math.max(1, pinnedCount);
+      if (fairShare < entryBudget) entryBudget = fairShare;
+    }
+    final minWeight = entry.minWeight;
+    final newK = poster || count <= 1
+        ? 1
+        : _resolveFramesPerStrip(
+            pw,
+            ph,
+            count,
+            entryBudget: math.max<int>(minWeight, entryBudget),
+          );
+    final candidateWeight = newK == 1
+        ? minWeight
+        : _entryWeightForStrip(pw, ph, count, newK);
+    final effectiveK = candidateWeight <= availableHeadroom ? newK : 1;
+    final newWeight = effectiveK == 1 ? minWeight : candidateWeight;
+
+    final oldWeight = entry.weight;
+    final oldDemotable = entry.demotableBytes;
+    entry.useHardwareSurface = false;
+    entry.framesPerStrip = effectiveK;
+    entry.weight = newWeight;
+    final newDemotable = entry.demotableBytes;
+    final diffWeight = oldWeight - newWeight;
+    final diffDemotable = oldDemotable - newDemotable;
+
+    _reserved -= diffWeight;
+    _totalDemotableBytes -= diffDemotable;
+    if (entry.users.isEmpty && !poster) {
+      _unpinnedAnimBytes -= diffWeight;
+      _unpinnedAnimDemotableBytes -= diffDemotable;
+    }
+    _demotableEntries.remove(entry);
+    if (newDemotable > 0) {
+      _demotableEntries.add(entry);
+    }
   }
 
   void _demoteEntry(_RasterEntry entry) {
@@ -1316,7 +1390,7 @@ class FastLottieRasterCache {
       _evict(_unpinnedPosters.first, immediateDispose: true);
     }
     _flushAllDisposals();
-    _AndroidSurfaceBridge.trimPool();
+    _HardwareSurfaceBridge.trimPool();
   }
 
   /// Releases all images, including active entries; players reacquire on draw.
@@ -1328,7 +1402,7 @@ class FastLottieRasterCache {
       _evict(entry, immediateDispose: true);
     }
     _flushAllDisposals();
-    _AndroidSurfaceBridge.trimPool();
+    _HardwareSurfaceBridge.trimPool();
     _coordinator.clear(clearWorkerMemory: true);
     _unpinnedAnims.clear();
     _unpinnedPosters.clear();

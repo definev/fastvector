@@ -179,6 +179,42 @@ external int _cachePresentSurface(
   int scratchCapPx,
 );
 
+@ffi.Native<ffi.Int32 Function()>(
+  assetId: _asset,
+  symbol: 'fastlottie_surface_host_is_attached',
+  isLeaf: true,
+)
+external int _surfaceHostIsAttached();
+
+@ffi.Native<ffi.Int32 Function()>(
+  assetId: _asset,
+  symbol: 'fastlottie_surface_host_ring_slots',
+  isLeaf: true,
+)
+external int _surfaceHostRingSlots();
+
+@ffi.Native<ffi.Int64 Function(ffi.Int32, ffi.Int32, ffi.Pointer<ffi.Int64>)>(
+  assetId: _asset,
+  symbol: 'fastlottie_surface_host_create',
+)
+external int _surfaceHostCreate(
+  int width,
+  int height,
+  ffi.Pointer<ffi.Int64> outObjPtr,
+);
+
+@ffi.Native<ffi.Void Function(ffi.Int64, ffi.Int32)>(
+  assetId: _asset,
+  symbol: 'fastlottie_surface_host_dispose',
+)
+external void _surfaceHostDispose(int textureId, int immediate);
+
+@ffi.Native<ffi.Void Function()>(
+  assetId: _asset,
+  symbol: 'fastlottie_surface_host_trim_pool',
+)
+external void _surfaceHostTrimPool();
+
 final bool isSharedNativeCacheSupported = _probeSharedCache();
 
 bool _probeSharedCache() {
@@ -344,6 +380,56 @@ int nativeSurfacePresentRawAddress(
   );
 }
 
+bool nativeSurfaceHostIsAttached() =>
+    isSharedNativeCacheSupported && _surfaceHostIsAttached() != 0;
+
+int nativeSurfaceHostRingSlots() =>
+    isSharedNativeCacheSupported ? _surfaceHostRingSlots() : 4;
+
+({int textureId, int nativeObjPtr})? nativeSurfaceHostCreate(
+  int width,
+  int height,
+) {
+  if (!isSharedNativeCacheSupported || width <= 0 || height <= 0) return null;
+  final outPtr = _hostCreateOutPtr;
+  outPtr.value = 0;
+  final tid = _surfaceHostCreate(width, height, outPtr);
+  final objPtr = outPtr.value;
+  if (tid < 0 || objPtr == 0) {
+    if (tid >= 0) _surfaceHostDispose(tid, 1);
+    return null;
+  }
+  return (textureId: tid, nativeObjPtr: objPtr);
+}
+
+void nativeSurfaceHostDispose(int textureId, {required bool immediate}) {
+  if (!isSharedNativeCacheSupported || textureId < 0) return;
+  _surfaceHostDispose(textureId, immediate ? 1 : 0);
+}
+
+void nativeSurfaceHostTrimPool() {
+  if (!isSharedNativeCacheSupported) return;
+  _surfaceHostTrimPool();
+}
+
+final ffi.Pointer<ffi.Int64> _hostCreateOutPtr = pkg_ffi.calloc<ffi.Int64>(1);
+ffi.Pointer<ffi.Uint8> _presentKeyBuf = ffi.nullptr;
+int _presentKeyCap = 0;
+
+ffi.Pointer<ffi.Uint8> _encodeKeyNative(String key) {
+  final encoded = utf8.encode(key);
+  final needed = encoded.length + 1;
+  if (_presentKeyCap < needed) {
+    if (_presentKeyBuf != ffi.nullptr) pkg_ffi.malloc.free(_presentKeyBuf);
+    _presentKeyCap = needed < 128 ? 256 : needed * 2;
+    _presentKeyBuf = pkg_ffi.malloc<ffi.Uint8>(_presentKeyCap);
+  }
+  final view = _presentKeyBuf.asTypedList(needed);
+  view.setRange(0, encoded.length, encoded);
+  view[encoded.length] = 0;
+  return _presentKeyBuf;
+}
+
 int sharedNativeCachePresentSurfaceRaw(
   int cacheId,
   String entryKey,
@@ -357,21 +443,17 @@ int sharedNativeCachePresentSurfaceRaw(
   if (!isSharedNativeCacheSupported || cacheId == 0 || surfaceHandle == 0) {
     return 0;
   }
-  final keyPtr = entryKey.toNativeUtf8(allocator: pkg_ffi.malloc);
-  try {
-    return _cachePresentSurface(
-      cacheId,
-      keyPtr.cast<ffi.Uint8>(),
-      frameIdx,
-      surfaceHandle,
-      width,
-      height,
-      scratchRawAddress != 0
-          ? ffi.Pointer<ffi.Uint32>.fromAddress(scratchRawAddress)
-          : ffi.nullptr,
-      scratchCapPixels,
-    );
-  } finally {
-    pkg_ffi.malloc.free(keyPtr);
-  }
+  final keyPtr = _encodeKeyNative(entryKey);
+  return _cachePresentSurface(
+    cacheId,
+    keyPtr,
+    frameIdx,
+    surfaceHandle,
+    width,
+    height,
+    scratchRawAddress != 0
+        ? ffi.Pointer<ffi.Uint32>.fromAddress(scratchRawAddress)
+        : ffi.nullptr,
+    scratchCapPixels,
+  );
 }
