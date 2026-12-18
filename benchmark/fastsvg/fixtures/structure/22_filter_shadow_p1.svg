@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <filter id="cast-shadow" x="0" y="0" width="128" height="128"
+      filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="4"/>
+      <feOffset dx="-2" dy="8" result="shifted"/>
+      <feComposite in="shifted" in2="SourceAlpha" operator="out" result="shadow"/>
+      <feFlood flood-color="#00225E" flood-opacity="0.45"/>
+      <feComposite in2="shadow" operator="in"/>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="128" height="128" fill="#E3F2FD"/>
+  <circle cx="64" cy="56" r="30" fill="#FFFFFF" filter="url(#cast-shadow)"/>
+  <circle cx="64" cy="56" r="30" fill="#FCD514"/>
+</svg>

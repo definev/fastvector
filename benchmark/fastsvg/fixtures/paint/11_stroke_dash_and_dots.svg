@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <line x1="12" y1="22" x2="116" y2="22" stroke="#1E88E5" stroke-width="6" stroke-dasharray="12 6 4"/>
+  <line x1="12" y1="48" x2="116" y2="48" stroke="#43A047" stroke-width="6" stroke-dasharray="14 8" stroke-dashoffset="-6"/>
+  <line x1="16" y1="78" x2="112" y2="78" stroke="#E53935" stroke-width="8" stroke-dasharray="0 16" stroke-linecap="round"/>
+  <line x1="16" y1="104" x2="112" y2="104" stroke="#8E24AA" stroke-width="8" stroke-dasharray="0 16" stroke-linecap="square"/>
+</svg>

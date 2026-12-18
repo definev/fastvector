@@ -10,10 +10,12 @@ workspace:
   - packages/fastvector_flutter
   - packages/fastlottie_core
   - packages/fastlottie
+  - packages/fastsvg_core
   - example
 
 dev_dependencies:
   fastlottie_core: ^2.1.0
+  fastsvg_core: ^0.1.0
   fastvector: ^0.2.0
   ffi: ^2.2.0
   lints: ^6.0.0
@@ -30,6 +32,8 @@ melos:
     fastlottie:
       - packages/fastlottie_core
       - packages/fastlottie
+    fastsvg:
+      - packages/fastsvg_core
 
   command:
     version:

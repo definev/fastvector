@@ -1,0 +1,14 @@
+## 0.1.0
+
+### New APIs
+- **Parsing & compilation (`package:fastsvg_core/fastsvg_core.dart`):** `FastSvgDocument.parse`, `FastSvgDocument.parseBytes`, `FastSvgScene`, `SvgCompileOptions`, `SvgLimits`, `SvgDiagnosticMode` (`tolerant` / `strict`), `SvgDiagnostic`, `SvgParseException`, and `SvgStrictException`.
+- **Network & file loading:** `FastSvgDocument.loadNetwork`, `fetchNetworkBytes`, `clearNetworkDiskCache`, `loadFile`, `readFileBytes`, `statFile`, `FastSvgCancelToken`, `SvgRequestCoalescer`, `FastSvgNetworkException`, `FastSvgNetworkCancelledException`, and `FastSvgFileException` (supporting native `dart:io` and browser `fetch` on Web).
+- **Headless & canvas rendering:** `FastSvgScene.draw(...)` (portable across CPU `SoftwareVectorBackend` and Flutter `FlutterVectorCanvas`) and `FastSvgScene.renderToSurface(...)` for premultiplied BGRA8888 output.
+- **Zero-reparse runtime styling:** `FastSvgDrawContext` (`currentColor`, `tint`, CSS `var(--token)` `tokens`, `#id` / `.class` `FastSvgNodeOverride`, SF-Symbols-inspired `FastSvgPalette`, and `strokeWidthScale`).
+- **Vector hit-testing:** `FastSvgScene.hitTest(...)` and `FastSvgScene.hitTestAll(...)` returning `FastSvgHitResult` with transform, clip, fill-rule, stroke, and `pointer-events` fidelity.
+
+### Highlights
+- Initial release of `fastsvg_core`: dependency-free streaming XML/path/CSS parser and compile-once static SVG scene engine built on `fastvector`.
+- Secure Static Mode by default: rejects DTD/XXE, `<script>`, inline event handlers, and external `<image>` URLs unless explicitly opted in, with configurable `SvgLimits`.
+- Supports SVG geometry & path commands, transforms (`transform-origin`/`transform-box`), viewBox/preserveAspectRatio, linear & radial gradients (`gradientTransform`, `objectBoundingBox`), `<defs>`/`<symbol>`/`<use>`, multi-child `<clipPath>`, `<mask>` (BT.709 luminance & alpha), Filter DAG (`feGaussianBlur`, `feDropShadow`, `feOffset`, `feFlood`, `feComposite`, `feMerge`, `feColorMatrix`, `feBlend`), `mix-blend-mode`, `<marker>` (including `context-fill`/`context-stroke`), `non-scaling-stroke`, `paint-order`, `<image>` (data URI raster & nested `data:image/svg+xml`), `<pattern>` (including Figma image fills and `patternTransform`), `<switch>` (`systemLanguage`), and CSS `<style>` selectors/variables.
+- Validated against `rsvg-convert` across 29 P0+P1+P2 conformance fixtures (including complex filter/mask artwork) and adversarial regression suites.

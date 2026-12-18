@@ -1,0 +1,674 @@
+{
+  "schema_version": 1,
+  "reference_renderer": "rsvg-convert version 2.61.4\n\nlibraries used:\n  cairo 1.18.4\n  pango 1.57.0\n  harfbuzz 14.5.0\n  fontconfig 2.18.3",
+  "fixture_count": 35,
+  "fixtures": [
+    {
+      "id": "01_path_all_commands",
+      "path": "benchmark/fastsvg/fixtures/geometry/01_path_all_commands.svg",
+      "group": "geometry",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 412,
+      "sha256": "964949c51761441b848a65fdc1d05e09b535f2d1d59317dac58bc758a8bc3ada",
+      "expected": "pass",
+      "features": [
+        "path",
+        "M/L/H/V/C/S/Q/T/Z",
+        "relative",
+        "scientific",
+        "compact"
+      ],
+      "golden": "goldens/01_path_all_commands.png"
+    },
+    {
+      "id": "02_arc_flags_and_rotation",
+      "path": "benchmark/fastsvg/fixtures/geometry/02_arc_flags_and_rotation.svg",
+      "group": "geometry",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 691,
+      "sha256": "4ec70b0e8d090faef349e737366095825d9d149be71556826d0040037f0e39e7",
+      "expected": "pass",
+      "features": [
+        "path",
+        "arc",
+        "large-arc",
+        "sweep",
+        "rotation",
+        "radius-scale"
+      ],
+      "golden": "goldens/02_arc_flags_and_rotation.png"
+    },
+    {
+      "id": "03_basic_shapes_and_rx_ry",
+      "path": "benchmark/fastsvg/fixtures/geometry/03_basic_shapes_and_rx_ry.svg",
+      "group": "geometry",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 631,
+      "sha256": "48ac1540e61bacc3e2e9bea6865d77079003f7ae31e1bf946d48c60abda8f254",
+      "expected": "pass",
+      "features": [
+        "rect",
+        "rx!=ry",
+        "circle",
+        "ellipse",
+        "line",
+        "polyline",
+        "polygon"
+      ],
+      "golden": "goldens/03_basic_shapes_and_rx_ry.png"
+    },
+    {
+      "id": "04_nested_transforms",
+      "path": "benchmark/fastsvg/fixtures/geometry/04_nested_transforms.svg",
+      "group": "geometry",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 566,
+      "sha256": "9e0a7792094a7275dc436e6bf7ba85c3e07f95d42944e52337c595472934129e",
+      "expected": "pass",
+      "features": [
+        "transform",
+        "translate",
+        "scale",
+        "rotate-pivot",
+        "skewX",
+        "skewY",
+        "matrix"
+      ],
+      "golden": "goldens/04_nested_transforms.png"
+    },
+    {
+      "id": "05_viewbox_meet_slice_none",
+      "path": "benchmark/fastsvg/fixtures/geometry/05_viewbox_meet_slice_none.svg",
+      "group": "geometry",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 755,
+      "sha256": "206f360e6decc010703f6669d438320027551937737331a009550e5424b1f8bd",
+      "expected": "pass",
+      "features": [
+        "viewBox",
+        "preserveAspectRatio",
+        "meet",
+        "slice",
+        "none",
+        "nested-svg"
+      ],
+      "golden": "goldens/05_viewbox_meet_slice_none.png"
+    },
+    {
+      "id": "06_units_and_percentages",
+      "path": "benchmark/fastsvg/fixtures/geometry/06_units_and_percentages.svg",
+      "group": "geometry",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 355,
+      "sha256": "43d9b314b8327130e7ca20956a9e5abcd84b0e1756a2c54c3ce853ea886a482e",
+      "expected": "pass",
+      "features": [
+        "units",
+        "percent",
+        "pt",
+        "mm",
+        "cm",
+        "in"
+      ],
+      "golden": "goldens/06_units_and_percentages.png"
+    },
+    {
+      "id": "07_fill_rules",
+      "path": "benchmark/fastsvg/fixtures/geometry/07_fill_rules.svg",
+      "group": "geometry",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 459,
+      "sha256": "ea747144ea27605297608f4b7621f5601d5158c7d327b31fd767f72bb92dc3a0",
+      "expected": "pass",
+      "features": [
+        "fill-rule",
+        "nonzero",
+        "evenodd"
+      ],
+      "golden": "goldens/07_fill_rules.png"
+    },
+    {
+      "id": "08_display_visibility",
+      "path": "benchmark/fastsvg/fixtures/geometry/08_display_visibility.svg",
+      "group": "geometry",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 484,
+      "sha256": "39b2de524666e2fda9e6ea63ece225c76eb4ed630d4594c06660ee24573a98aa",
+      "expected": "pass",
+      "features": [
+        "display",
+        "visibility",
+        "inheritance"
+      ],
+      "golden": "goldens/08_display_visibility.png"
+    },
+    {
+      "id": "09_fill_stroke_opacity",
+      "path": "benchmark/fastsvg/fixtures/paint/09_fill_stroke_opacity.svg",
+      "group": "paint",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 381,
+      "sha256": "be71780c3eeb1b68228a22ec6bcac3b463da85353c90f1cb06860d34600ec11a",
+      "expected": "pass",
+      "features": [
+        "fill-opacity",
+        "stroke-opacity",
+        "opacity"
+      ],
+      "golden": "goldens/09_fill_stroke_opacity.png"
+    },
+    {
+      "id": "10_stroke_caps_joins_miter",
+      "path": "benchmark/fastsvg/fixtures/paint/10_stroke_caps_joins_miter.svg",
+      "group": "paint",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 865,
+      "sha256": "dc1aec21ee2bb22191de4d5ac39ae2061c50bc1f0c930dfddab2fd9fed5c175f",
+      "expected": "pass",
+      "features": [
+        "stroke-linecap",
+        "stroke-linejoin",
+        "stroke-miterlimit",
+        "stroke-width=0"
+      ],
+      "golden": "goldens/10_stroke_caps_joins_miter.png"
+    },
+    {
+      "id": "11_stroke_dash_and_dots",
+      "path": "benchmark/fastsvg/fixtures/paint/11_stroke_dash_and_dots.svg",
+      "group": "paint",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 573,
+      "sha256": "ea0ae22f03f5edf105a90e8979f9628f732326bfdd6b97057d8c0e03c5067eb7",
+      "expected": "pass",
+      "features": [
+        "stroke-dasharray",
+        "odd-dash",
+        "negative-dashoffset",
+        "zero-length-dots"
+      ],
+      "golden": "goldens/11_stroke_dash_and_dots.png"
+    },
+    {
+      "id": "12_linear_gradient_bbox_4to1",
+      "path": "benchmark/fastsvg/fixtures/paint/12_linear_gradient_bbox_4to1.svg",
+      "group": "paint",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 1164,
+      "sha256": "e3700a657c62db731bfd0d21b42bbe37fc2077686239a8205638b2a5e30409e1",
+      "expected": "pass",
+      "features": [
+        "linearGradient",
+        "objectBoundingBox",
+        "userSpaceOnUse",
+        "spreadMethod",
+        "stop-opacity"
+      ],
+      "golden": "goldens/12_linear_gradient_bbox_4to1.png"
+    },
+    {
+      "id": "13_radial_gradient_transform",
+      "path": "benchmark/fastsvg/fixtures/paint/13_radial_gradient_transform.svg",
+      "group": "paint",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 585,
+      "sha256": "941e33be9a6f7639f4d413f02c15bd4a69918f9d569daa115b1023e2f3b38fad",
+      "expected": "pass",
+      "features": [
+        "radialGradient",
+        "gradientTransform",
+        "focal",
+        "href-inheritance"
+      ],
+      "golden": "goldens/13_radial_gradient_transform.png"
+    },
+    {
+      "id": "14_inline_style_and_inheritance",
+      "path": "benchmark/fastsvg/fixtures/paint/14_inline_style_and_inheritance.svg",
+      "group": "paint",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 482,
+      "sha256": "b0afd4694050719d7690037946e5bf7b2f4ee1a463dc619f2e4cbb08f970cc80",
+      "expected": "pass",
+      "features": [
+        "inline-style",
+        "inheritance",
+        "colors",
+        "rgba",
+        "fill=none"
+      ],
+      "golden": "goldens/14_inline_style_and_inheritance.png"
+    },
+    {
+      "id": "15_current_color_icon",
+      "path": "benchmark/fastsvg/fixtures/paint/15_current_color_icon.svg",
+      "group": "paint",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 431,
+      "sha256": "66de4af4b514b3a5ddfd5f73103337f0e1ef19998ee09ce8c4b3412e7d83e52c",
+      "expected": "pass",
+      "features": [
+        "currentColor",
+        "color-inheritance"
+      ],
+      "golden": "goldens/15_current_color_icon.png"
+    },
+    {
+      "id": "16_group_opacity_overlap",
+      "path": "benchmark/fastsvg/fixtures/paint/16_group_opacity_overlap.svg",
+      "group": "paint",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 288,
+      "sha256": "9d94e628ded1138703d04c6dbd399540dfd146ab9323f0acab3590460118b43b",
+      "expected": "pass",
+      "features": [
+        "group-opacity",
+        "saveLayer",
+        "overlap"
+      ],
+      "golden": "goldens/16_group_opacity_overlap.png"
+    },
+    {
+      "id": "17_defs_use_two_colors",
+      "path": "benchmark/fastsvg/fixtures/structure/17_defs_use_two_colors.svg",
+      "group": "structure",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 601,
+      "sha256": "595b7ccfbb75cd951b4a7aa61ec32351be34eebae5e46a7179753815e068b9bd",
+      "expected": "pass",
+      "features": [
+        "defs",
+        "symbol",
+        "use",
+        "forward-ref",
+        "xlink:href",
+        "href"
+      ],
+      "golden": "goldens/17_defs_use_two_colors.png"
+    },
+    {
+      "id": "18_clip_path_multi_child",
+      "path": "benchmark/fastsvg/fixtures/structure/18_clip_path_multi_child.svg",
+      "group": "structure",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 482,
+      "sha256": "2794317c909ae678f416ea4e4ae933859bbcce518d9c20dc1f4a664a2d65a766",
+      "expected": "pass",
+      "features": [
+        "clipPath",
+        "multi-child-union",
+        "nested-clip",
+        "clip-rule"
+      ],
+      "golden": "goldens/18_clip_path_multi_child.png"
+    },
+    {
+      "id": "19_clip_path_object_bbox",
+      "path": "benchmark/fastsvg/fixtures/structure/19_clip_path_object_bbox.svg",
+      "group": "structure",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 327,
+      "sha256": "536b369fd739e1d3291d0208e69a7560a82152081bb7938b9516352fbd67693b",
+      "expected": "pass",
+      "features": [
+        "clipPath",
+        "objectBoundingBox"
+      ],
+      "golden": "goldens/19_clip_path_object_bbox.png"
+    },
+    {
+      "id": "20_nested_svg_clip_overflow",
+      "path": "benchmark/fastsvg/fixtures/structure/20_nested_svg_clip_overflow.svg",
+      "group": "structure",
+      "tier": "P0",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 335,
+      "sha256": "6d3698bcfd9a591611d7d0bdbb3f867df91d5480835b864f8ab5bb75f26bee67",
+      "expected": "pass",
+      "features": [
+        "nested-svg",
+        "viewport-clip"
+      ],
+      "golden": "goldens/20_nested_svg_clip_overflow.png"
+    },
+    {
+      "id": "21_mask_luminance_p1",
+      "path": "benchmark/fastsvg/fixtures/structure/21_mask_luminance_p1.svg",
+      "group": "structure",
+      "tier": "P1",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 496,
+      "sha256": "014ea65a0fffd57d2b32f50cb5fe7ddccb402269cbae064c273fbec5eb8825f5",
+      "expected": "pass",
+      "features": [
+        "mask",
+        "luminance-bt709"
+      ],
+      "golden": "goldens/21_mask_luminance_p1.png"
+    },
+    {
+      "id": "22_filter_shadow_p1",
+      "path": "benchmark/fastsvg/fixtures/structure/22_filter_shadow_p1.svg",
+      "group": "structure",
+      "tier": "P1",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 753,
+      "sha256": "6762411391cd8cbd2a2ef1401913f3325c809c2b549cdf7f36019283ba64769d",
+      "expected": "pass",
+      "features": [
+        "filter",
+        "feGaussianBlur",
+        "feOffset",
+        "feComposite",
+        "feFlood"
+      ],
+      "golden": "goldens/22_filter_shadow_p1.png"
+    },
+    {
+      "id": "23_blend_and_paint_order_p1",
+      "path": "benchmark/fastsvg/fixtures/paint/23_blend_and_paint_order_p1.svg",
+      "group": "paint",
+      "tier": "P1",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 500,
+      "sha256": "3fa3770c9157c667da0b78959cde3f3d7233e2a4fd352909206002710ad1b849",
+      "expected": "pass",
+      "features": [
+        "mix-blend-mode",
+        "paint-order",
+        "shape-rendering"
+      ],
+      "golden": "goldens/23_blend_and_paint_order_p1.png"
+    },
+    {
+      "id": "24_markers_and_non_scaling_stroke_p1",
+      "path": "benchmark/fastsvg/fixtures/structure/24_markers_and_non_scaling_stroke_p1.svg",
+      "group": "structure",
+      "tier": "P1",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 815,
+      "sha256": "c0e0d818a34bb9f27e50208483e265146eb22f3d15f5fa594aa91596b2b01f22",
+      "expected": "pass",
+      "features": [
+        "marker",
+        "orient-auto-start-reverse",
+        "non-scaling-stroke"
+      ],
+      "golden": "goldens/24_markers_and_non_scaling_stroke_p1.png"
+    },
+    {
+      "id": "25_fe_drop_shadow_and_colormatrix_p1",
+      "path": "benchmark/fastsvg/fixtures/structure/25_fe_drop_shadow_and_colormatrix_p1.svg",
+      "group": "structure",
+      "tier": "P1",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 654,
+      "sha256": "15d9f9f36714f6857f180ffabde6fb5546a095b61ca1beb7bd00b96e617d317e",
+      "expected": "pass",
+      "features": [
+        "filter",
+        "feDropShadow",
+        "feColorMatrix",
+        "feMerge"
+      ],
+      "golden": "goldens/25_fe_drop_shadow_and_colormatrix_p1.png"
+    },
+    {
+      "id": "26_image_embed_and_aspect_p2",
+      "path": "benchmark/fastsvg/fixtures/paint/26_image_embed_and_aspect_p2.svg",
+      "group": "paint",
+      "tier": "P2",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 3939,
+      "sha256": "855a65bd7629c0f5a6f5ce1dabf1567a35800e9ebc0c70a00e6ff94f854d419a",
+      "expected": "pass",
+      "features": [
+        "image",
+        "data-uri-png",
+        "data-uri-svg",
+        "preserveAspectRatio",
+        "meet",
+        "slice",
+        "none",
+        "clipPath"
+      ],
+      "golden": "goldens/26_image_embed_and_aspect_p2.png"
+    },
+    {
+      "id": "27_pattern_vector_and_transform_p2",
+      "path": "benchmark/fastsvg/fixtures/paint/27_pattern_vector_and_transform_p2.svg",
+      "group": "paint",
+      "tier": "P2",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 884,
+      "sha256": "587c4d02ceb5f702fbfd4c5ffea1839adcdb8326e2ebe90b13138dd63b3fc980",
+      "expected": "pass",
+      "features": [
+        "pattern",
+        "patternUnits",
+        "patternTransform",
+        "href-inheritance",
+        "pattern-stroke"
+      ],
+      "golden": "goldens/27_pattern_vector_and_transform_p2.png"
+    },
+    {
+      "id": "28_pattern_figma_image_fill_p2",
+      "path": "benchmark/fastsvg/fixtures/paint/28_pattern_figma_image_fill_p2.svg",
+      "group": "paint",
+      "tier": "P2",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 128,
+      "height": 128,
+      "bytes": 3627,
+      "sha256": "2add8687d3ba138d44d664dd71f21d1c3093dc58d032102fe72c741f78d36290",
+      "expected": "pass",
+      "features": [
+        "pattern",
+        "patternContentUnits",
+        "image-in-pattern",
+        "figma-image-fill",
+        "use-image"
+      ],
+      "golden": "goldens/28_pattern_figma_image_fill_p2.png"
+    },
+    {
+      "id": "23_malformed_xml",
+      "path": "benchmark/fastsvg/fixtures/errors/23_malformed_xml.svg",
+      "group": "errors",
+      "tier": "error",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 64,
+      "height": 64,
+      "bytes": 107,
+      "sha256": "13ce5e37c921a1f7fd539b343ff2770fc8624fa14b7e6b63558d10e3a2f6f030",
+      "expected": "error",
+      "features": [
+        "malformed-xml"
+      ],
+      "golden": null
+    },
+    {
+      "id": "24_dtd_entity_blocked",
+      "path": "benchmark/fastsvg/fixtures/errors/24_dtd_entity_blocked.svg",
+      "group": "errors",
+      "tier": "error",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 64,
+      "height": 64,
+      "bytes": 178,
+      "sha256": "9d3bfafd824ad47271dbc24d90a961ad7c9b4d0bf92ff27f5bb6c1bc450266b3",
+      "expected": "error",
+      "features": [
+        "dtd",
+        "xxe-guard"
+      ],
+      "golden": null
+    },
+    {
+      "id": "25_use_cycle",
+      "path": "benchmark/fastsvg/fixtures/errors/25_use_cycle.svg",
+      "group": "errors",
+      "tier": "error",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 64,
+      "height": 64,
+      "bytes": 176,
+      "sha256": "5e9da1a36d6030d299b3b4fb86f12e0b15360f8f1bca84c2b6cdc774479bceee",
+      "expected": "diagnostic",
+      "features": [
+        "use-cycle"
+      ],
+      "golden": null
+    },
+    {
+      "id": "26_gradient_href_cycle",
+      "path": "benchmark/fastsvg/fixtures/errors/26_gradient_href_cycle.svg",
+      "group": "errors",
+      "tier": "error",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 64,
+      "height": 64,
+      "bytes": 218,
+      "sha256": "89c8605d664efe6ce7d604185466c7084f7bd9378ffd7c2893e7774a717ec39f",
+      "expected": "diagnostic",
+      "features": [
+        "gradient-cycle"
+      ],
+      "golden": null
+    },
+    {
+      "id": "27_script_and_external_blocked",
+      "path": "benchmark/fastsvg/fixtures/errors/27_script_and_external_blocked.svg",
+      "group": "errors",
+      "tier": "error",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 64,
+      "height": 64,
+      "bytes": 235,
+      "sha256": "60d8a18d1f4e1b7a3d491df1719d7b3cd1daa616ea9ab04a1284ad7589c4aa21",
+      "expected": "diagnostic",
+      "features": [
+        "script-blocked",
+        "event-blocked",
+        "external-ref-blocked"
+      ],
+      "golden": null
+    },
+    {
+      "id": "28_invalid_numbers_and_dash",
+      "path": "benchmark/fastsvg/fixtures/errors/28_invalid_numbers_and_dash.svg",
+      "group": "errors",
+      "tier": "error",
+      "license": "Apache-2.0 (authored for FastSVG)",
+      "width": 64,
+      "height": 64,
+      "bytes": 214,
+      "sha256": "831d9b25f3a58ae0225a684435cfd9543980b68509e0f085aa6b2d80f719336f",
+      "expected": "diagnostic",
+      "features": [
+        "invalid-dash",
+        "invalid-number"
+      ],
+      "golden": null
+    },
+    {
+      "id": "repo_logo",
+      "path": "doc/logo.svg",
+      "group": "repo",
+      "tier": "P1",
+      "license": "Apache-2.0 (repository asset)",
+      "width": 380,
+      "height": 360,
+      "bytes": 3913,
+      "sha256": "48e02f38a1999d1afe9b9ae95b88751c7f729839c737473b1ac6914e5c59a954",
+      "expected": "pass",
+      "features": [
+        "linearGradient",
+        "mask",
+        "clipPath",
+        "use",
+        "stroke-dashoffset-negative",
+        "filter",
+        "feGaussianBlur",
+        "feOffset",
+        "feComposite",
+        "feFlood"
+      ],
+      "golden": "goldens/repo_logo.png"
+    }
+  ]
+}
