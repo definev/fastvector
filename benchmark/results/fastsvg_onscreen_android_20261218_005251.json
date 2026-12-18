@@ -1,0 +1,246 @@
+{
+  "meta": {
+    "platform": "android",
+    "platform_label": "Android (Impeller/Vulkan \u2014 Pixel 7a (Android 17, arm64-v8a))",
+    "device": "Pixel 7a (Android 17, arm64-v8a)",
+    "target_refresh_hz": 45.0,
+    "warmup_sec": 2,
+    "measure_sec": 6,
+    "cold_repeats": 3,
+    "timestamp": "2026-12-18T00:56:46.892088"
+  },
+  "results": {
+    "S4": {
+      "fastsvg_raster": {
+        "engine": "fastsvg_raster",
+        "scenario": "S4",
+        "prepare_ms": 39.594,
+        "measure_sec": 6.002,
+        "target_refresh_hz": 90.0,
+        "frame_budget_ms": 11.111,
+        "frame_count": 546,
+        "effective_fps": 90.966,
+        "jank_1x_count": 0,
+        "jank_2x_count": 0,
+        "jank_1x_pct": 0.0,
+        "jank_2x_pct": 0.0,
+        "ui_build_ms": {
+          "p50": 0.659,
+          "p90": 1.013,
+          "p95": 1.108,
+          "p99": 1.453,
+          "max": 4.696,
+          "mean": 0.701
+        },
+        "raster_gpu_ms": {
+          "p50": 0.872,
+          "p90": 1.406,
+          "p95": 1.495,
+          "p99": 1.73,
+          "max": 5.491,
+          "mean": 0.908
+        },
+        "total_frame_ms": {
+          "p50": 2.962,
+          "p90": 4.209,
+          "p95": 4.632,
+          "p99": 6.952,
+          "max": 10.206,
+          "mean": 3.103
+        },
+        "device_pixel_ratio": 2.4437501430511475,
+        "physical_size": [
+          1080.0,
+          2400.0
+        ],
+        "process_rss_mb": 279.082,
+        "max_rss_mb": 284.668,
+        "os_cpu_pct_mean": 60.1,
+        "os_mem_mb": 291.7,
+        "os_graphics_mb": 145.4
+      },
+      "fastsvg_vector": {
+        "engine": "fastsvg_vector",
+        "scenario": "S4",
+        "prepare_ms": 37.632,
+        "measure_sec": 6.001,
+        "target_refresh_hz": 90.0,
+        "frame_budget_ms": 11.111,
+        "frame_count": 439,
+        "effective_fps": 73.15,
+        "jank_1x_count": 211,
+        "jank_2x_count": 101,
+        "jank_1x_pct": 48.064,
+        "jank_2x_pct": 23.007,
+        "ui_build_ms": {
+          "p50": 0.945,
+          "p90": 1.897,
+          "p95": 2.196,
+          "p99": 3.402,
+          "max": 24.96,
+          "mean": 1.162
+        },
+        "raster_gpu_ms": {
+          "p50": 7.765,
+          "p90": 22.558,
+          "p95": 27.986,
+          "p99": 43.029,
+          "max": 68.433,
+          "mean": 11.088
+        },
+        "total_frame_ms": {
+          "p50": 10.957,
+          "p90": 41.745,
+          "p95": 53.569,
+          "p99": 72.924,
+          "max": 108.774,
+          "mean": 18.196
+        },
+        "device_pixel_ratio": 2.4437501430511475,
+        "physical_size": [
+          1080.0,
+          2400.0
+        ],
+        "process_rss_mb": 649.309,
+        "max_rss_mb": 1244.703,
+        "os_cpu_pct_mean": 133.0,
+        "os_mem_mb": 385.0,
+        "os_graphics_mb": 281.7
+      }
+    },
+    "S6": {
+      "fastsvg_raster": {
+        "engine": "fastsvg_raster",
+        "scenario": "S6",
+        "item_count": 70,
+        "cold_runs": 3,
+        "ttff_ms_all": [
+          733.32,
+          701.46,
+          710.62
+        ],
+        "ttff_ms_p50": 710.62,
+        "ttff_ms_min": 701.46,
+        "ttff_ms_max": 733.32,
+        "load_complete_ms_p50": 710.62,
+        "process_rss_mb_p50": 277.4,
+        "os_mem_mb_p50": 261.1
+      },
+      "fastsvg_vector": {
+        "engine": "fastsvg_vector",
+        "scenario": "S6",
+        "item_count": 70,
+        "cold_runs": 3,
+        "ttff_ms_all": [
+          222.06,
+          224.41,
+          240.62
+        ],
+        "ttff_ms_p50": 224.41,
+        "ttff_ms_min": 222.06,
+        "ttff_ms_max": 240.62,
+        "load_complete_ms_p50": 224.41,
+        "process_rss_mb_p50": 256.1,
+        "os_mem_mb_p50": 343.2
+      }
+    },
+    "S7": {
+      "fastsvg_raster": {
+        "engine": "fastsvg_raster",
+        "scenario": "S7",
+        "prepare_ms": 4.664,
+        "measure_sec": 6.003,
+        "target_refresh_hz": 90.0,
+        "frame_budget_ms": 11.111,
+        "frame_count": 546,
+        "effective_fps": 90.951,
+        "jank_1x_count": 1,
+        "jank_2x_count": 0,
+        "jank_1x_pct": 0.183,
+        "jank_2x_pct": 0.0,
+        "ui_build_ms": {
+          "p50": 0.847,
+          "p90": 1.215,
+          "p95": 1.346,
+          "p99": 1.624,
+          "max": 3.198,
+          "mean": 0.885
+        },
+        "raster_gpu_ms": {
+          "p50": 1.403,
+          "p90": 1.705,
+          "p95": 1.837,
+          "p99": 2.55,
+          "max": 9.13,
+          "mean": 1.323
+        },
+        "total_frame_ms": {
+          "p50": 4.078,
+          "p90": 5.207,
+          "p95": 5.483,
+          "p99": 7.105,
+          "max": 13.982,
+          "mean": 4.094
+        },
+        "device_pixel_ratio": 2.4437501430511475,
+        "physical_size": [
+          1080.0,
+          2400.0
+        ],
+        "process_rss_mb": 201.875,
+        "max_rss_mb": 201.875,
+        "os_cpu_pct_mean": 68.4,
+        "os_mem_mb": 216.4,
+        "os_graphics_mb": 132.2
+      },
+      "fastsvg_vector": {
+        "engine": "fastsvg_vector",
+        "scenario": "S7",
+        "prepare_ms": 4.24,
+        "measure_sec": 6.001,
+        "target_refresh_hz": 45.0,
+        "frame_budget_ms": 22.222,
+        "frame_count": 546,
+        "effective_fps": 90.978,
+        "jank_1x_count": 0,
+        "jank_2x_count": 0,
+        "jank_1x_pct": 0.0,
+        "jank_2x_pct": 0.0,
+        "ui_build_ms": {
+          "p50": 0.304,
+          "p90": 0.863,
+          "p95": 1.031,
+          "p99": 1.422,
+          "max": 2.555,
+          "mean": 0.417
+        },
+        "raster_gpu_ms": {
+          "p50": 0.618,
+          "p90": 2.425,
+          "p95": 2.512,
+          "p99": 2.812,
+          "max": 6.733,
+          "mean": 1.131
+        },
+        "total_frame_ms": {
+          "p50": 1.732,
+          "p90": 4.674,
+          "p95": 5.237,
+          "p99": 6.618,
+          "max": 9.653,
+          "mean": 2.585
+        },
+        "device_pixel_ratio": 2.4437501430511475,
+        "physical_size": [
+          1080.0,
+          2400.0
+        ],
+        "process_rss_mb": 193.055,
+        "max_rss_mb": 193.055,
+        "os_cpu_pct_mean": 46.4,
+        "os_mem_mb": 206.1,
+        "os_graphics_mb": 130.4
+      }
+    }
+  }
+}

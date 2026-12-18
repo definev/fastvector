@@ -8,7 +8,7 @@
 | FastSVG | Tính trước phần bất biến của SVG tĩnh | Hiển thị 1.000 icon, trong đó nhiều widget dùng chung asset |
 | FastVector | Giảm chi phí hình học, raster và compositing cho cả hai sản phẩm | Chạy cùng phép vẽ trên CPU và Flutter Canvas, so ảnh và đo từng bước |
 
-FastLottie và FastVector đã có trong [workspace](../README.md#development). FastSVG đang ở giai đoạn đề xuất. Các mốc bên dưới là kế hoạch cho một người phát triển tập trung, tính từ khi bắt đầu triển khai. Các chỉ tiêu hiệu năng cần được kiểm chứng trên thiết bị mục tiêu.
+FastLottie, FastVector và FastSVG đã có trong [workspace](../README.md#development). Các mốc bên dưới là lộ trình triển khai cho một người phát triển tập trung, và các chỉ tiêu hiệu năng cần được kiểm chứng liên tục trên thiết bị mục tiêu.
 
 ## 1. Phạm vi và kiến trúc
 
@@ -36,8 +36,8 @@ FastLottie tiếp tục dùng trực tiếp `SoftwareVectorWorkspace` cho đư�
 | --- | --- |
 | `fastlottie_core` | Đọc JSON/TGS, biên dịch scene, nội suy keyframe, xác định phần thay đổi, quản lý cache theo frame và vòng lặp |
 | `fastlottie` | Widget, playback, lịch hiển thị, chia sẻ texture và xử lý vòng đời trong Flutter |
-| `fastsvg_core` dự kiến | Đọc XML, giải quyết style và tham chiếu, biên dịch scene tĩnh, vẽ không cần Flutter |
-| `fastsvg` dự kiến | Tải asset, tích hợp widget, chọn chế độ vẽ và quản lý cache hiển thị |
+| `fastsvg_core` | Đọc XML, giải quyết style và tham chiếu, biên dịch scene tĩnh, vẽ không cần Flutter |
+| `fastsvg` | Tải asset, tích hợp widget, chọn chế độ vẽ và quản lý cache hiển thị |
 | `fastvector` | Geometry, rasterizer, paint, compositing, thực thi lệnh theo lô, quản lý buffer và kernel Dart/C/Wasm |
 | `fastvector_flutter` | Chuyển lệnh sang Flutter Canvas, chuyển đổi pixel và nạp Wasm |
 
@@ -65,13 +65,13 @@ Thứ tự dưới đây là đề xuất. Nếu đo đạc cho thấy một t�
 - [x] **01 · FastVector** — Tạo [benchmark CPU độc lập](../benchmark/fastvector/README.md) cho các phép vẽ, lưu [cấu hình và số đo ban đầu](../benchmark/results/fastvector_baseline.json).
 - [x] **02 · FastVector** — So ảnh chuẩn khi vẽ trực tiếp và khi phát lại lệnh trên CPU, Flutter và web.
 - [x] **03 · FastVector** — Tăng tốc gradient tuyến tính và hướng tâm theo từng đoạn pixel, kiểm tra opacity, transform, stride và đường dự phòng.
-- [x] **04 · FastVector** — [Cấp phát layer theo vùng vẽ và dùng lại bộ nhớ tạm](../benchmark/fastvector/README.md#bộ-nhớ-layer-từ-pr-04). Kiểm tra clip lồng nhau và phần blur lan ra ngoài biên.
+- [x] **04 · FastVector** — [Cấp phát layer theo vùng vẽ và dùng lại bộ nhớ tạm](../benchmark/fastvector/README.md#layer-memory-from-pr-04). Kiểm tra clip lồng nhau và phần blur lan ra ngoài biên.
 - [ ] **05 · FastLottie** — Mở rộng bộ mẫu tương thích và lưu ảnh tham chiếu cho các lỗi đã xác nhận.
 - [ ] **06 · FastLottie** — Xác định khi biên dịch thuộc tính nào bất biến, thuộc tính nào thay đổi theo frame.
 - [ ] **07 · FastLottie** — Đánh giá frame theo nhóm layer, so với đường render đầy đủ khi phát, tua và lặp.
-- [ ] **08 · FastSVG** — Chọn bộ SVG đại diện, tạo ảnh chuẩn và ghi rõ tính năng chưa hỗ trợ.
-- [ ] **09 · FastSVG** — Đọc XML và toàn bộ lệnh path, kiểm tra cú pháp lỗi, giới hạn tài nguyên và tham chiếu vòng.
-- [ ] **10 · FastSVG** — Biên dịch một lần, dùng lại scene để vẽ trên Dart và Flutter ở nhiều kích thước.
+- [x] **08 · FastSVG** — Chọn bộ SVG đại diện ([29 mẫu hình ảnh + 6 mẫu lỗi, manifest và golden PNG](../benchmark/fastsvg/manifest.json)), tạo ảnh chuẩn (`rsvg-convert`) và runner so pixel ([diff_runner.py](../benchmark/fastsvg/diff_runner.py)).
+- [x] **09 · FastSVG** — Đọc XML không phụ thuộc ngoài và toàn bộ lệnh path (`packages/fastsvg_core`), kiểm tra cú pháp lỗi, chặn DTD/script/external IO, giới hạn tài nguyên và tham chiếu vòng.
+- [x] **10 · FastSVG** — Biên dịch một lần ra `FastSvgScene` bất biến, dùng lại scene vẽ 20/20 mẫu P0 đạt chuẩn trên cả Dart CPU và Flutter (`packages/fastsvg`) với 0 lần dựng lại `ui.Path` sau lần vẽ đầu.
 
 ## 3. FastLottie
 
@@ -104,6 +104,8 @@ So sánh chi phí cập nhật tile với vẽ lại toàn bộ trên cả cản
 Kiểm chứng việc chia sẻ composition, bỏ qua frame trùng, dừng vẽ ngoài màn hình, prewarm theo hướng cuộn và điều chỉnh cache theo DPR hoặc áp lực bộ nhớ. Xem [playback](playback-experiments.md) và [ngân sách cache](lod-cache.md).
 
 ## 4. FastSVG
+
+Xem [kế hoạch phát triển FastSVG](fastsvg.md) để đối chiếu renderer, các phần FastVector còn thiếu, API tùy biến lúc chạy và điều kiện qua từng mốc. [Khảo sát SVG ban đầu](../benchmark/fastsvg/README.md) ghi lại bộ mẫu và cách lặp lại các phép thử.
 
 Tập trung vào icon, illustration và asset của design system trong ứng dụng Flutter. Mức P0 xác định phạm vi bản thử nghiệm đầu tiên. Mỗi tính năng chưa hỗ trợ cần có chẩn đoán chỉ rõ phần tử hoặc thuộc tính liên quan.
 

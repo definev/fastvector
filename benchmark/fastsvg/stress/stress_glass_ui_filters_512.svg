@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<defs>
+<linearGradient id="bg-mesh" x1="0%" y1="0%" x2="100%" y2="100%">
+<stop offset="0%" stop-color="#0F172A"/>
+<stop offset="45%" stop-color="#1E1B4B"/>
+<stop offset="100%" stop-color="#0C4A6E"/>
+</linearGradient>
+<radialGradient id="orb-cyan" cx="35%" cy="35%" r="65%" gradientTransform="rotate(20 0.5 0.5)">
+<stop offset="0%" stop-color="#38BDF8" stop-opacity="0.95"/>
+<stop offset="55%" stop-color="#0284C7" stop-opacity="0.55"/>
+<stop offset="100%" stop-color="#0284C7" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="orb-pink" cx="50%" cy="50%" r="55%">
+<stop offset="0%" stop-color="#F472B6" stop-opacity="0.9"/>
+<stop offset="60%" stop-color="#A855F7" stop-opacity="0.45"/>
+<stop offset="100%" stop-color="#6B21A8" stop-opacity="0"/>
+</radialGradient>
+<linearGradient id="card-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+<stop offset="100%" stop-color="#94A3B8" stop-opacity="0.08"/>
+</linearGradient>
+<linearGradient id="mask-fade" x1="0%" y1="0%" x2="0%" y2="100%">
+<stop offset="0%" stop-color="#FFFFFF"/>
+<stop offset="70%" stop-color="#CCCCCC"/>
+<stop offset="100%" stop-color="#222222"/>
+</linearGradient>
+<mask id="card-luma-mask" maskUnits="objectBoundingBox" x="0" y="0" width="1" height="1">
+<rect x="0" y="0" width="512" height="512" fill="url(#mask-fade)"/>
+</mask>
+<filter id="soft-shadow-sm" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+<feDropShadow dx="0" dy="6" stdDeviation="4" flood-color="#020617" flood-opacity="0.45"/>
+</filter>
+<filter id="soft-shadow-lg" x="-25%" y="-25%" width="150%" height="150%" color-interpolation-filters="sRGB">
+<feGaussianBlur in="SourceAlpha" stdDeviation="10" result="blur"/>
+<feOffset in="blur" dx="0" dy="14" result="off"/>
+<feFlood flood-color="#020617" flood-opacity="0.55" result="clr"/>
+<feComposite in="clr" in2="off" operator="in" result="sh"/>
+<feMerge><feMergeNode in="sh"/><feMergeNode in="SourceGraphic"/></feMerge>
+</filter>
+<filter id="glow-orb" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+<feGaussianBlur stdDeviation="16"/>
+</filter>
+<filter id="inner-rim" x="-15%" y="-15%" width="130%" height="130%" color-interpolation-filters="sRGB">
+<feGaussianBlur in="SourceAlpha" stdDeviation="5" result="b"/>
+<feOffset dx="-2" dy="6" in="b" result="o"/>
+<feComposite in="o" in2="SourceAlpha" operator="out" result="cut"/>
+<feFlood flood-color="#38BDF8" flood-opacity="0.45" result="f"/>
+<feComposite in="f" in2="cut" operator="in" result="glow"/>
+<feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="glow"/></feMerge>
+</filter>
+</defs>
+<rect width="512" height="512" fill="url(#bg-mesh)"/>
+<g filter="url(#glow-orb)">
+<circle cx="130" cy="140" r="110" fill="url(#orb-cyan)"/>
+<circle cx="385" cy="340" r="125" fill="url(#orb-pink)"/>
+</g>
+<g filter="url(#soft-shadow-lg)">
+<rect x="28" y="32" width="220" height="145" rx="18" fill="url(#card-grad)" stroke="#E2E8F0" stroke-opacity="0.45" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
+<g mask="url(#card-luma-mask)" style="mix-blend-mode:screen"><path d="M44 151 L59.7 130.5 L75.3 137.8 L91.0 129.4 L106.7 110.2 L122.3 92.0 L138.0 85.8 L153.7 95.3 L169.3 114.8 L185.0 132.5 L200.7 137.6 L216.3 127.0 L232.0 107.2 L232 161 L44 161 Z" fill="#38BDF8" fill-opacity="0.45"/><path d="M44 151 L59.7 130.5 L75.3 137.8 L91.0 129.4 L106.7 110.2 L122.3 92.0 L138.0 85.8 L153.7 95.3 L169.3 114.8 L185.0 132.5 L200.7 137.6 L216.3 127.0 L232.0 107.2" fill="none" stroke="#38BDF8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="44" y="48" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.22"/>
+<rect x="90" y="48" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.34"/>
+<rect x="136" y="48" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.46"/>
+</g>
+<g filter="url(#soft-shadow-sm)">
+<rect x="264" y="32" width="220" height="145" rx="18" fill="url(#card-grad)" stroke="#E2E8F0" stroke-opacity="0.45" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
+<g mask="url(#card-luma-mask)" style="mix-blend-mode:overlay"><path d="M280 151 L295.7 137.2 L311.3 125.2 L327.0 105.1 L342.7 89.0 L358.3 86.7 L374.0 99.6 L389.7 119.9 L405.3 135.2 L421.0 136.3 L436.7 122.5 L452.3 102.2 L468.0 87.7 L468 161 L280 161 Z" fill="#F472B6" fill-opacity="0.45"/><path d="M280 151 L295.7 137.2 L311.3 125.2 L327.0 105.1 L342.7 89.0 L358.3 86.7 L374.0 99.6 L389.7 119.9 L405.3 135.2 L421.0 136.3 L436.7 122.5 L452.3 102.2 L468.0 87.7" fill="none" stroke="#F472B6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="280" y="48" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.22"/>
+<rect x="326" y="48" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.34"/>
+<rect x="372" y="48" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.46"/>
+</g>
+<g filter="url(#inner-rim)">
+<rect x="28" y="196" width="290" height="138" rx="18" fill="url(#card-grad)" stroke="#E2E8F0" stroke-opacity="0.45" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
+<g mask="url(#card-luma-mask)" style="mix-blend-mode:normal"><path d="M44 308 L65.5 280.2 L87.0 260.9 L108.5 248.3 L130.0 250.0 L151.5 265.0 L173.0 284.2 L194.5 295.9 L216.0 293.1 L237.5 277.4 L259.0 258.4 L280.5 247.5 L302.0 251.5 L302 318 L44 318 Z" fill="#34D399" fill-opacity="0.45"/><path d="M44 308 L65.5 280.2 L87.0 260.9 L108.5 248.3 L130.0 250.0 L151.5 265.0 L173.0 284.2 L194.5 295.9 L216.0 293.1 L237.5 277.4 L259.0 258.4 L280.5 247.5 L302.0 251.5" fill="none" stroke="#34D399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="44" y="212" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.22"/>
+<rect x="90" y="212" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.34"/>
+<rect x="136" y="212" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.46"/>
+</g>
+<g filter="url(#soft-shadow-sm)">
+<rect x="334" y="196" width="150" height="138" rx="18" fill="url(#card-grad)" stroke="#E2E8F0" stroke-opacity="0.45" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
+<g mask="url(#card-luma-mask)" style="mix-blend-mode:multiply"><path d="M350 308 L359.8 256.7 L369.7 247.2 L379.5 252.7 L389.3 269.8 L399.2 288.2 L409.0 296.7 L418.8 290.1 L428.7 272.5 L438.5 254.5 L448.3 247.1 L458.2 254.7 L468.0 272.7 L468 318 L350 318 Z" fill="#FBBF24" fill-opacity="0.45"/><path d="M350 308 L359.8 256.7 L369.7 247.2 L379.5 252.7 L389.3 269.8 L399.2 288.2 L409.0 296.7 L418.8 290.1 L428.7 272.5 L438.5 254.5 L448.3 247.1 L458.2 254.7 L468.0 272.7" fill="none" stroke="#FBBF24" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="350" y="212" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.22"/>
+<rect x="396" y="212" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.34"/>
+<rect x="442" y="212" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.46"/>
+</g>
+<g filter="url(#soft-shadow-lg)">
+<rect x="28" y="352" width="215" height="132" rx="18" fill="url(#card-grad)" stroke="#E2E8F0" stroke-opacity="0.45" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
+<g mask="url(#card-luma-mask)" style="mix-blend-mode:hard-light"><path d="M44 458 L59.2 400.9 L74.5 409.6 L89.8 427.4 L105.0 443.5 L120.2 448.1 L135.5 438.5 L150.8 420.5 L166.0 404.9 L181.2 401.3 L196.5 411.9 L211.8 430.1 L227.0 445.0 L227 468 L44 468 Z" fill="#A78BFA" fill-opacity="0.45"/><path d="M44 458 L59.2 400.9 L74.5 409.6 L89.8 427.4 L105.0 443.5 L120.2 448.1 L135.5 438.5 L150.8 420.5 L166.0 404.9 L181.2 401.3 L196.5 411.9 L211.8 430.1 L227.0 445.0" fill="none" stroke="#A78BFA" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="44" y="368" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.22"/>
+<rect x="90" y="368" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.34"/>
+<rect x="136" y="368" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.46"/>
+</g>
+<g filter="url(#soft-shadow-sm)">
+<rect x="259" y="352" width="225" height="132" rx="18" fill="url(#card-grad)" stroke="#E2E8F0" stroke-opacity="0.45" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
+<g mask="url(#card-luma-mask)" style="mix-blend-mode:screen"><path d="M275 458 L291.1 413.6 L307.2 432.0 L323.2 446.0 L339.3 447.0 L355.4 434.4 L371.5 415.9 L387.6 402.7 L403.7 402.8 L419.8 416.1 L435.8 434.6 L451.9 447.0 L468.0 445.9 L468 468 L275 468 Z" fill="#FB7185" fill-opacity="0.45"/><path d="M275 458 L291.1 413.6 L307.2 432.0 L323.2 446.0 L339.3 447.0 L355.4 434.4 L371.5 415.9 L387.6 402.7 L403.7 402.8 L419.8 416.1 L435.8 434.6 L451.9 447.0 L468.0 445.9" fill="none" stroke="#FB7185" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="275" y="368" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.22"/>
+<rect x="321" y="368" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.34"/>
+<rect x="367" y="368" width="36" height="10" rx="5" fill="#F8FAFC" fill-opacity="0.46"/>
+</g>
+</svg>

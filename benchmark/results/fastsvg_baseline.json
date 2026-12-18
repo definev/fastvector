@@ -1,0 +1,66 @@
+{
+  "date": "2026-12-17",
+  "host": "macos_arm64",
+  "dart_version": "3.15.0-256.0.dev",
+  "competitors": {
+    "flutter_svg": "2.3.2",
+    "vector_graphics": "1.2.6",
+    "vector_graphics_compiler": "1.3.9",
+    "jovial_svg": "1.1.29",
+    "librsvg": "rsvg-convert 2.61.4"
+  },
+  "fastsvg_aot_cpu": {
+    "simd_supported": true,
+    "packed_geometry_26_fixtures_bytes": 14223,
+    "p0_20_parse_compile_p50_us": 414.0,
+    "p0_per_icon_avg_p50_us": 20.7,
+    "repo_logo_parse_compile_p50_us": 42.0,
+    "cpu_native_simd_p0_20_at_48px_p50_us": 700.0,
+    "cpu_native_simd_p0_20_at_128px_p50_us": 1120.0,
+    "cpu_pure_dart_p0_20_at_128px_p50_us": 2636.0,
+    "cpu_native_simd_repo_logo_380x360_p50_us": 53749.0,
+    "cpu_pure_dart_repo_logo_380x360_p50_us": 72781.0,
+    "rsvg_convert_cli_repo_logo_380x360_p50_us": 48184.0
+  },
+  "dart_aot_vs_vector_graphics_compiler": {
+    "p0_19_shared_vgc_crashed_on_06_units": {
+      "fastsvg_p50_us": 515.0,
+      "vgc_parse_p50_us": 426.0,
+      "vgc_encode_vec_p50_us": 557.0,
+      "speedup_vs_vgc_encode": 1.08
+    },
+    "repo_logo_full_mask_filter_vs_vgc_dropped": {
+      "fastsvg_p50_us": 42.0,
+      "vgc_parse_p50_us": 83.0,
+      "vgc_encode_vec_p50_us": 99.0,
+      "speedup_vs_vgc_parse": 1.98,
+      "speedup_vs_vgc_encode": 2.36
+    },
+    "real_world_60_icons_map_launcher_and_flags": {
+      "fastsvg_p50_us": 16629.0,
+      "vgc_parse_p50_us": 23201.0,
+      "vgc_encode_vec_p50_us": 44790.0,
+      "speedup_vs_vgc_parse": 1.40,
+      "speedup_vs_vgc_encode": 2.69
+    }
+  },
+  "flutter_runtime_vs_competitors": {
+    "load_19_shared_p0_fixtures_jit": {
+      "fastsvg_p50_us": 931.0,
+      "flutter_svg_loadPicture_p50_us": 614.0,
+      "jovial_svg_fromSvgString_p50_us": 1710.0,
+      "note": "flutter_svg crashed on 06_units_and_percentages (20mm)"
+    },
+    "draw_icon_200x": {
+      "fastsvg_vector_cached_path_p50_us": 995.0,
+      "jovial_svg_paint_p50_us": 621.0,
+      "flutter_svg_cached_picture_replay_p50_us": 275.0
+    },
+    "theme_currentColor_switch_100x": {
+      "fastsvg_zero_reparse_p50_us": 388.0,
+      "flutter_svg_reparse_loader_p50_us": 1605.0,
+      "jovial_svg_modifyCurrentColor_p50_us": 319.0,
+      "fastsvg_vs_flutter_svg_x": 4.14
+    }
+  }
+}
