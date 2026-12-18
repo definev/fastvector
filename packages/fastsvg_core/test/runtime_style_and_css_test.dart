@@ -323,6 +323,41 @@ void main() {
       expect((_pixelAt(surf, 30, 10) >> 16) & 0xFF, inInclusiveRange(126, 129));
       expect(_pixelAt(surf, 50, 10), 0xFF0000FF);
     });
+
+    test('_FilterExecutor memoizes diamond DAGs instead of dropping branches above 64 evals', () {
+      // 8 chained feMerge nodes reusing previous result twice -> 2^8 = 256 evals without memo.
+      const svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20">
+  <defs>
+    <filter id="dag" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+      <feFlood flood-color="#FF0000" result="r0"/>
+      <feMerge result="r1"><feMergeNode in="r0"/><feMergeNode in="r0"/></feMerge>
+      <feMerge result="r2"><feMergeNode in="r1"/><feMergeNode in="r1"/></feMerge>
+      <feMerge result="r3"><feMergeNode in="r2"/><feMergeNode in="r2"/></feMerge>
+      <feMerge result="r4"><feMergeNode in="r3"/><feMergeNode in="r3"/></feMerge>
+      <feMerge result="r5"><feMergeNode in="r4"/><feMergeNode in="r4"/></feMerge>
+      <feMerge result="r6"><feMergeNode in="r5"/><feMergeNode in="r5"/></feMerge>
+      <feMerge result="r7"><feMergeNode in="r6"/><feMergeNode in="r6"/></feMerge>
+      <feMerge><feMergeNode in="r7"/><feMergeNode in="r7"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="20" height="20" filter="url(#dag)"/>
+</svg>''';
+      final scene = FastSvgDocument.parse(svg);
+      final backend = SoftwareVectorBackend(preferNative: false);
+      final surf = PixelBufferSurface(20, 20);
+      final offCanvas = _OffscreenCapableCanvas(
+        backend,
+        backend.openCanvas(surf),
+      );
+      addTearDown(() {
+        offCanvas.dispose();
+        surf.dispose();
+        backend.dispose();
+      });
+      scene.draw(offCanvas);
+      expect(_pixelAt(surf, 10, 10), 0xFFFF0000);
+    });
   });
 }
 

@@ -423,6 +423,8 @@ void executeSvgFilter(
   Rect2D? targetBBox,
   Color32 currentColor,
   void Function() drawSourceGraphic, {
+  void Function(VectorCanvas target, Affine2D targetCtm)? drawSourceGraphicOn,
+  double deviceScale = 1.0,
   Map<String, Color32> tokens = const {},
   Map<String, Color32> defaultTokens = const {},
   bool needsSourceIsolation = true,
@@ -451,6 +453,8 @@ void executeSvgFilter(
     tokens,
     defaultTokens,
     needsSourceIsolation: needsSourceIsolation,
+    drawSourceGraphicOn: drawSourceGraphicOn,
+    deviceScale: deviceScale,
   ).run();
 }
 
@@ -834,11 +838,16 @@ final class _FilterExecutor {
     this.tokens,
     this.defaultTokens, {
     required this.needsSourceIsolation,
+    this.drawSourceGraphicOn,
+    double deviceScale = 1.0,
   }) : scaleX = filter.primitiveUnits == SvgUnits.objectBoundingBox
            ? (targetBBox?.width ?? 1.0)
            : 1.0,
        scaleY = filter.primitiveUnits == SvgUnits.objectBoundingBox
            ? (targetBBox?.height ?? 1.0)
+           : 1.0,
+       _deviceScale = deviceScale.isFinite && deviceScale > 0
+           ? deviceScale
            : 1.0 {
     for (var i = 0; i < filter.primitives.length; i++) {
       final res = filter.primitives[i].result;
@@ -846,6 +855,7 @@ final class _FilterExecutor {
         (namedIndex[res] ??= <int>[]).add(i);
       }
     }
+    _analyzeDag();
   }
 
   final VectorCanvas canvas;
@@ -855,12 +865,55 @@ final class _FilterExecutor {
   final double scaleY;
   final Color32 currentColor;
   final void Function() drawSourceGraphic;
+  final void Function(VectorCanvas target, Affine2D targetCtm)?
+  drawSourceGraphicOn;
+  final double _deviceScale;
   final Map<String, Color32> tokens;
   final Map<String, Color32> defaultTokens;
   final bool needsSourceIsolation;
   final namedIndex = <String, List<int>>{};
+  late final List<int> _refCounts;
+  bool _useMemo = false;
+  final _memo = <int, VectorImage>{};
   int _evalCount = 0;
   static const int _maxEvaluations = 64;
+
+  void _analyzeDag() {
+    final n = filter.primitives.length;
+    _refCounts = List<int>.filled(n, 0);
+    final costs = List<int>.filled(n, 1);
+
+    int costForRef(String? ref, int consumerIdx) {
+      final target = _resolveInputIndex(ref, consumerIdx);
+      if (target == null) return 0;
+      _refCounts[target]++;
+      return costs[target];
+    }
+
+    for (var i = 0; i < n; i++) {
+      final p = filter.primitives[i];
+      var c = 1;
+      switch (p) {
+        case FeFlood():
+          break;
+        case FeOffset(:final input):
+        case FeGaussianBlur(:final input):
+        case FeColorMatrix(:final input):
+        case FeDropShadow(:final input):
+          c += costForRef(input, i);
+        case FeBlend(:final input1, :final input2):
+        case FeComposite(:final input1, :final input2):
+          c += costForRef(input1, i);
+          c += costForRef(input2, i);
+        case FeMerge(:final inputs):
+          for (final inp in inputs) {
+            c += costForRef(inp, i);
+          }
+      }
+      costs[i] = c > _maxEvaluations + 1 ? _maxEvaluations + 1 : c;
+    }
+    _useMemo = n > 0 && costs[n - 1] > _maxEvaluations;
+  }
 
   Color32 _resolveColor(
     String? tokenName,
@@ -879,6 +932,7 @@ final class _FilterExecutor {
     try {
       canvas.clipRect(filterRegion);
       _emitPrimitive(
+        canvas,
         filter.primitives.length - 1,
         filterRegion,
         isolateSource: true,
@@ -888,35 +942,70 @@ final class _FilterExecutor {
     }
   }
 
-  void _emitSourceGraphic(Rect2D activeBounds, bool isolateSource) {
+  void _emitSourceGraphic(
+    VectorCanvas target,
+    Rect2D activeBounds,
+    bool isolateSource,
+  ) {
+    void invoke() {
+      if (identical(target, canvas)) {
+        drawSourceGraphic();
+      } else {
+        drawSourceGraphicOn!(target, _memoTransform);
+      }
+    }
+
     if (!isolateSource || !needsSourceIsolation) {
-      drawSourceGraphic();
+      invoke();
       return;
     }
     // SVG Filter Effects: SourceGraphic is an isolated transparency group so
     // descendant mix-blend-mode never blends against the backdrop or earlier
     // filter inputs (such as drop shadows in feDropShadow / feMerge).
-    canvas.saveLayer(activeBounds, VectorPaint());
+    target.saveLayer(activeBounds, VectorPaint());
     try {
-      drawSourceGraphic();
+      invoke();
     } finally {
-      canvas.restore();
+      target.restore();
     }
   }
 
-  void _emitSourceAlpha(Rect2D activeBounds) {
-    canvas.saveLayer(
+  void _emitSourceAlpha(VectorCanvas target, Rect2D activeBounds) {
+    target.saveLayer(
       activeBounds,
       VectorPaint()..colorFilter = _sourceAlphaColorFilter,
     );
     try {
-      drawSourceGraphic();
+      if (identical(target, canvas)) {
+        drawSourceGraphic();
+      } else {
+        drawSourceGraphicOn!(target, _memoTransform);
+      }
     } finally {
-      canvas.restore();
+      target.restore();
     }
   }
 
+  Affine2D get _memoTransform {
+    final sx = _memoWidth / filterRegion.width;
+    final sy = _memoHeight / filterRegion.height;
+    return Affine2D(
+      sx,
+      0.0,
+      0.0,
+      sy,
+      -filterRegion.left * sx,
+      -filterRegion.top * sy,
+    );
+  }
+
+  int get _memoWidth =>
+      (filterRegion.width * _deviceScale).ceil().clamp(1, 2048);
+  int get _memoHeight =>
+      (filterRegion.height * _deviceScale).ceil().clamp(1, 2048);
+
   void _emitInput(
+    VectorCanvas target,
     String? ref,
     int currentIdx,
     Rect2D activeBounds, {
@@ -924,9 +1013,10 @@ final class _FilterExecutor {
   }) {
     if (ref == null || ref.isEmpty) {
       if (currentIdx <= 0) {
-        _emitSourceGraphic(activeBounds, isolateSource);
+        _emitSourceGraphic(target, activeBounds, isolateSource);
       } else {
         _emitPrimitive(
+          target,
           currentIdx - 1,
           activeBounds,
           isolateSource: isolateSource,
@@ -935,33 +1025,74 @@ final class _FilterExecutor {
       return;
     }
     if (ref == 'SourceGraphic') {
-      _emitSourceGraphic(activeBounds, isolateSource);
+      _emitSourceGraphic(target, activeBounds, isolateSource);
       return;
     }
     if (ref == 'SourceAlpha') {
-      _emitSourceAlpha(activeBounds);
+      _emitSourceAlpha(target, activeBounds);
       return;
     }
     final targetIdx = _precedingResult(namedIndex[ref], currentIdx);
     if (targetIdx != null) {
-      _emitPrimitive(targetIdx, activeBounds, isolateSource: isolateSource);
+      _emitPrimitive(
+        target,
+        targetIdx,
+        activeBounds,
+        isolateSource: isolateSource,
+      );
     } else if (currentIdx > 0) {
       _emitPrimitive(
+        target,
         currentIdx - 1,
         activeBounds,
         isolateSource: isolateSource,
       );
     } else {
-      _emitSourceGraphic(activeBounds, isolateSource);
+      _emitSourceGraphic(target, activeBounds, isolateSource);
     }
   }
 
   void _emitPrimitive(
+    VectorCanvas target,
     int idx,
     Rect2D activeBounds, {
     required bool isolateSource,
   }) {
+    if (_useMemo &&
+        _refCounts[idx] >= 2 &&
+        drawSourceGraphicOn != null &&
+        filterRegion.width > 0 &&
+        filterRegion.height > 0) {
+      var img = _memo[idx];
+      if (img == null) {
+        img = canvas.renderOffscreenImage(_memoWidth, _memoHeight, (off) {
+          off.transform(_memoTransform);
+          _emitPrimitiveBody(off, idx, filterRegion, isolateSource: true);
+        });
+        if (img != null) {
+          _memo[idx] = img;
+        }
+      }
+      if (img != null) {
+        target.drawImageRect(
+          img,
+          Rect2D.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+          filterRegion,
+          VectorPaint(),
+        );
+        return;
+      }
+    }
     if (++_evalCount > _maxEvaluations) return;
+    _emitPrimitiveBody(target, idx, activeBounds, isolateSource: isolateSource);
+  }
+
+  void _emitPrimitiveBody(
+    VectorCanvas target,
+    int idx,
+    Rect2D activeBounds, {
+    required bool isolateSource,
+  }) {
     final prim = filter.primitives[idx];
     switch (prim) {
       case FeFlood(
@@ -973,7 +1104,7 @@ final class _FilterExecutor {
         final base = _resolveColor(tokenName, isCurrentColor, color);
         final a = (((base.argb >>> 24) * opacity).round()).clamp(0, 255);
         if (a > 0) {
-          canvas.drawRect(
+          target.drawRect(
             filterRegion,
             VectorPaint()
               ..color = Color32((a << 24) | (base.argb & 0x00FFFFFF)),
@@ -983,17 +1114,18 @@ final class _FilterExecutor {
       case FeOffset(:final input, :final dx, :final dy):
         final sx = dx * scaleX;
         final sy = dy * scaleY;
-        canvas.save();
+        target.save();
         try {
-          canvas.translate(sx, sy);
+          target.translate(sx, sy);
           _emitInput(
+            target,
             input,
             idx,
             activeBounds.shift(Offset2D(-sx, -sy)),
             isolateSource: isolateSource,
           );
         } finally {
-          canvas.restore();
+          target.restore();
         }
 
       case FeGaussianBlur(
@@ -1004,90 +1136,126 @@ final class _FilterExecutor {
         final sx = math.max(0.0, stdDeviationX * scaleX);
         final sy = math.max(0.0, stdDeviationY * scaleY);
         if (sx == 0.0 && sy == 0.0) {
-          _emitInput(input, idx, activeBounds, isolateSource: isolateSource);
+          _emitInput(
+            target,
+            input,
+            idx,
+            activeBounds,
+            isolateSource: isolateSource,
+          );
           return;
         }
         final halo = math.max(sx, sy) * 3.0;
         final expanded = activeBounds.inflate(halo);
-        canvas.saveBlurLayer(expanded, sx, sy);
+        target.saveBlurLayer(expanded, sx, sy);
         try {
-          _emitInput(input, idx, expanded, isolateSource: false);
+          _emitInput(target, input, idx, expanded, isolateSource: false);
         } finally {
-          canvas.restore();
+          target.restore();
         }
 
       case FeColorMatrix(:final input, :final matrix):
-        canvas.saveLayer(
+        target.saveLayer(
           activeBounds,
           VectorPaint()..colorFilter = VectorColorFilter.matrix(matrix),
         );
         try {
-          _emitInput(input, idx, activeBounds, isolateSource: false);
+          _emitInput(target, input, idx, activeBounds, isolateSource: false);
         } finally {
-          canvas.restore();
+          target.restore();
         }
 
       case FeMerge(:final inputs):
         for (final input in inputs) {
-          _emitInput(input, idx, activeBounds, isolateSource: true);
+          _emitInput(target, input, idx, activeBounds, isolateSource: true);
         }
 
       case FeBlend(:final input1, :final input2, :final mode):
-        canvas.saveLayer(activeBounds, VectorPaint());
+        target.saveLayer(activeBounds, VectorPaint());
         try {
-          _emitInput(input2, idx, activeBounds, isolateSource: false);
-          canvas.saveLayer(activeBounds, VectorPaint()..blendMode = mode);
+          _emitInput(target, input2, idx, activeBounds, isolateSource: false);
+          target.saveLayer(activeBounds, VectorPaint()..blendMode = mode);
           try {
-            _emitInput(input1, idx, activeBounds, isolateSource: false);
+            _emitInput(target, input1, idx, activeBounds, isolateSource: false);
           } finally {
-            canvas.restore();
+            target.restore();
           }
         } finally {
-          canvas.restore();
+          target.restore();
         }
 
       case FeComposite(:final input1, :final input2, :final operator):
         switch (operator) {
           case FeCompositeOp.over:
-            _emitInput(input2, idx, activeBounds, isolateSource: true);
-            _emitInput(input1, idx, activeBounds, isolateSource: true);
+            _emitInput(target, input2, idx, activeBounds, isolateSource: true);
+            _emitInput(target, input1, idx, activeBounds, isolateSource: true);
           case FeCompositeOp.outOp:
-            canvas.saveLayer(activeBounds, VectorPaint());
+            target.saveLayer(activeBounds, VectorPaint());
             try {
-              _emitInput(input1, idx, activeBounds, isolateSource: false);
-              canvas.saveLayer(
+              _emitInput(
+                target,
+                input1,
+                idx,
+                activeBounds,
+                isolateSource: false,
+              );
+              target.saveLayer(
                 activeBounds,
                 VectorPaint()..blendMode = BlendMode2D.dstOut,
               );
               try {
-                _emitInput(input2, idx, activeBounds, isolateSource: false);
+                _emitInput(
+                  target,
+                  input2,
+                  idx,
+                  activeBounds,
+                  isolateSource: false,
+                );
               } finally {
-                canvas.restore();
+                target.restore();
               }
             } finally {
-              canvas.restore();
+              target.restore();
             }
           case FeCompositeOp.inOp:
             // Fast path: classic SVG/Figma drop-shadow / color-tint pattern
             // `feComposite(in: FeFlood(color), in2: input2, operator: in)`
             // collapses 2-4 nested offscreen GPU saveLayers into ONE saveLayer!
-            if (_tryEmitFloodInComposite(input1, input2, idx, activeBounds)) {
+            if (_tryEmitFloodInComposite(
+              target,
+              input1,
+              input2,
+              idx,
+              activeBounds,
+            )) {
               return;
             }
-            canvas.saveLayer(activeBounds, VectorPaint());
+            target.saveLayer(activeBounds, VectorPaint());
             try {
-              _emitInput(input2, idx, activeBounds, isolateSource: false);
-              canvas.saveLayer(
+              _emitInput(
+                target,
+                input2,
+                idx,
+                activeBounds,
+                isolateSource: false,
+              );
+              target.saveLayer(
                 activeBounds,
                 VectorPaint()..blendMode = BlendMode2D.srcIn,
               );
               try {
-                _emitInput(input1, idx, activeBounds, isolateSource: false);
+                _emitInput(
+                  target,
+                  input1,
+                  idx,
+                  activeBounds,
+                  isolateSource: false,
+                );
               } finally {
-                canvas.restore();
+                target.restore();
               }
             } finally {
-              canvas.restore();
+              target.restore();
             }
           case FeCompositeOp.atop || FeCompositeOp.xor || FeCompositeOp.lighter:
             final mode = switch (operator) {
@@ -1096,17 +1264,29 @@ final class _FilterExecutor {
               FeCompositeOp.lighter => BlendMode2D.plus,
               _ => BlendMode2D.srcOver,
             };
-            canvas.saveLayer(activeBounds, VectorPaint());
+            target.saveLayer(activeBounds, VectorPaint());
             try {
-              _emitInput(input2, idx, activeBounds, isolateSource: false);
-              canvas.saveLayer(activeBounds, VectorPaint()..blendMode = mode);
+              _emitInput(
+                target,
+                input2,
+                idx,
+                activeBounds,
+                isolateSource: false,
+              );
+              target.saveLayer(activeBounds, VectorPaint()..blendMode = mode);
               try {
-                _emitInput(input1, idx, activeBounds, isolateSource: false);
+                _emitInput(
+                  target,
+                  input1,
+                  idx,
+                  activeBounds,
+                  isolateSource: false,
+                );
               } finally {
-                canvas.restore();
+                target.restore();
               }
             } finally {
-              canvas.restore();
+              target.restore();
             }
         }
 
@@ -1133,42 +1313,54 @@ final class _FilterExecutor {
             floodColor,
             BlendMode2D.srcIn,
           );
-          canvas.save();
+          target.save();
           try {
-            canvas.translate(offX, offY);
+            target.translate(offX, offY);
             final shadowBounds = activeBounds
                 .shift(Offset2D(-offX, -offY))
                 .inflate(math.max(sx, sy) * 3.0);
             if (sx > 0 || sy > 0) {
               // Single-pass combined blur + colorFilter saveLayer (eliminates
               // an extra offscreen GPU render target per drop shadow).
-              canvas.saveBlurLayer(
+              target.saveBlurLayer(
                 shadowBounds,
                 sx,
                 sy,
                 colorFilter: colorFilter,
               );
               try {
-                _emitInput(input, idx, shadowBounds, isolateSource: false);
+                _emitInput(
+                  target,
+                  input,
+                  idx,
+                  shadowBounds,
+                  isolateSource: false,
+                );
               } finally {
-                canvas.restore();
+                target.restore();
               }
             } else {
-              canvas.saveLayer(
+              target.saveLayer(
                 shadowBounds,
                 VectorPaint()..colorFilter = colorFilter,
               );
               try {
-                _emitInput(input, idx, shadowBounds, isolateSource: false);
+                _emitInput(
+                  target,
+                  input,
+                  idx,
+                  shadowBounds,
+                  isolateSource: false,
+                );
               } finally {
-                canvas.restore();
+                target.restore();
               }
             }
           } finally {
-            canvas.restore();
+            target.restore();
           }
         }
-        _emitInput(input, idx, activeBounds, isolateSource: true);
+        _emitInput(target, input, idx, activeBounds, isolateSource: true);
     }
   }
 
@@ -1187,6 +1379,7 @@ final class _FilterExecutor {
   /// into a single `saveBlurLayer(colorFilter: mode(flood, srcIn))` or single
   /// `saveLayer(colorFilter: mode(flood, srcIn))`.
   bool _tryEmitFloodInComposite(
+    VectorCanvas target,
     String? input1,
     String? input2,
     int currentIdx,
@@ -1246,27 +1439,33 @@ final class _FilterExecutor {
             .inflate(halo);
 
     if (hasOff) {
-      canvas.save();
-      canvas.translate(offX, offY);
+      target.save();
+      target.translate(offX, offY);
     }
     try {
       if (blurX > 0.0 || blurY > 0.0) {
-        canvas.saveBlurLayer(
+        target.saveBlurLayer(
           layerBounds,
           blurX,
           blurY,
           colorFilter: colorFilter,
         );
       } else {
-        canvas.saveLayer(layerBounds, VectorPaint()..colorFilter = colorFilter);
+        target.saveLayer(layerBounds, VectorPaint()..colorFilter = colorFilter);
       }
       try {
-        _emitInput(effectiveRef, curIdx, layerBounds, isolateSource: false);
+        _emitInput(
+          target,
+          effectiveRef,
+          curIdx,
+          layerBounds,
+          isolateSource: false,
+        );
       } finally {
-        canvas.restore();
+        target.restore();
       }
     } finally {
-      if (hasOff) canvas.restore();
+      if (hasOff) target.restore();
     }
     return true;
   }
