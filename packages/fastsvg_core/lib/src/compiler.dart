@@ -1477,30 +1477,85 @@ final class _SvgCompiler {
           ? null
           : _resolveClipPath(parentClipRef, target, vp);
 
+      final (_, clipRootProps) = _stopScope(target);
+      var clipFontSize = 16.0;
+      final clipFsRaw = _prop(target, clipStyle, 'font-size');
+      if (clipFsRaw != null && clipFsRaw != 'inherit') {
+        final fs = _length(
+          _resolveCssVarString(clipFsRaw, clipRootProps),
+          reference: clipFontSize,
+          fontSize: clipFontSize,
+        );
+        if (fs != null && fs > 0) clipFontSize = fs;
+      }
+
+      Affine2D? combineXf(Affine2D? a, Affine2D? b) => switch ((a, b)) {
+        (null, null) => null,
+        (final x?, null) => x,
+        (null, final y?) => y,
+        (final x?, final y?) => x * y,
+      };
+
       final children = <SvgClipChild>[];
       void collectClipChild(
         XmlElementNode child,
         Affine2D? parentXf,
         FillRule2D inheritedRule,
+        double inheritedFontSize,
+        Map<String, String> inheritedProps,
       ) {
         _countExpandedNode(child);
+        if (!_matchesConditions(child)) return;
         final inline = _resourceCss(child);
         if (_prop(child, inline, 'display') == 'none' ||
             _prop(child, inline, 'visibility') == 'hidden') {
           return;
         }
+        final props = inline.keys.any((k) => k.startsWith('--'))
+            ? {...inheritedProps, ...inline}
+            : inheritedProps;
+        var fontSize = inheritedFontSize;
+        final fsRaw = _prop(child, inline, 'font-size');
+        if (fsRaw != null && fsRaw != 'inherit') {
+          final fs = _length(
+            _resolveCssVarString(fsRaw, props),
+            reference: fontSize,
+            fontSize: fontSize,
+          );
+          if (fs != null && fs > 0) fontSize = fs;
+        }
         final ruleRaw = _prop(child, inline, 'clip-rule');
-        final rule = ruleRaw == null
+        final rule = ruleRaw == null || ruleRaw == 'inherit'
             ? inheritedRule
             : (ruleRaw == 'evenodd' ? FillRule2D.evenOdd : FillRule2D.nonZero);
-        final ownXf = parseSvgTransform(_prop(child, inline, 'transform'));
-        final xf = switch ((parentXf, ownXf)) {
-          (null, null) => null,
-          (final a?, null) => a,
-          (null, final b?) => b,
-          (final a?, final b?) => a * b,
-        };
+
+        if (child.name == 'g' || child.name == 'a' || child.name == 'switch') {
+          final ownXf = _transformWithScope(
+            child,
+            inline,
+            clipVp,
+            fontSize,
+            props,
+          );
+          final xf = combineXf(parentXf, ownXf);
+          for (final grandChild in child.children) {
+            if (child.name == 'switch' && !_matchesConditions(grandChild)) {
+              continue;
+            }
+            collectClipChild(grandChild, xf, rule, fontSize, props);
+            if (child.name == 'switch') break;
+          }
+          return;
+        }
         if (child.name == 'use') {
+          final ownXf = _transformWithScope(
+            child,
+            inline,
+            clipVp,
+            fontSize,
+            props,
+          );
+          final xf = combineXf(parentXf, ownXf);
           final href = _href(child);
           if (href != null && href.startsWith('#')) {
             final refId = href.substring(1);
@@ -1509,15 +1564,23 @@ final class _SvgCompiler {
               try {
                 _checkRefDepth(child);
                 final ux =
-                    _length(child.attributes['x'], reference: clipVp.width) ??
+                    _length(
+                      child.attributes['x'],
+                      reference: clipVp.width,
+                      fontSize: fontSize,
+                    ) ??
                     0.0;
                 final uy =
-                    _length(child.attributes['y'], reference: clipVp.height) ??
+                    _length(
+                      child.attributes['y'],
+                      reference: clipVp.height,
+                      fontSize: fontSize,
+                    ) ??
                     0.0;
                 final useXf = (ux != 0 || uy != 0)
                     ? (xf ?? Affine2D.identity) * Affine2D(1, 0, 0, 1, ux, uy)
                     : xf;
-                collectClipChild(useTarget, useXf, rule);
+                collectClipChild(useTarget, useXf, rule, fontSize, props);
               } finally {
                 _useStack.remove(refId);
               }
@@ -1528,23 +1591,38 @@ final class _SvgCompiler {
         final geomIdx = _compileShapeGeometry(
           child,
           clipVp,
-          16.0,
+          fontSize,
           inline,
-          const {},
+          props,
         );
         if (geomIdx != null) {
+          final ownXf = _transformWithScope(
+            child,
+            inline,
+            clipVp,
+            fontSize,
+            props,
+            bounds: () => _geometries[geomIdx].getBounds(),
+          );
+          final xf = combineXf(parentXf, ownXf);
           children.add(
             SvgClipChild(geometryIndex: geomIdx, fillRule: rule, transform: xf),
           );
         }
       }
 
-      final clipXf = parseSvgTransform(_prop(target, clipStyle, 'transform'));
+      final clipXf = _transformWithScope(
+        target,
+        clipStyle,
+        clipVp,
+        clipFontSize,
+        clipRootProps,
+      );
       final clipRule = _prop(target, clipStyle, 'clip-rule') == 'evenodd'
           ? FillRule2D.evenOdd
           : FillRule2D.nonZero;
       for (final child in target.children) {
-        collectClipChild(child, clipXf, clipRule);
+        collectClipChild(child, clipXf, clipRule, clipFontSize, clipRootProps);
       }
 
       final idx = _clips.length;
@@ -1716,9 +1794,13 @@ final class _SvgCompiler {
         ),
       );
     }
+    final (_, filterProps) = _stopScope(target);
     final primitives = <SvgFilterPrimitive>[];
     for (final child in target.children) {
       final inline = _resourceCss(child);
+      final localProps = inline.keys.any((k) => k.startsWith('--'))
+          ? {...filterProps, ...inline}
+          : filterProps;
       final result = child.attributes['result'];
       for (final key in const ['in', 'in2']) {
         final input = child.attributes[key];
@@ -1764,18 +1846,19 @@ final class _SvgCompiler {
 
         case 'feFlood':
           final colorRaw = _prop(child, inline, 'flood-color') ?? '#000000';
-          final varRef = parseCssVarRef(colorRaw);
-          final tokName = varRef?.name;
-          final effectiveRaw = varRef != null
-              ? (varRef.fallback ?? '#000000')
-              : colorRaw;
+          final tokName = parseCssVarRef(colorRaw)?.name;
+          final effectiveRaw = _resolveCssVarString(colorRaw, localProps);
           final isCur = effectiveRaw.trim().toLowerCase() == 'currentcolor';
           final col = isCur
               ? const Color32(0xFF000000)
               : (parseSvgColor(effectiveRaw) ?? const Color32(0xFF000000));
-          final op =
-              parseFractionOrPercent(_prop(child, inline, 'flood-opacity')) ??
-              1.0;
+          final opRaw = _prop(child, inline, 'flood-opacity');
+          final op = opRaw == null
+              ? 1.0
+              : (parseFractionOrPercent(
+                      _resolveCssVarString(opRaw, localProps),
+                    ) ??
+                    1.0);
           primitives.add(
             FeFlood(
               color: col,
@@ -1863,18 +1946,19 @@ final class _SvgCompiler {
           final sx = nums.isNotEmpty ? nums[0] : 2.0;
           final sy = nums.length >= 2 ? nums[1] : sx;
           final colorRaw = _prop(child, inline, 'flood-color') ?? '#000000';
-          final varRef = parseCssVarRef(colorRaw);
-          final tokName = varRef?.name;
-          final effectiveRaw = varRef != null
-              ? (varRef.fallback ?? '#000000')
-              : colorRaw;
+          final tokName = parseCssVarRef(colorRaw)?.name;
+          final effectiveRaw = _resolveCssVarString(colorRaw, localProps);
           final isCur = effectiveRaw.trim().toLowerCase() == 'currentcolor';
           final col = isCur
               ? const Color32(0xFF000000)
               : (parseSvgColor(effectiveRaw) ?? const Color32(0xFF000000));
-          final op =
-              parseFractionOrPercent(_prop(child, inline, 'flood-opacity')) ??
-              1.0;
+          final opRaw = _prop(child, inline, 'flood-opacity');
+          final op = opRaw == null
+              ? 1.0
+              : (parseFractionOrPercent(
+                      _resolveCssVarString(opRaw, localProps),
+                    ) ??
+                    1.0);
           primitives.add(
             FeDropShadow(
               input: in1,
@@ -2398,6 +2482,26 @@ final class _SvgCompiler {
     _ViewportMetrics vp,
     _StyleState style, {
     Rect2D Function()? bounds,
+  }) => _transformWithScope(
+    node,
+    css,
+    vp,
+    style.fontSize,
+    style.customProps,
+    strokeWidth: style.strokeWidth,
+    hasStroke: style.stroke is! SvgNoPaint,
+    bounds: bounds,
+  );
+
+  Affine2D? _transformWithScope(
+    XmlElementNode node,
+    Map<String, String> css,
+    _ViewportMetrics vp,
+    double fontSize,
+    Map<String, String> customProps, {
+    double strokeWidth = 0.0,
+    bool hasStroke = false,
+    Rect2D Function()? bounds,
   }) {
     final raw = _prop(node, css, 'transform');
     if (raw == null || raw == 'none') return null;
@@ -2426,8 +2530,8 @@ final class _SvgCompiler {
         return xf;
       }
       ref = bounds();
-      if (box == 'stroke-box' && style.stroke is! SvgNoPaint) {
-        ref = ref.inflate(style.strokeWidth / 2);
+      if (box == 'stroke-box' && hasStroke) {
+        ref = ref.inflate(strokeWidth / 2);
       }
     } else if (box != 'view-box') {
       _diag(
@@ -2440,7 +2544,7 @@ final class _SvgCompiler {
     }
     final parts = _resolveCssVarString(
       origin ?? '0 0',
-      style.customProps,
+      customProps,
     ).trim().split(RegExp(r'\s+'));
     String x = parts.first, y = parts.length > 1 ? parts[1] : 'center';
     if (x == 'top' || x == 'bottom' || y == 'left' || y == 'right') {
@@ -2452,7 +2556,7 @@ final class _SvgCompiler {
       if (v == 'center') return size / 2;
       if (v == (horizontal ? 'left' : 'top')) return 0;
       if (v == (horizontal ? 'right' : 'bottom')) return size;
-      return _length(v, reference: size, fontSize: style.fontSize);
+      return _length(v, reference: size, fontSize: fontSize);
     }
 
     final dx = coord(x, ref.width, true), dy = coord(y, ref.height, false);

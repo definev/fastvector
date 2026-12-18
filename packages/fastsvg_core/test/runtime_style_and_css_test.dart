@@ -259,5 +259,224 @@ void main() {
       final all = scene.hitTestAll(const Offset2D(45, 20));
       expect(all.map((e) => e.nodeId).toList(), ['clipped', 'donut', 'bg']);
     });
+
+    test('currentColor stroke inside rotated+scaled group stays visible with _FlatDrawPlan', () {
+      const svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40">
+  <g transform="translate(20 20) rotate(45) scale(2)">
+    <path d="M-5 -4 H5" fill="none" stroke="currentColor" stroke-width="2"/>
+    <path d="M-5 -1 H5" fill="none" stroke="currentColor" stroke-width="2"/>
+    <path d="M-5 2 H5" fill="none" stroke="currentColor" stroke-width="2"/>
+    <path d="M-5 5 H5" fill="none" stroke="currentColor" stroke-width="2"/>
+  </g>
+</svg>''';
+      final scene = FastSvgDocument.parse(svg);
+      final backend = SoftwareVectorBackend(preferNative: false);
+      final surf = PixelBufferSurface(40, 40);
+      final rec = _OffscreenCapableCanvas(backend, backend.openCanvas(surf));
+      addTearDown(() {
+        rec.dispose();
+        surf.dispose();
+        backend.dispose();
+      });
+      // Force GPU path (_FlatDrawPlan) via non-SoftwareVectorCanvas wrapper.
+      scene.draw(
+        rec,
+        context: const FastSvgDrawContext(currentColor: Color32(0xFF123456)),
+      );
+      expect(rec.drawnStrokeColors, isNotEmpty);
+      expect(rec.drawnStrokeColors.every((c) => c == 0xFF123456), isTrue);
+    });
+
+    test('<clipPath><use href="#group"/></clipPath> and feFlood/feDropShadow CSS vars work', () {
+      const svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 20" width="60" height="20">
+  <defs>
+    <style>
+      :root { --fcol: #FF0000; --fop: 0.5; }
+    </style>
+    <g id="clipGrp">
+      <rect x="0" y="0" width="10" height="20"/>
+    </g>
+    <clipPath id="c"><use href="#clipGrp"/></clipPath>
+    <filter id="fl" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+      <feFlood flood-color="var(--fcol)" flood-opacity="var(--fop)"/>
+    </filter>
+    <filter id="ds" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0" stdDeviation="0" flood-color="var(--fcol)" flood-opacity="1"/>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="20" height="20" fill="#00FF00" clip-path="url(#c)"/>
+  <rect x="20" y="0" width="20" height="20" filter="url(#fl)"/>
+  <rect x="40" y="0" width="20" height="20" filter="url(#ds)" fill="#0000FF"/>
+</svg>''';
+      final scene = FastSvgDocument.parse(svg);
+      final backend = SoftwareVectorBackend(preferNative: false);
+      final surf = scene.renderToSurface(backend, 60, 20);
+      addTearDown(() {
+        surf.dispose();
+        backend.dispose();
+      });
+      expect(_pixelAt(surf, 5, 10), 0xFF00FF00);
+      expect(_pixelAt(surf, 15, 10), 0);
+      expect((_pixelAt(surf, 30, 10) >>> 24), inInclusiveRange(126, 129));
+      expect((_pixelAt(surf, 30, 10) >> 16) & 0xFF, inInclusiveRange(126, 129));
+      expect(_pixelAt(surf, 50, 10), 0xFF0000FF);
+    });
   });
+}
+
+final class _OffscreenCapableCanvas implements VectorCanvas {
+  _OffscreenCapableCanvas(this._backend, this._inner);
+
+  final SoftwareVectorBackend _backend;
+  final VectorCanvas _inner;
+  final List<int> drawnStrokeColors = <int>[];
+
+  @override
+  VectorBackendCapabilities get capabilities => _inner.capabilities;
+  @override
+  VectorPathFactory get paths => _inner.paths;
+  @override
+  void save() => _inner.save();
+  @override
+  void restore() => _inner.restore();
+  @override
+  void clipRect(Rect2D rect) => _inner.clipRect(rect);
+  @override
+  void clipPath(VectorPath path) => _inner.clipPath(path);
+  @override
+  void saveLayer(Rect2D? bounds, VectorPaint paint) =>
+      _inner.saveLayer(bounds, paint);
+  @override
+  void translate(double dx, double dy) => _inner.translate(dx, dy);
+  @override
+  void transform(Affine2D transform) => _inner.transform(transform);
+  @override
+  void drawRect(Rect2D rect, VectorPaint paint) => _inner.drawRect(rect, paint);
+  @override
+  void drawRoundedRect(
+    Rect2D rect,
+    double radiusX,
+    VectorPaint paint, {
+    double? radiusY,
+  }) => _inner.drawRoundedRect(rect, radiusX, paint, radiusY: radiusY);
+  @override
+  void drawCircle(Offset2D center, double radius, VectorPaint paint) =>
+      _inner.drawCircle(center, radius, paint);
+  @override
+  void drawBezierPath(VectorPath path, VectorPaint paint) {
+    if (paint.style == VectorStyle.stroke) {
+      drawnStrokeColors.add(paint.color.argb);
+    }
+    _inner.drawBezierPath(path, paint);
+  }
+
+  @override
+  void drawBezierPathRun(
+    List<VectorPath> paths,
+    List<VectorPaint> paints,
+    int start,
+    int count,
+  ) {
+    for (var i = start; i < start + count; i++) {
+      if (paints[i].style == VectorStyle.stroke) {
+        drawnStrokeColors.add(paints[i].color.argb);
+      }
+    }
+    _inner.drawBezierPathRun(paths, paints, start, count);
+  }
+
+  @override
+  void drawPolyPath(
+    PolyPath path,
+    VectorPaint paint, {
+    FillRule2D fillRule = FillRule2D.nonZero,
+  }) => _inner.drawPolyPath(path, paint, fillRule: fillRule);
+
+  @override
+  void drawGradient(
+    VectorPath path,
+    VectorGradient gradient,
+    VectorPaint paint,
+  ) => _inner.drawGradient(path, gradient, paint);
+  @override
+  void drawImageRect(
+    VectorImage image,
+    Rect2D src,
+    Rect2D dst,
+    VectorPaint paint,
+  ) => _inner.drawImageRect(image, src, dst, paint);
+  @override
+  void drawImage(VectorImage image, Offset2D offset, VectorPaint paint) =>
+      _inner.drawImage(image, offset, paint);
+  @override
+  VectorImage? renderOffscreenImage(
+    int width,
+    int height,
+    VectorDraw draw, {
+    Object? cacheKey,
+  }) {
+    final surf = PixelBufferSurface(width, height);
+    final c = _backend.openCanvas(surf);
+    try {
+      draw(c);
+    } finally {
+      c.dispose();
+    }
+    try {
+      return PixelVectorImage.fromPremultipliedBgra(
+        width,
+        height,
+        surf.copyBgraBytes().buffer.asUint32List(),
+      );
+    } finally {
+      surf.dispose();
+    }
+  }
+
+  @override
+  void compositeMatte(
+    Rect2D bounds, {
+    required VectorDraw content,
+    required VectorDraw matte,
+    MatteMode2D mode = MatteMode2D.alpha,
+    VectorPaint? paint,
+    bool isolateMatte = false,
+  }) => _inner.compositeMatte(
+    bounds,
+    content: content,
+    matte: matte,
+    mode: mode,
+    paint: paint,
+    isolateMatte: isolateMatte,
+  );
+
+  @override
+  void applyInnerShadow(
+    Rect2D bounds,
+    Offset2D offset,
+    Color32 color,
+    VectorDraw content, {
+    VectorPaint? paint,
+  }) => _inner.applyInnerShadow(bounds, offset, color, content, paint: paint);
+
+  @override
+  void applyBlur(
+    Rect2D? bounds,
+    double sigmaX,
+    double sigmaY,
+    VectorDraw content,
+  ) => _inner.applyBlur(bounds, sigmaX, sigmaY, content);
+
+  @override
+  void saveBlurLayer(
+    Rect2D? bounds,
+    double sigmaX,
+    double sigmaY, {
+    VectorColorFilter? colorFilter,
+  }) => _inner.saveBlurLayer(bounds, sigmaX, sigmaY, colorFilter: colorFilter);
+
+  @override
+  void dispose() => _inner.dispose();
 }
