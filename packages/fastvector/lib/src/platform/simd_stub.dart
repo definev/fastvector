@@ -88,6 +88,32 @@ bool nativeBlendRectAlpha(
   int alpha255,
 ) => false;
 
+bool nativeBlendSubrectAlpha(
+  NativePixelBuffer dst,
+  int dstOffset,
+  int dstStride,
+  NativePixelBuffer src,
+  int srcOffset,
+  int srcStride,
+  int width,
+  int height,
+  int mode,
+  int alpha255,
+) => false;
+
+bool nativeMatteComposite(
+  NativePixelBuffer dst,
+  int dstOffset,
+  int dstStride,
+  NativePixelBuffer src,
+  int srcOffset,
+  int srcStride,
+  int width,
+  int height,
+  int op, {
+  int paramPremul = 0,
+}) => false;
+
 bool nativeBlendSolid(
   NativePixelBuffer dst,
   int originX,
@@ -115,6 +141,48 @@ bool nativeCompositeMatte(
 ) => false;
 
 bool get isNativeGradientSupported => false;
+
+bool get isNativeImageSupported => false;
+
+bool get isNativeImageDecodeSupported => false;
+
+bool nativeImageSpans(
+  NativePixelBuffer dst,
+  int stride,
+  NativeSpansBuffer spans,
+  int count,
+  NativePixelBuffer src,
+  int srcW,
+  int srcH,
+  int srcStride,
+  double ia,
+  double ib,
+  double ic,
+  double id,
+  double itx,
+  double ity,
+  int tileX,
+  int tileY,
+  int filterMode,
+  int opacity,
+) => false;
+
+(int width, int height, Uint32List pixels, bool isOpaque)? nativeDecodeImage(
+  Uint8List bytes, {
+  int maxDimension = 4096,
+  int maxPixels = 16 * 1024 * 1024,
+}) => null;
+
+(int, int, int, int)? nativeBlurSurface(
+  NativePixelBuffer pixels,
+  int width,
+  int height,
+  int stride,
+  double sigmaX,
+  double sigmaY,
+  int rootWidth,
+  int rootHeight,
+) => null;
 
 bool nativeInnerShadow(
   NativePixelBuffer dst,

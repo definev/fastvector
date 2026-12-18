@@ -786,6 +786,78 @@ static inline uint8x16_t fl_neon_blend_screen_4(
         vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8));
     return vsubq_u8(vaddq_u8(a, b), product);
 }
+
+static inline uint8x16_t fl_neon_blend_pdf_int_4(
+    uint8x16_t a, uint8x16_t b, uint8x16_t alpha_indices, uint16x8_t bias,
+    const int mode
+) {
+    static const uint8_t kAlphaMask[16] = {
+        0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255
+    };
+    const uint8x16_t sa = vqtbl1q_u8(a, alpha_indices);
+    const uint8x16_t da = vqtbl1q_u8(b, alpha_indices);
+    const uint8x16_t inv_sa = vmvnq_u8(sa);
+    const uint8x16_t inv_da = vmvnq_u8(da);
+    const uint8x8_t al = vget_low_u8(a), ah = vget_high_u8(a);
+    const uint8x8_t bl = vget_low_u8(b), bh = vget_high_u8(b);
+    const uint8x8_t sal = vget_low_u8(sa), sah = vget_high_u8(sa);
+    const uint8x8_t dal = vget_low_u8(da), dah = vget_high_u8(da);
+
+    uint16x8_t lo, hi;
+    if (mode == 11) {
+        // Exclusion: linear + overlap = sc*(255-dc) + dc*(255-sc) <= 65025
+        lo = vmlal_u8(bias, al, vmvn_u8(bl));
+        hi = vmlal_u8(bias, ah, vmvn_u8(bh));
+        lo = vmlal_u8(lo, bl, vmvn_u8(al));
+        hi = vmlal_u8(hi, bh, vmvn_u8(ah));
+    } else {
+        // linear = sc*(255-da) + dc*(255-sa) + 128
+        lo = vmlal_u8(bias, al, vget_low_u8(inv_da));
+        hi = vmlal_u8(bias, ah, vget_high_u8(inv_da));
+        lo = vmlal_u8(lo, bl, vget_low_u8(inv_sa));
+        hi = vmlal_u8(hi, bh, vget_high_u8(inv_sa));
+        uint16x8_t ov_lo, ov_hi;
+        if (mode == 4) {
+            // Darken: min(sc*da, dc*sa)
+            ov_lo = vminq_u16(vmull_u8(al, dal), vmull_u8(bl, sal));
+            ov_hi = vminq_u16(vmull_u8(ah, dah), vmull_u8(bh, sah));
+        } else if (mode == 5) {
+            // Lighten: max(sc*da, dc*sa)
+            ov_lo = vmaxq_u16(vmull_u8(al, dal), vmull_u8(bl, sal));
+            ov_hi = vmaxq_u16(vmull_u8(ah, dah), vmull_u8(bh, sah));
+        } else if (mode == 10) {
+            // Difference: |sc*da - dc*sa|
+            ov_lo = vabdq_u16(vmull_u8(al, dal), vmull_u8(bl, sal));
+            ov_hi = vabdq_u16(vmull_u8(ah, dah), vmull_u8(bh, sah));
+        } else {
+            // Overlay (mode 3: 2*dc <= da) or HardLight (mode 8: 2*sc <= sa)
+            const uint16x8_t cond_lo = (mode == 3)
+                ? vcleq_u16(vshlq_n_u16(vmovl_u8(bl), 1), vmovl_u8(dal))
+                : vcleq_u16(vshlq_n_u16(vmovl_u8(al), 1), vmovl_u8(sal));
+            const uint16x8_t cond_hi = (mode == 3)
+                ? vcleq_u16(vshlq_n_u16(vmovl_u8(bh), 1), vmovl_u8(dah))
+                : vcleq_u16(vshlq_n_u16(vmovl_u8(ah), 1), vmovl_u8(sah));
+            const uint16x8_t prod2_lo = vshlq_n_u16(vmull_u8(al, bl), 1);
+            const uint16x8_t prod2_hi = vshlq_n_u16(vmull_u8(ah, bh), 1);
+            const uint16x8_t inv2_lo = vshlq_n_u16(
+                vmull_u8(vqsub_u8(sal, al), vqsub_u8(dal, bl)), 1);
+            const uint16x8_t inv2_hi = vshlq_n_u16(
+                vmull_u8(vqsub_u8(sah, ah), vqsub_u8(dah, bh)), 1);
+            const uint16x8_t sda_lo = vmull_u8(sal, dal);
+            const uint16x8_t sda_hi = vmull_u8(sah, dah);
+            ov_lo = vbslq_u16(cond_lo, prod2_lo, vsubq_u16(sda_lo, inv2_lo));
+            ov_hi = vbslq_u16(cond_hi, prod2_hi, vsubq_u16(sda_hi, inv2_hi));
+        }
+        lo = vaddq_u16(lo, ov_lo);
+        hi = vaddq_u16(hi, ov_hi);
+    }
+    lo = vaddq_u16(lo, vshrq_n_u16(lo, 8));
+    hi = vaddq_u16(hi, vshrq_n_u16(hi, 8));
+    const uint8x16_t rgb = vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8));
+    // Alpha channel is always sa + da - div255(sa * da) (screen formula).
+    const uint8x16_t screen_a = fl_neon_blend_screen_4(a, b, bias);
+    return vbslq_u8(vld1q_u8(kAlphaMask), screen_a, rgb);
+}
 #endif
 
 #if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
@@ -807,14 +879,21 @@ void fl_blend_rect_neon_loop(
         const uint32_t *s = src + (int64_t)y * width;
         int x = 0;
         for (; x <= width - 4; x += 4) {
-            uint8x16_t a = vreinterpretq_u8_u32(vld1q_u32(s + x));
+            const uint32x4_t s4 = vld1q_u32(s + x);
+            if (vmaxvq_u32(s4) == 0) continue;
+            uint8x16_t a = vreinterpretq_u8_u32(s4);
             if (has_alpha) a = fl_neon_scale255(a, alpha8, bias);
             const uint8x16_t b = vreinterpretq_u8_u32(vld1q_u32(d + x));
-            const uint8x16_t out = mode == 0
-                ? fl_neon_blend_src_over_4(a, b, alpha_indices, bias)
-                : (mode == 1
-                    ? fl_neon_blend_mul_4(a, b, alpha_indices, bias)
-                    : fl_neon_blend_screen_4(a, b, bias));
+            uint8x16_t out;
+            if (mode == 0) {
+                out = fl_neon_blend_src_over_4(a, b, alpha_indices, bias);
+            } else if (mode == 1) {
+                out = fl_neon_blend_mul_4(a, b, alpha_indices, bias);
+            } else if (mode == 2) {
+                out = fl_neon_blend_screen_4(a, b, bias);
+            } else {
+                out = fl_neon_blend_pdf_int_4(a, b, alpha_indices, bias, mode);
+            }
             vst1q_u32(d + x, vreinterpretq_u32_u8(out));
         }
         for (; x < width; ++x) {
@@ -842,9 +921,18 @@ void fl_blend_rect_core(
     int32_t mode, const int has_alpha, uint32_t alpha255
 ) {
 #if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
-    if (mode == 0) { fl_blend_rect_neon_loop(dst, dst_offset, dst_stride, src, width, height, 0, has_alpha, alpha255); return; }
-    if (mode == 1) { fl_blend_rect_neon_loop(dst, dst_offset, dst_stride, src, width, height, 1, has_alpha, alpha255); return; }
-    if (mode == 2) { fl_blend_rect_neon_loop(dst, dst_offset, dst_stride, src, width, height, 2, has_alpha, alpha255); return; }
+    switch (mode) {
+        case 0: fl_blend_rect_neon_loop(dst, dst_offset, dst_stride, src, width, height, 0, has_alpha, alpha255); return;
+        case 1: fl_blend_rect_neon_loop(dst, dst_offset, dst_stride, src, width, height, 1, has_alpha, alpha255); return;
+        case 2: fl_blend_rect_neon_loop(dst, dst_offset, dst_stride, src, width, height, 2, has_alpha, alpha255); return;
+        case 3: fl_blend_rect_neon_loop(dst, dst_offset, dst_stride, src, width, height, 3, has_alpha, alpha255); return;
+        case 4: fl_blend_rect_neon_loop(dst, dst_offset, dst_stride, src, width, height, 4, has_alpha, alpha255); return;
+        case 5: fl_blend_rect_neon_loop(dst, dst_offset, dst_stride, src, width, height, 5, has_alpha, alpha255); return;
+        case 8: fl_blend_rect_neon_loop(dst, dst_offset, dst_stride, src, width, height, 8, has_alpha, alpha255); return;
+        case 10: fl_blend_rect_neon_loop(dst, dst_offset, dst_stride, src, width, height, 10, has_alpha, alpha255); return;
+        case 11: fl_blend_rect_neon_loop(dst, dst_offset, dst_stride, src, width, height, 11, has_alpha, alpha255); return;
+        default: break;
+    }
 #elif defined(__ARM_NEON) || defined(__ARM_NEON__)
     if (mode == 2 && !has_alpha) {
         const uint16x8_t bias = vdupq_n_u16(128);
@@ -997,6 +1085,259 @@ FL_EXPORT void fastlottie_blend_rect_alpha(
         return;
     }
     fl_blend_rect_core(dst, dst_offset, dst_stride, src, width, height, mode, 1, alpha255);
+}
+
+FL_EXPORT void fastlottie_blend_subrect_alpha(
+    uint32_t *dst, int32_t dst_len, int32_t dst_offset, int32_t dst_stride,
+    const uint32_t *src, int32_t src_len, int32_t src_offset, int32_t src_stride,
+    int32_t width, int32_t height, int32_t mode, uint32_t alpha255
+) {
+    if (!dst || dst_len <= 0 || !src || src_len <= 0 || width <= 0 || height <= 0 ||
+        dst_stride <= 0 || src_stride <= 0 || dst_offset < 0 || src_offset < 0 || alpha255 == 0) {
+        return;
+    }
+    const int64_t last_dst = (int64_t)dst_offset + (int64_t)(height - 1) * dst_stride + width;
+    const int64_t last_src = (int64_t)src_offset + (int64_t)(height - 1) * src_stride + width;
+    if (last_dst > dst_len || last_src > src_len) return;
+    if (src_offset == 0 && src_stride == width) {
+        fastlottie_blend_rect_alpha(dst, dst_len, dst_offset, dst_stride, src, width, height, mode, alpha255);
+        return;
+    }
+    const int has_alpha = alpha255 < 255;
+    if (!has_alpha) alpha255 = 255;
+    for (int32_t y = 0; y < height; ++y) {
+        fl_blend_rect_core(
+            dst,
+            dst_offset + (int32_t)((int64_t)y * dst_stride),
+            dst_stride,
+            src + src_offset + (int64_t)y * src_stride,
+            width,
+            1,
+            mode,
+            has_alpha,
+            alpha255
+        );
+    }
+}
+
+// Fast native compositor for SVG/Lottie mattes, SourceAlpha, Porter-Duff
+// dstIn/dstOut/srcIn, and mode color-filter srcIn (feDropShadow).
+// op:
+//   0 = dstIn (alpha)
+//   1 = dstOut (inverted alpha)
+//   2 = srcIn
+//   3 = bt709 luminance -> dstIn
+//   4 = bt709 luminance -> dstOut
+//   5 = bt601 luma -> dstIn
+//   6 = bt601 luma -> dstOut
+//   7 = sourceAlpha -> srcOver
+//   8 = colorFilter.mode(param_premul, srcIn) -> srcOver
+FL_EXPORT void fastlottie_matte_composite(
+    uint32_t *dst, int32_t dst_len, int32_t dst_offset, int32_t dst_stride,
+    const uint32_t *src, int32_t src_len, int32_t src_offset, int32_t src_stride,
+    int32_t width, int32_t height, int32_t op, uint32_t param_premul
+) {
+    if (!dst || dst_len <= 0 || !src || src_len <= 0 || width <= 0 || height <= 0 ||
+        dst_stride <= 0 || src_stride <= 0 || dst_offset < 0 || src_offset < 0) {
+        return;
+    }
+    const int64_t last_dst = (int64_t)dst_offset + (int64_t)(height - 1) * dst_stride + width;
+    const int64_t last_src = (int64_t)src_offset + (int64_t)(height - 1) * src_stride + width;
+    if (last_dst > dst_len || last_src > src_len) return;
+
+    switch (op) {
+        case 0: // dstIn
+            for (int32_t y = 0; y < height; ++y) {
+                uint32_t *d = dst + dst_offset + (int64_t)y * dst_stride;
+                const uint32_t *s = src + src_offset + (int64_t)y * src_stride;
+                int32_t x = 0;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+                const uint8_t a_idx_arr[16] = {3,3,3,3, 7,7,7,7, 11,11,11,11, 15,15,15,15};
+                const uint8x16_t a_idx = vld1q_u8(a_idx_arr);
+                const uint16x8_t bias = vdupq_n_u16(128);
+                for (; x <= width - 4; x += 4) {
+                    const uint8x16_t sv = vreinterpretq_u8_u32(vld1q_u32(s + x));
+                    const uint8x16_t sa = vqtbl1q_u8(sv, a_idx);
+                    const uint8x16_t dv = vreinterpretq_u8_u32(vld1q_u32(d + x));
+                    uint16x8_t lo = vmlal_u8(bias, vget_low_u8(dv), vget_low_u8(sa));
+                    uint16x8_t hi = vmlal_u8(bias, vget_high_u8(dv), vget_high_u8(sa));
+                    lo = vaddq_u16(lo, vshrq_n_u16(lo, 8));
+                    hi = vaddq_u16(hi, vshrq_n_u16(hi, 8));
+                    vst1q_u32(d + x, vreinterpretq_u32_u8(vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8))));
+                }
+#endif
+                for (; x < width; ++x) {
+                    const uint32_t sa = s[x] >> 24;
+                    if (sa == 255) continue;
+                    d[x] = sa == 0 ? 0 : scale_premul_255(d[x], sa);
+                }
+            }
+            return;
+
+        case 1: // dstOut
+            for (int32_t y = 0; y < height; ++y) {
+                uint32_t *d = dst + dst_offset + (int64_t)y * dst_stride;
+                const uint32_t *s = src + src_offset + (int64_t)y * src_stride;
+                int32_t x = 0;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+                const uint8_t a_idx_arr[16] = {3,3,3,3, 7,7,7,7, 11,11,11,11, 15,15,15,15};
+                const uint8x16_t a_idx = vld1q_u8(a_idx_arr);
+                const uint16x8_t bias = vdupq_n_u16(128);
+                for (; x <= width - 4; x += 4) {
+                    const uint8x16_t sv = vreinterpretq_u8_u32(vld1q_u32(s + x));
+                    const uint8x16_t inv_sa = vmvnq_u8(vqtbl1q_u8(sv, a_idx));
+                    const uint8x16_t dv = vreinterpretq_u8_u32(vld1q_u32(d + x));
+                    uint16x8_t lo = vmlal_u8(bias, vget_low_u8(dv), vget_low_u8(inv_sa));
+                    uint16x8_t hi = vmlal_u8(bias, vget_high_u8(dv), vget_high_u8(inv_sa));
+                    lo = vaddq_u16(lo, vshrq_n_u16(lo, 8));
+                    hi = vaddq_u16(hi, vshrq_n_u16(hi, 8));
+                    vst1q_u32(d + x, vreinterpretq_u32_u8(vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8))));
+                }
+#endif
+                for (; x < width; ++x) {
+                    const uint32_t sa = s[x] >> 24;
+                    if (sa == 0) continue;
+                    d[x] = sa == 255 ? 0 : scale_premul_255(d[x], 255u - sa);
+                }
+            }
+            return;
+
+        case 2: // srcIn
+            for (int32_t y = 0; y < height; ++y) {
+                uint32_t *d = dst + dst_offset + (int64_t)y * dst_stride;
+                const uint32_t *s = src + src_offset + (int64_t)y * src_stride;
+                int32_t x = 0;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+                const uint8_t a_idx_arr[16] = {3,3,3,3, 7,7,7,7, 11,11,11,11, 15,15,15,15};
+                const uint8x16_t a_idx = vld1q_u8(a_idx_arr);
+                const uint16x8_t bias = vdupq_n_u16(128);
+                for (; x <= width - 4; x += 4) {
+                    const uint8x16_t dv = vreinterpretq_u8_u32(vld1q_u32(d + x));
+                    const uint8x16_t da = vqtbl1q_u8(dv, a_idx);
+                    const uint8x16_t sv = vreinterpretq_u8_u32(vld1q_u32(s + x));
+                    uint16x8_t lo = vmlal_u8(bias, vget_low_u8(sv), vget_low_u8(da));
+                    uint16x8_t hi = vmlal_u8(bias, vget_high_u8(sv), vget_high_u8(da));
+                    lo = vaddq_u16(lo, vshrq_n_u16(lo, 8));
+                    hi = vaddq_u16(hi, vshrq_n_u16(hi, 8));
+                    vst1q_u32(d + x, vreinterpretq_u32_u8(vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8))));
+                }
+#endif
+                for (; x < width; ++x) {
+                    const uint32_t da = d[x] >> 24;
+                    if (da == 0) { d[x] = 0; continue; }
+                    const uint32_t sv = s[x];
+                    d[x] = sv == 0 ? 0 : (da == 255 ? sv : scale_premul_255(sv, da));
+                }
+            }
+            return;
+
+        case 3: // bt709 dstIn
+        case 4: // bt709 dstOut
+        case 5: // bt601 dstIn
+        case 6: // bt601 dstOut
+        {
+            const int invert = (op == 4 || op == 6);
+            // Fixed-point 16-bit weights summing to 65536 (exact to <0.5 LSB):
+            // BT.709: 0.2126*65536=13933, 0.7152*65536=46871, 0.0722*65536=4732
+            // BT.601: 0.299*65536=19595,  0.587*65536=38470,  0.114*65536=7471
+            const uint32_t wr = (op <= 4) ? 13933u : 19595u;
+            const uint32_t wg = (op <= 4) ? 46871u : 38470u;
+            const uint32_t wb = (op <= 4) ? 4732u  : 7471u;
+            // Note: In SVG & Lottie, VectorColorFilter.matrix operates on
+            // unpremultiplied RGB: luma_alpha = wr*R_straight + wg*G_straight + wb*B_straight.
+            // Because VectorCanvasEffects.compositeMatte applies the luminance
+            // matrix BEFORE multiplying by matte alpha (or on premultiplied pixels
+            // with alpha already baked in for opaque matte):
+            // Wait: match software_backend.dart exact semantics (unpremul RGB -> luma)!
+            for (int32_t y = 0; y < height; ++y) {
+                uint32_t *d = dst + dst_offset + (int64_t)y * dst_stride;
+                const uint32_t *s = src + src_offset + (int64_t)y * src_stride;
+                for (int32_t x = 0; x < width; ++x) {
+                    const uint32_t px = s[x];
+                    const uint32_t a = px >> 24;
+                    uint32_t outA;
+                    if (a == 0 || (px & 0x00FFFFFFu) == 0) {
+                        outA = 0;
+                    } else if (a == 255u) {
+                        const uint32_t r = (px >> 16) & 255u;
+                        const uint32_t g = (px >> 8) & 255u;
+                        const uint32_t b = px & 255u;
+                        outA = (r * wr + g * wg + b * wb + 32768u) >> 16;
+                        if (outA > 255u) outA = 255u;
+                    } else {
+                        uint32_t r = ((px >> 16) & 255u) * 255u / a;
+                        uint32_t g = ((px >> 8) & 255u) * 255u / a;
+                        uint32_t b = (px & 255u) * 255u / a;
+                        if (r > 255u) r = 255u;
+                        if (g > 255u) g = 255u;
+                        if (b > 255u) b = 255u;
+                        outA = (r * wr + g * wg + b * wb + 32768u) >> 16;
+                        if (outA > 255u) outA = 255u;
+                    }
+                    const uint32_t factor = invert ? (255u - outA) : outA;
+                    if (factor == 0) {
+                        d[x] = 0;
+                    } else if (factor != 255u) {
+                        d[x] = scale_premul_255(d[x], factor);
+                    }
+                }
+            }
+            return;
+        }
+
+        case 7: // sourceAlpha -> srcOver
+            for (int32_t y = 0; y < height; ++y) {
+                uint32_t *d = dst + dst_offset + (int64_t)y * dst_stride;
+                const uint32_t *s = src + src_offset + (int64_t)y * src_stride;
+                for (int32_t x = 0; x < width; ++x) {
+                    const uint32_t sa = s[x] & 0xFF000000u;
+                    if (sa == 0) continue;
+                    d[x] = sa == 0xFF000000u ? sa : blend_src_over(sa, d[x]);
+                }
+            }
+            return;
+
+        case 8: // mode_srcIn(param_premul) -> srcOver (FeDropShadow fast path!)
+            for (int32_t y = 0; y < height; ++y) {
+                uint32_t *d = dst + dst_offset + (int64_t)y * dst_stride;
+                const uint32_t *s = src + src_offset + (int64_t)y * src_stride;
+                int32_t x = 0;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+                const uint8_t a_idx_arr[16] = {3,3,3,3, 7,7,7,7, 11,11,11,11, 15,15,15,15};
+                const uint8x16_t a_idx = vld1q_u8(a_idx_arr);
+                const uint16x8_t bias = vdupq_n_u16(128);
+                const uint8x16_t cvec = vreinterpretq_u8_u32(vdupq_n_u32(param_premul));
+                for (; x <= width - 4; x += 4) {
+                    const uint32x4_t s32 = vld1q_u32(s + x);
+                    if (vmaxvq_u32(s32) == 0) continue;
+                    const uint8x16_t sa = vqtbl1q_u8(vreinterpretq_u8_u32(s32), a_idx);
+                    // tinted = scale_premul_255(param_premul, sa)
+                    uint16x8_t tlo = vmlal_u8(bias, vget_low_u8(cvec), vget_low_u8(sa));
+                    uint16x8_t thi = vmlal_u8(bias, vget_high_u8(cvec), vget_high_u8(sa));
+                    tlo = vaddq_u16(tlo, vshrq_n_u16(tlo, 8));
+                    thi = vaddq_u16(thi, vshrq_n_u16(thi, 8));
+                    const uint8x16_t tinted = vcombine_u8(vshrn_n_u16(tlo, 8), vshrn_n_u16(thi, 8));
+                    // srcOver(tinted, dst)
+                    const uint8x16_t inv_ta = vmvnq_u8(vqtbl1q_u8(tinted, a_idx));
+                    const uint8x16_t dv = vreinterpretq_u8_u32(vld1q_u32(d + x));
+                    uint16x8_t dlo = vmlal_u8(bias, vget_low_u8(dv), vget_low_u8(inv_ta));
+                    uint16x8_t dhi = vmlal_u8(bias, vget_high_u8(dv), vget_high_u8(inv_ta));
+                    dlo = vaddq_u16(dlo, vshrq_n_u16(dlo, 8));
+                    dhi = vaddq_u16(dhi, vshrq_n_u16(dhi, 8));
+                    const uint8x16_t scaled_d = vcombine_u8(vshrn_n_u16(dlo, 8), vshrn_n_u16(dhi, 8));
+                    vst1q_u32(d + x, vreinterpretq_u32_u8(vqaddq_u8(tinted, scaled_d)));
+                }
+#endif
+                for (; x < width; ++x) {
+                    const uint32_t sa = s[x] >> 24;
+                    if (sa == 0) continue;
+                    const uint32_t tinted = sa == 255u ? param_premul : scale_premul_255(param_premul, sa);
+                    if (tinted == 0) continue;
+                    d[x] = (tinted >> 24) == 255u ? tinted : blend_src_over(tinted, d[x]);
+                }
+            }
+            return;
+    }
 }
 
 FL_EXPORT void fastlottie_blend_solid_v2(
@@ -2115,6 +2456,998 @@ FL_EXPORT void fastlottie_gradient_spans_tile_v2(
             );
         }
     }
+}
+
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+static inline uint8x16_t fl_blur_neon_pack4(
+    uint32x4_t acc0, uint32x4_t acc1, uint32x4_t acc2, uint32x4_t acc3
+) {
+    uint16x4_t s0 = vshrn_n_u32(acc0, 16);
+    uint16x4_t s1 = vshrn_n_u32(acc1, 16);
+    uint16x4_t s2 = vshrn_n_u32(acc2, 16);
+    uint16x4_t s3 = vshrn_n_u32(acc3, 16);
+    uint16x8_t lo16 = vcombine_u16(s0, s1);
+    uint16x8_t hi16 = vcombine_u16(s2, s3);
+    return vcombine_u8(vqmovn_u16(lo16), vqmovn_u16(hi16));
+}
+
+static inline void fl_blur_neon_accum4(
+    const uint32_t* ptr,
+    uint16x4_t wv,
+    uint32x4_t* acc0,
+    uint32x4_t* acc1,
+    uint32x4_t* acc2,
+    uint32x4_t* acc3
+) {
+    uint8x16_t raw = vld1q_u8((const uint8_t*)ptr);
+    uint16x8_t lo16 = vmovl_u8(vget_low_u8(raw));
+    uint16x8_t hi16 = vmovl_u8(vget_high_u8(raw));
+    *acc0 = vmlal_u16(*acc0, vget_low_u16(lo16), wv);
+    *acc1 = vmlal_u16(*acc1, vget_high_u16(lo16), wv);
+    *acc2 = vmlal_u16(*acc2, vget_low_u16(hi16), wv);
+    *acc3 = vmlal_u16(*acc3, vget_high_u16(hi16), wv);
+}
+
+static inline void fl_blur_neon_accum4_pair(
+    const uint32_t* ptr_a,
+    const uint32_t* ptr_b,
+    uint16x4_t wv,
+    uint32x4_t* acc0,
+    uint32x4_t* acc1,
+    uint32x4_t* acc2,
+    uint32x4_t* acc3
+) {
+    uint8x16_t ra = vld1q_u8((const uint8_t*)ptr_a);
+    uint8x16_t rb = vld1q_u8((const uint8_t*)ptr_b);
+    uint16x8_t lo16 = vaddl_u8(vget_low_u8(ra), vget_low_u8(rb));
+    uint16x8_t hi16 = vaddl_u8(vget_high_u8(ra), vget_high_u8(rb));
+    *acc0 = vmlal_u16(*acc0, vget_low_u16(lo16), wv);
+    *acc1 = vmlal_u16(*acc1, vget_high_u16(lo16), wv);
+    *acc2 = vmlal_u16(*acc2, vget_low_u16(hi16), wv);
+    *acc3 = vmlal_u16(*acc3, vget_high_u16(hi16), wv);
+}
+#endif
+
+static inline void blur_pass_swar(
+    const uint32_t* src,
+    uint32_t* dst,
+    int32_t src_stride,
+    int32_t dst_stride,
+    int32_t start_x,
+    int32_t end_x,
+    int32_t start_y,
+    int32_t end_y,
+    int32_t active_left,
+    int32_t active_right,
+    int32_t active_top,
+    int32_t active_bottom,
+    int32_t x0,
+    int32_t radius,
+    const uint32_t* w_q,
+    int32_t horizontal
+) {
+    if (horizontal) {
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+        int32_t use_neon = (w_q[0] <= 65535u);
+        int32_t neon_start = active_left + radius;
+        if (neon_start < start_x) neon_start = start_x;
+        int32_t neon_end = active_right - radius;
+        if (neon_end > end_x) neon_end = end_x;
+        const uint32x4_t bias = vdupq_n_u32(32768u);
+#endif
+        for (int32_t y = active_top; y < active_bottom; y++) {
+            const uint32_t* srow = src + (size_t)y * (size_t)src_stride;
+            uint32_t* drow = dst + (size_t)(y - active_top) * (size_t)dst_stride;
+            int32_t x = start_x;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+            int32_t left_limit = (use_neon && neon_start < end_x) ? neon_start : end_x;
+#else
+            int32_t left_limit = end_x;
+#endif
+            for (; x < left_limit; x++) {
+                int32_t lo = active_left - x;
+                if (lo < -radius) lo = -radius;
+                int32_t hi = active_right - x - 1;
+                if (hi > radius) hi = radius;
+                uint64_t rb = 0x0000800000008000ULL;
+                uint64_t ag = 0x0000800000008000ULL;
+                if (lo <= 0 && hi >= 0) {
+                    uint32_t p0 = srow[x];
+                    if (p0 != 0) {
+                        uint64_t w0 = w_q[0];
+                        rb += ((((uint64_t)((p0 >> 16) & 255u) << 32) | (p0 & 255u))) * w0;
+                        ag += ((((uint64_t)(p0 >> 24) << 32) | ((p0 >> 8) & 255u))) * w0;
+                    }
+                    int32_t sym = (-lo < hi) ? -lo : hi;
+                    for (int32_t k = 1; k <= sym; k++) {
+                        uint32_t pl = srow[x - k];
+                        uint32_t pr = srow[x + k];
+                        if ((pl | pr) == 0) continue;
+                        uint64_t wk = w_q[k];
+                        uint64_t rb_sum =
+                            ((((uint64_t)((pl >> 16) & 255u) + ((pr >> 16) & 255u)) << 32) |
+                             ((pl & 255u) + (pr & 255u)));
+                        uint64_t ag_sum =
+                            ((((uint64_t)(pl >> 24) + (pr >> 24)) << 32) |
+                             (((pl >> 8) & 255u) + ((pr >> 8) & 255u)));
+                        rb += rb_sum * wk;
+                        ag += ag_sum * wk;
+                    }
+                    for (int32_t o = lo; o < -sym; o++) {
+                        uint32_t p = srow[x + o];
+                        if (p == 0) continue;
+                        uint64_t w = w_q[-o];
+                        rb += ((((uint64_t)((p >> 16) & 255u) << 32) | (p & 255u))) * w;
+                        ag += ((((uint64_t)(p >> 24) << 32) | ((p >> 8) & 255u))) * w;
+                    }
+                    for (int32_t o = sym + 1; o <= hi; o++) {
+                        uint32_t p = srow[x + o];
+                        if (p == 0) continue;
+                        uint64_t w = w_q[o];
+                        rb += ((((uint64_t)((p >> 16) & 255u) << 32) | (p & 255u))) * w;
+                        ag += ((((uint64_t)(p >> 24) << 32) | ((p >> 8) & 255u))) * w;
+                    }
+                } else {
+                    for (int32_t o = lo; o <= hi; o++) {
+                        uint32_t p = srow[x + o];
+                        if (p == 0) continue;
+                        uint64_t w = w_q[o < 0 ? -o : o];
+                        rb += ((((uint64_t)((p >> 16) & 255u) << 32) | (p & 255u))) * w;
+                        ag += ((((uint64_t)(p >> 24) << 32) | ((p >> 8) & 255u))) * w;
+                    }
+                }
+                uint32_t a = (uint32_t)(ag >> 48);
+                uint32_t r = (uint32_t)(rb >> 48);
+                uint32_t g = (uint32_t)((ag >> 16) & 0xFFFFu);
+                uint32_t b = (uint32_t)((rb >> 16) & 0xFFFFu);
+                if (a > 255u) a = 255u;
+                if (r > 255u) r = 255u;
+                if (g > 255u) g = 255u;
+                if (b > 255u) b = 255u;
+                drow[x - x0] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+            if (use_neon) {
+                const uint16x4_t w0v = vdup_n_u16((uint16_t)w_q[0]);
+                for (; x <= neon_end - 4; x += 4) {
+                    uint32x4_t acc0 = bias, acc1 = bias, acc2 = bias, acc3 = bias;
+                    fl_blur_neon_accum4(srow + x, w0v, &acc0, &acc1, &acc2, &acc3);
+                    for (int32_t k = 1; k <= radius; k++) {
+                        uint16x4_t wkv = vdup_n_u16((uint16_t)w_q[k]);
+                        fl_blur_neon_accum4_pair(
+                            srow + x - k, srow + x + k, wkv, &acc0, &acc1, &acc2, &acc3
+                        );
+                    }
+                    vst1q_u8(
+                        (uint8_t*)(drow + (x - x0)),
+                        fl_blur_neon_pack4(acc0, acc1, acc2, acc3)
+                    );
+                }
+            }
+            for (; x < end_x; x++) {
+                int32_t lo = active_left - x;
+                if (lo < -radius) lo = -radius;
+                int32_t hi = active_right - x - 1;
+                if (hi > radius) hi = radius;
+                uint64_t rb = 0x0000800000008000ULL;
+                uint64_t ag = 0x0000800000008000ULL;
+                if (lo <= 0 && hi >= 0) {
+                    uint32_t p0 = srow[x];
+                    if (p0 != 0) {
+                        uint64_t w0 = w_q[0];
+                        rb += ((((uint64_t)((p0 >> 16) & 255u) << 32) | (p0 & 255u))) * w0;
+                        ag += ((((uint64_t)(p0 >> 24) << 32) | ((p0 >> 8) & 255u))) * w0;
+                    }
+                    int32_t sym = (-lo < hi) ? -lo : hi;
+                    for (int32_t k = 1; k <= sym; k++) {
+                        uint32_t pl = srow[x - k];
+                        uint32_t pr = srow[x + k];
+                        if ((pl | pr) == 0) continue;
+                        uint64_t wk = w_q[k];
+                        uint64_t rb_sum =
+                            ((((uint64_t)((pl >> 16) & 255u) + ((pr >> 16) & 255u)) << 32) |
+                             ((pl & 255u) + (pr & 255u)));
+                        uint64_t ag_sum =
+                            ((((uint64_t)(pl >> 24) + (pr >> 24)) << 32) |
+                             (((pl >> 8) & 255u) + ((pr >> 8) & 255u)));
+                        rb += rb_sum * wk;
+                        ag += ag_sum * wk;
+                    }
+                    for (int32_t o = lo; o < -sym; o++) {
+                        uint32_t p = srow[x + o];
+                        if (p == 0) continue;
+                        uint64_t w = w_q[-o];
+                        rb += ((((uint64_t)((p >> 16) & 255u) << 32) | (p & 255u))) * w;
+                        ag += ((((uint64_t)(p >> 24) << 32) | ((p >> 8) & 255u))) * w;
+                    }
+                    for (int32_t o = sym + 1; o <= hi; o++) {
+                        uint32_t p = srow[x + o];
+                        if (p == 0) continue;
+                        uint64_t w = w_q[o];
+                        rb += ((((uint64_t)((p >> 16) & 255u) << 32) | (p & 255u))) * w;
+                        ag += ((((uint64_t)(p >> 24) << 32) | ((p >> 8) & 255u))) * w;
+                    }
+                } else {
+                    for (int32_t o = lo; o <= hi; o++) {
+                        uint32_t p = srow[x + o];
+                        if (p == 0) continue;
+                        uint64_t w = w_q[o < 0 ? -o : o];
+                        rb += ((((uint64_t)((p >> 16) & 255u) << 32) | (p & 255u))) * w;
+                        ag += ((((uint64_t)(p >> 24) << 32) | ((p >> 8) & 255u))) * w;
+                    }
+                }
+                uint32_t a = (uint32_t)(ag >> 48);
+                uint32_t r = (uint32_t)(rb >> 48);
+                uint32_t g = (uint32_t)((ag >> 16) & 0xFFFFu);
+                uint32_t b = (uint32_t)((rb >> 16) & 0xFFFFu);
+                if (a > 255u) a = 255u;
+                if (r > 255u) r = 255u;
+                if (g > 255u) g = 255u;
+                if (b > 255u) b = 255u;
+                drow[x - x0] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+#endif
+        }
+    } else {
+        const int32_t sw = src_stride;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+        int32_t use_neon = (w_q[0] <= 65535u);
+        const uint32x4_t bias = vdupq_n_u32(32768u);
+#endif
+        for (int32_t y = start_y; y < end_y; y++) {
+            int32_t lo = active_top - y;
+            if (lo < -radius) lo = -radius;
+            int32_t hi = active_bottom - y - 1;
+            if (hi > radius) hi = radius;
+            int32_t has_zero = (lo <= 0 && hi >= 0);
+            int32_t sym = has_zero ? ((-lo < hi) ? -lo : hi) : 0;
+            uint32_t* drow = dst + (size_t)y * (size_t)dst_stride + x0;
+            int32_t col = 0;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+            if (use_neon) {
+                if (has_zero) {
+                    const uint32_t* row0 = src + (size_t)(y - active_top) * (size_t)sw;
+                    const uint16x4_t w0v = vdup_n_u16((uint16_t)w_q[0]);
+                    for (; col <= sw - 4; col += 4) {
+                        uint32x4_t acc0 = bias, acc1 = bias, acc2 = bias, acc3 = bias;
+                        fl_blur_neon_accum4(row0 + col, w0v, &acc0, &acc1, &acc2, &acc3);
+                        for (int32_t k = 1; k <= sym; k++) {
+                            uint16x4_t wkv = vdup_n_u16((uint16_t)w_q[k]);
+                            fl_blur_neon_accum4_pair(
+                                src + (size_t)(y - k - active_top) * (size_t)sw + col,
+                                src + (size_t)(y + k - active_top) * (size_t)sw + col,
+                                wkv, &acc0, &acc1, &acc2, &acc3
+                            );
+                        }
+                        for (int32_t o = lo; o < -sym; o++) {
+                            uint16x4_t wv = vdup_n_u16((uint16_t)w_q[-o]);
+                            fl_blur_neon_accum4(
+                                src + (size_t)(y + o - active_top) * (size_t)sw + col,
+                                wv, &acc0, &acc1, &acc2, &acc3
+                            );
+                        }
+                        for (int32_t o = sym + 1; o <= hi; o++) {
+                            uint16x4_t wv = vdup_n_u16((uint16_t)w_q[o]);
+                            fl_blur_neon_accum4(
+                                src + (size_t)(y + o - active_top) * (size_t)sw + col,
+                                wv, &acc0, &acc1, &acc2, &acc3
+                            );
+                        }
+                        vst1q_u8(
+                            (uint8_t*)(drow + col),
+                            fl_blur_neon_pack4(acc0, acc1, acc2, acc3)
+                        );
+                    }
+                } else {
+                    for (; col <= sw - 4; col += 4) {
+                        uint32x4_t acc0 = bias, acc1 = bias, acc2 = bias, acc3 = bias;
+                        for (int32_t o = lo; o <= hi; o++) {
+                            uint16x4_t wv = vdup_n_u16((uint16_t)w_q[o < 0 ? -o : o]);
+                            fl_blur_neon_accum4(
+                                src + (size_t)(y + o - active_top) * (size_t)sw + col,
+                                wv, &acc0, &acc1, &acc2, &acc3
+                            );
+                        }
+                        vst1q_u8(
+                            (uint8_t*)(drow + col),
+                            fl_blur_neon_pack4(acc0, acc1, acc2, acc3)
+                        );
+                    }
+                }
+            }
+#endif
+            for (; col < sw; col++) {
+                uint64_t rb = 0x0000800000008000ULL;
+                uint64_t ag = 0x0000800000008000ULL;
+                if (has_zero) {
+                    uint32_t p0 = src[(size_t)(y - active_top) * (size_t)sw + col];
+                    if (p0 != 0) {
+                        uint64_t w0 = w_q[0];
+                        rb += ((((uint64_t)((p0 >> 16) & 255u) << 32) | (p0 & 255u))) * w0;
+                        ag += ((((uint64_t)(p0 >> 24) << 32) | ((p0 >> 8) & 255u))) * w0;
+                    }
+                    for (int32_t k = 1; k <= sym; k++) {
+                        uint32_t pu = src[(size_t)(y - k - active_top) * (size_t)sw + col];
+                        uint32_t pd = src[(size_t)(y + k - active_top) * (size_t)sw + col];
+                        if ((pu | pd) == 0) continue;
+                        uint64_t wk = w_q[k];
+                        uint64_t rb_sum =
+                            ((((uint64_t)((pu >> 16) & 255u) + ((pd >> 16) & 255u)) << 32) |
+                             ((pu & 255u) + (pd & 255u)));
+                        uint64_t ag_sum =
+                            ((((uint64_t)(pu >> 24) + (pd >> 24)) << 32) |
+                             (((pu >> 8) & 255u) + ((pd >> 8) & 255u)));
+                        rb += rb_sum * wk;
+                        ag += ag_sum * wk;
+                    }
+                    for (int32_t o = lo; o < -sym; o++) {
+                        uint32_t p = src[(size_t)(y + o - active_top) * (size_t)sw + col];
+                        if (p == 0) continue;
+                        uint64_t w = w_q[-o];
+                        rb += ((((uint64_t)((p >> 16) & 255u) << 32) | (p & 255u))) * w;
+                        ag += ((((uint64_t)(p >> 24) << 32) | ((p >> 8) & 255u))) * w;
+                    }
+                    for (int32_t o = sym + 1; o <= hi; o++) {
+                        uint32_t p = src[(size_t)(y + o - active_top) * (size_t)sw + col];
+                        if (p == 0) continue;
+                        uint64_t w = w_q[o];
+                        rb += ((((uint64_t)((p >> 16) & 255u) << 32) | (p & 255u))) * w;
+                        ag += ((((uint64_t)(p >> 24) << 32) | ((p >> 8) & 255u))) * w;
+                    }
+                } else {
+                    for (int32_t o = lo; o <= hi; o++) {
+                        uint32_t p = src[(size_t)(y + o - active_top) * (size_t)sw + col];
+                        if (p == 0) continue;
+                        uint64_t w = w_q[o < 0 ? -o : o];
+                        rb += ((((uint64_t)((p >> 16) & 255u) << 32) | (p & 255u))) * w;
+                        ag += ((((uint64_t)(p >> 24) << 32) | ((p >> 8) & 255u))) * w;
+                    }
+                }
+                uint32_t a = (uint32_t)(ag >> 48);
+                uint32_t r = (uint32_t)(rb >> 48);
+                uint32_t g = (uint32_t)((ag >> 16) & 0xFFFFu);
+                uint32_t b = (uint32_t)((rb >> 16) & 0xFFFFu);
+                if (a > 255u) a = 255u;
+                if (r > 255u) r = 255u;
+                if (g > 255u) g = 255u;
+                if (b > 255u) b = 255u;
+                drow[col] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+        }
+    }
+}
+
+#if defined(__wasm__)
+#define FL_BLUR_TLS static
+#elif defined(_MSC_VER)
+#define FL_BLUR_TLS static __declspec(thread)
+#else
+#define FL_BLUR_TLS static __thread
+#endif
+
+FL_BLUR_TLS uint32_t* fl_blur_tls_a = NULL;
+FL_BLUR_TLS uint32_t* fl_blur_tls_b = NULL;
+FL_BLUR_TLS size_t fl_blur_tls_cap = 0;
+FL_BLUR_TLS uint32_t* fl_blur_tls_acc = NULL;
+FL_BLUR_TLS size_t fl_blur_tls_acc_cap = 0;
+
+static int fl_blur_ensure_tls(size_t need_px, size_t need_acc_u32) {
+    if (need_px > fl_blur_tls_cap) {
+        size_t cap = fl_blur_tls_cap ? fl_blur_tls_cap : 65536u;
+        while (cap < need_px) cap <<= 1;
+        uint32_t* na = (uint32_t*)realloc(fl_blur_tls_a, cap * sizeof(uint32_t));
+        if (!na) return 0;
+        fl_blur_tls_a = na;
+        uint32_t* nb = (uint32_t*)realloc(fl_blur_tls_b, cap * sizeof(uint32_t));
+        if (!nb) return 0;
+        fl_blur_tls_b = nb;
+        fl_blur_tls_cap = cap;
+    }
+    if (need_acc_u32 > fl_blur_tls_acc_cap) {
+        size_t cap = fl_blur_tls_acc_cap ? fl_blur_tls_acc_cap : 4096u;
+        while (cap < need_acc_u32) cap <<= 1;
+        uint32_t* nacc = (uint32_t*)realloc(fl_blur_tls_acc, cap * sizeof(uint32_t));
+        if (!nacc) return 0;
+        fl_blur_tls_acc = nacc;
+        fl_blur_tls_acc_cap = cap;
+    }
+    return 1;
+}
+
+static inline void fl_svg_box_params(double sigma, int32_t lo[3], int32_t hi[3], int32_t w[3]) {
+    if (!isfinite(sigma) || sigma <= 0.0) {
+        lo[0] = lo[1] = lo[2] = 0;
+        hi[0] = hi[1] = hi[2] = 0;
+        w[0] = w[1] = w[2] = 1;
+        return;
+    }
+    double scaled = sigma * 1.8799712059732503 + 0.5;
+    if (scaled > 16384.0) scaled = 16384.0;
+    int32_t d = (int32_t)floor(scaled);
+    if (d <= 1) {
+        lo[0] = lo[1] = lo[2] = 0;
+        hi[0] = hi[1] = hi[2] = 0;
+        w[0] = w[1] = w[2] = 1;
+        return;
+    }
+    int32_t half = d >> 1;
+    if ((d & 1) != 0) {
+        lo[0] = lo[1] = lo[2] = -half;
+        hi[0] = hi[1] = hi[2] = half;
+        w[0] = w[1] = w[2] = d;
+    } else {
+        lo[0] = -half;     hi[0] = half - 1; w[0] = d;
+        lo[1] = -half + 1; hi[1] = half;     w[1] = d;
+        lo[2] = -half;     hi[2] = half;     w[2] = d + 1;
+    }
+}
+
+// O(W*H) 1-channel alpha horizontal box pass (zero-padded decal edges).
+static void fl_box_h_alpha(
+    const uint8_t* src, uint8_t* dst, int32_t sw, int32_t rows,
+    int32_t lo, int32_t hi, int32_t bw
+) {
+    if (bw <= 1) {
+        memcpy(dst, src, (size_t)sw * (size_t)rows);
+        return;
+    }
+    const uint64_t mul = (1ULL << 24) / (uint64_t)bw;
+    const int32_t mid_start = (-lo < sw) ? -lo : sw;
+    const int32_t mid_end = (sw - hi - 1 > mid_start) ? (sw - hi - 1) : mid_start;
+    for (int32_t y = 0; y < rows; y++) {
+        const uint8_t* srow = src + (size_t)y * (size_t)sw;
+        uint8_t* drow = dst + (size_t)y * (size_t)sw;
+        uint32_t sum = 0;
+        int32_t k0 = lo < 0 ? 0 : lo;
+        int32_t k1 = hi >= sw ? sw - 1 : hi;
+        for (int32_t k = k0; k <= k1; k++) sum += srow[k];
+        int32_t x = 0;
+        for (; x < mid_start; x++) {
+            drow[x] = (uint8_t)(((uint64_t)sum * mul + (1ULL << 23)) >> 24);
+            int32_t ai = x + hi + 1;
+            int32_t si = x + lo;
+            if (ai >= 0 && ai < sw) sum += srow[ai];
+            if (si >= 0 && si < sw) sum -= srow[si];
+        }
+        for (; x < mid_end; x++) {
+            drow[x] = (uint8_t)(((uint64_t)sum * mul + (1ULL << 23)) >> 24);
+            sum += (uint32_t)srow[x + hi + 1] - (uint32_t)srow[x + lo];
+        }
+        for (; x < sw; x++) {
+            drow[x] = (uint8_t)(((uint64_t)sum * mul + (1ULL << 23)) >> 24);
+            int32_t ai = x + hi + 1;
+            int32_t si = x + lo;
+            if (ai >= 0 && ai < sw) sum += srow[ai];
+            if (si >= 0 && si < sw) sum -= srow[si];
+        }
+    }
+}
+
+// O(W*H) 1-channel alpha vertical box pass (sequential row-major with L1 accumulator).
+static void fl_box_v_alpha(
+    const uint8_t* src, uint8_t* dst_u8, uint32_t* dst_px, int32_t dst_stride, int32_t x0, int32_t y0,
+    int32_t sw, int32_t in_h, int32_t out_h, int32_t base,
+    int32_t lo, int32_t hi, int32_t bw, uint32_t* acc
+) {
+    const uint64_t mul = (1ULL << 24) / (uint64_t)bw;
+    memset(acc, 0, (size_t)sw * sizeof(uint32_t));
+    int32_t r0 = base + lo; if (r0 < 0) r0 = 0;
+    int32_t r1 = base + hi; if (r1 >= in_h) r1 = in_h - 1;
+    for (int32_t r = r0; r <= r1; r++) {
+        const uint8_t* srow = src + (size_t)r * (size_t)sw;
+        for (int32_t x = 0; x < sw; x++) acc[x] += srow[x];
+    }
+    for (int32_t y = 0; y < out_h; y++) {
+        int32_t add_r = y + base + hi + 1;
+        int32_t sub_r = y + base + lo;
+        const uint8_t* arow = (add_r >= 0 && add_r < in_h) ? (src + (size_t)add_r * (size_t)sw) : NULL;
+        const uint8_t* srow = (sub_r >= 0 && sub_r < in_h) ? (src + (size_t)sub_r * (size_t)sw) : NULL;
+        if (dst_px) {
+            uint32_t* drow = dst_px + (size_t)(y0 + y) * (size_t)dst_stride + x0;
+            if (arow && srow) {
+                for (int32_t x = 0; x < sw; x++) {
+                    uint32_t a = (uint32_t)(((uint64_t)acc[x] * mul + (1ULL << 23)) >> 24);
+                    drow[x] = a << 24;
+                    acc[x] += (uint32_t)arow[x] - (uint32_t)srow[x];
+                }
+            } else if (arow) {
+                for (int32_t x = 0; x < sw; x++) {
+                    uint32_t a = (uint32_t)(((uint64_t)acc[x] * mul + (1ULL << 23)) >> 24);
+                    drow[x] = a << 24;
+                    acc[x] += (uint32_t)arow[x];
+                }
+            } else if (srow) {
+                for (int32_t x = 0; x < sw; x++) {
+                    uint32_t a = (uint32_t)(((uint64_t)acc[x] * mul + (1ULL << 23)) >> 24);
+                    drow[x] = a << 24;
+                    acc[x] -= (uint32_t)srow[x];
+                }
+            } else {
+                for (int32_t x = 0; x < sw; x++) {
+                    uint32_t a = (uint32_t)(((uint64_t)acc[x] * mul + (1ULL << 23)) >> 24);
+                    drow[x] = a << 24;
+                }
+            }
+        } else {
+            uint8_t* drow = dst_u8 + (size_t)y * (size_t)sw;
+            if (arow && srow) {
+                for (int32_t x = 0; x < sw; x++) {
+                    drow[x] = (uint8_t)(((uint64_t)acc[x] * mul + (1ULL << 23)) >> 24);
+                    acc[x] += (uint32_t)arow[x] - (uint32_t)srow[x];
+                }
+            } else if (arow) {
+                for (int32_t x = 0; x < sw; x++) {
+                    drow[x] = (uint8_t)(((uint64_t)acc[x] * mul + (1ULL << 23)) >> 24);
+                    acc[x] += (uint32_t)arow[x];
+                }
+            } else if (srow) {
+                for (int32_t x = 0; x < sw; x++) {
+                    drow[x] = (uint8_t)(((uint64_t)acc[x] * mul + (1ULL << 23)) >> 24);
+                    acc[x] -= (uint32_t)srow[x];
+                }
+            } else {
+                for (int32_t x = 0; x < sw; x++) {
+                    drow[x] = (uint8_t)(((uint64_t)acc[x] * mul + (1ULL << 23)) >> 24);
+                }
+            }
+        }
+    }
+}
+
+// O(W*H) 4-channel RGBA horizontal box pass (zero-branch interior).
+static void fl_box_h_rgba(
+    const uint32_t* src, uint32_t* dst, int32_t sw, int32_t rows,
+    int32_t lo, int32_t hi, int32_t bw
+) {
+    if (bw <= 1) {
+        memcpy(dst, src, (size_t)sw * (size_t)rows * sizeof(uint32_t));
+        return;
+    }
+    const uint64_t mul = (1ULL << 24) / (uint64_t)bw;
+    const int32_t mid_start = (-lo < sw) ? -lo : sw;
+    const int32_t mid_end = (sw - hi - 1 > mid_start) ? (sw - hi - 1) : mid_start;
+    for (int32_t y = 0; y < rows; y++) {
+        const uint32_t* srow = src + (size_t)y * (size_t)sw;
+        uint32_t* drow = dst + (size_t)y * (size_t)sw;
+        uint32_t sa = 0, sr = 0, sg = 0, sb = 0;
+        int32_t k0 = lo < 0 ? 0 : lo;
+        int32_t k1 = hi >= sw ? sw - 1 : hi;
+        for (int32_t k = k0; k <= k1; k++) {
+            uint32_t p = srow[k];
+            sa += p >> 24;
+            sr += (p >> 16) & 255u;
+            sg += (p >> 8) & 255u;
+            sb += p & 255u;
+        }
+        int32_t x = 0;
+        for (; x < mid_start; x++) {
+            uint32_t a = (uint32_t)(((uint64_t)sa * mul + (1ULL << 23)) >> 24);
+            uint32_t r = (uint32_t)(((uint64_t)sr * mul + (1ULL << 23)) >> 24);
+            uint32_t g = (uint32_t)(((uint64_t)sg * mul + (1ULL << 23)) >> 24);
+            uint32_t b = (uint32_t)(((uint64_t)sb * mul + (1ULL << 23)) >> 24);
+            drow[x] = (a << 24) | (r << 16) | (g << 8) | b;
+            int32_t ai = x + hi + 1;
+            int32_t si = x + lo;
+            if (ai >= 0 && ai < sw) {
+                uint32_t p = srow[ai];
+                sa += p >> 24; sr += (p >> 16) & 255u; sg += (p >> 8) & 255u; sb += p & 255u;
+            }
+            if (si >= 0 && si < sw) {
+                uint32_t p = srow[si];
+                sa -= p >> 24; sr -= (p >> 16) & 255u; sg -= (p >> 8) & 255u; sb -= p & 255u;
+            }
+        }
+        for (; x < mid_end; x++) {
+            uint32_t a = (uint32_t)(((uint64_t)sa * mul + (1ULL << 23)) >> 24);
+            uint32_t r = (uint32_t)(((uint64_t)sr * mul + (1ULL << 23)) >> 24);
+            uint32_t g = (uint32_t)(((uint64_t)sg * mul + (1ULL << 23)) >> 24);
+            uint32_t b = (uint32_t)(((uint64_t)sb * mul + (1ULL << 23)) >> 24);
+            drow[x] = (a << 24) | (r << 16) | (g << 8) | b;
+            uint32_t pa = srow[x + hi + 1];
+            uint32_t ps = srow[x + lo];
+            sa += (pa >> 24) - (ps >> 24);
+            sr += ((pa >> 16) & 255u) - ((ps >> 16) & 255u);
+            sg += ((pa >> 8) & 255u) - ((ps >> 8) & 255u);
+            sb += (pa & 255u) - (ps & 255u);
+        }
+        for (; x < sw; x++) {
+            uint32_t a = (uint32_t)(((uint64_t)sa * mul + (1ULL << 23)) >> 24);
+            uint32_t r = (uint32_t)(((uint64_t)sr * mul + (1ULL << 23)) >> 24);
+            uint32_t g = (uint32_t)(((uint64_t)sg * mul + (1ULL << 23)) >> 24);
+            uint32_t b = (uint32_t)(((uint64_t)sb * mul + (1ULL << 23)) >> 24);
+            drow[x] = (a << 24) | (r << 16) | (g << 8) | b;
+            int32_t ai = x + hi + 1;
+            int32_t si = x + lo;
+            if (ai >= 0 && ai < sw) {
+                uint32_t p = srow[ai];
+                sa += p >> 24; sr += (p >> 16) & 255u; sg += (p >> 8) & 255u; sb += p & 255u;
+            }
+            if (si >= 0 && si < sw) {
+                uint32_t p = srow[si];
+                sa -= p >> 24; sr -= (p >> 16) & 255u; sg -= (p >> 8) & 255u; sb -= p & 255u;
+            }
+        }
+    }
+}
+
+// O(W*H) 4-channel RGBA vertical box pass (sequential L1 row accumulator + ARM64 NEON).
+static void fl_box_v_rgba(
+    const uint32_t* src, uint32_t* dst, int32_t dst_stride, int32_t dst_x0, int32_t dst_y0,
+    int32_t sw, int32_t in_h, int32_t out_h, int32_t base,
+    int32_t lo, int32_t hi, int32_t bw, uint32_t* acc
+) {
+    const uint64_t mul = (1ULL << 24) / (uint64_t)bw;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+    const float32x4_t vinv = vdupq_n_f32(1.0f / (float)bw);
+#endif
+    memset(acc, 0, (size_t)sw * 4u * sizeof(uint32_t));
+    int32_t r0 = base + lo; if (r0 < 0) r0 = 0;
+    int32_t r1 = base + hi; if (r1 >= in_h) r1 = in_h - 1;
+    for (int32_t r = r0; r <= r1; r++) {
+        const uint8_t* sb = (const uint8_t*)(src + (size_t)r * (size_t)sw);
+        int32_t x = 0;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+        for (; x <= sw - 4; x += 4) {
+            uint8x16_t raw = vld1q_u8(sb + (size_t)x * 4u);
+            uint16x8_t lo16 = vmovl_u8(vget_low_u8(raw));
+            uint16x8_t hi16 = vmovl_u8(vget_high_u8(raw));
+            uint32_t* ap = acc + (size_t)x * 4u;
+            vst1q_u32(ap + 0,  vaddw_u16(vld1q_u32(ap + 0),  vget_low_u16(lo16)));
+            vst1q_u32(ap + 4,  vaddw_u16(vld1q_u32(ap + 4),  vget_high_u16(lo16)));
+            vst1q_u32(ap + 8,  vaddw_u16(vld1q_u32(ap + 8),  vget_low_u16(hi16)));
+            vst1q_u32(ap + 12, vaddw_u16(vld1q_u32(ap + 12), vget_high_u16(hi16)));
+        }
+#endif
+        for (; x < sw; x++) {
+            uint32_t* ap = acc + (size_t)x * 4u;
+            const uint8_t* p = sb + (size_t)x * 4u;
+            ap[0] += p[0]; ap[1] += p[1]; ap[2] += p[2]; ap[3] += p[3];
+        }
+    }
+    for (int32_t y = 0; y < out_h; y++) {
+        uint8_t* drow = (uint8_t*)(dst + (size_t)(dst_y0 + y) * (size_t)dst_stride + dst_x0);
+        int32_t add_r = y + base + hi + 1;
+        int32_t sub_r = y + base + lo;
+        const uint8_t* arow = (add_r >= 0 && add_r < in_h) ? (const uint8_t*)(src + (size_t)add_r * (size_t)sw) : NULL;
+        const uint8_t* srow = (sub_r >= 0 && sub_r < in_h) ? (const uint8_t*)(src + (size_t)sub_r * (size_t)sw) : NULL;
+        int32_t x = 0;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+        if (arow && srow) {
+            for (; x <= sw - 4; x += 4) {
+                uint32_t* ap = acc + (size_t)x * 4u;
+                uint32x4_t a0 = vld1q_u32(ap + 0);
+                uint32x4_t a1 = vld1q_u32(ap + 4);
+                uint32x4_t a2 = vld1q_u32(ap + 8);
+                uint32x4_t a3 = vld1q_u32(ap + 12);
+                uint32x4_t o0 = vcvtnq_u32_f32(vmulq_f32(vcvtq_f32_u32(a0), vinv));
+                uint32x4_t o1 = vcvtnq_u32_f32(vmulq_f32(vcvtq_f32_u32(a1), vinv));
+                uint32x4_t o2 = vcvtnq_u32_f32(vmulq_f32(vcvtq_f32_u32(a2), vinv));
+                uint32x4_t o3 = vcvtnq_u32_f32(vmulq_f32(vcvtq_f32_u32(a3), vinv));
+                uint16x8_t lo16 = vcombine_u16(vmovn_u32(o0), vmovn_u32(o1));
+                uint16x8_t hi16 = vcombine_u16(vmovn_u32(o2), vmovn_u32(o3));
+                vst1q_u8(drow + (size_t)x * 4u, vcombine_u8(vqmovn_u16(lo16), vqmovn_u16(hi16)));
+
+                uint8x16_t ar = vld1q_u8(arow + (size_t)x * 4u);
+                uint8x16_t sr = vld1q_u8(srow + (size_t)x * 4u);
+                uint16x8_t al = vmovl_u8(vget_low_u8(ar)), ah = vmovl_u8(vget_high_u8(ar));
+                uint16x8_t sl = vmovl_u8(vget_low_u8(sr)), sh = vmovl_u8(vget_high_u8(sr));
+                vst1q_u32(ap + 0,  vsubw_u16(vaddw_u16(a0, vget_low_u16(al)),  vget_low_u16(sl)));
+                vst1q_u32(ap + 4,  vsubw_u16(vaddw_u16(a1, vget_high_u16(al)), vget_high_u16(sl)));
+                vst1q_u32(ap + 8,  vsubw_u16(vaddw_u16(a2, vget_low_u16(ah)),  vget_low_u16(sh)));
+                vst1q_u32(ap + 12, vsubw_u16(vaddw_u16(a3, vget_high_u16(ah)), vget_high_u16(sh)));
+            }
+        } else {
+            for (; x <= sw - 4; x += 4) {
+                uint32_t* ap = acc + (size_t)x * 4u;
+                uint32x4_t a0 = vld1q_u32(ap + 0);
+                uint32x4_t a1 = vld1q_u32(ap + 4);
+                uint32x4_t a2 = vld1q_u32(ap + 8);
+                uint32x4_t a3 = vld1q_u32(ap + 12);
+                uint32x4_t o0 = vcvtnq_u32_f32(vmulq_f32(vcvtq_f32_u32(a0), vinv));
+                uint32x4_t o1 = vcvtnq_u32_f32(vmulq_f32(vcvtq_f32_u32(a1), vinv));
+                uint32x4_t o2 = vcvtnq_u32_f32(vmulq_f32(vcvtq_f32_u32(a2), vinv));
+                uint32x4_t o3 = vcvtnq_u32_f32(vmulq_f32(vcvtq_f32_u32(a3), vinv));
+                uint16x8_t lo16 = vcombine_u16(vmovn_u32(o0), vmovn_u32(o1));
+                uint16x8_t hi16 = vcombine_u16(vmovn_u32(o2), vmovn_u32(o3));
+                vst1q_u8(drow + (size_t)x * 4u, vcombine_u8(vqmovn_u16(lo16), vqmovn_u16(hi16)));
+                if (arow) {
+                    uint8x16_t ar = vld1q_u8(arow + (size_t)x * 4u);
+                    uint16x8_t al = vmovl_u8(vget_low_u8(ar)), ah = vmovl_u8(vget_high_u8(ar));
+                    vst1q_u32(ap + 0,  vaddw_u16(a0, vget_low_u16(al)));
+                    vst1q_u32(ap + 4,  vaddw_u16(a1, vget_high_u16(al)));
+                    vst1q_u32(ap + 8,  vaddw_u16(a2, vget_low_u16(ah)));
+                    vst1q_u32(ap + 12, vaddw_u16(a3, vget_high_u16(ah)));
+                } else if (srow) {
+                    uint8x16_t sr = vld1q_u8(srow + (size_t)x * 4u);
+                    uint16x8_t sl = vmovl_u8(vget_low_u8(sr)), sh = vmovl_u8(vget_high_u8(sr));
+                    vst1q_u32(ap + 0,  vsubw_u16(a0, vget_low_u16(sl)));
+                    vst1q_u32(ap + 4,  vsubw_u16(a1, vget_high_u16(sl)));
+                    vst1q_u32(ap + 8,  vsubw_u16(a2, vget_low_u16(sh)));
+                    vst1q_u32(ap + 12, vsubw_u16(a3, vget_high_u16(sh)));
+                }
+            }
+        }
+#endif
+        for (; x < sw; x++) {
+            uint32_t* ap = acc + (size_t)x * 4u;
+            uint8_t* dp = drow + (size_t)x * 4u;
+            dp[0] = (uint8_t)(((uint64_t)ap[0] * mul + (1ULL << 23)) >> 24);
+            dp[1] = (uint8_t)(((uint64_t)ap[1] * mul + (1ULL << 23)) >> 24);
+            dp[2] = (uint8_t)(((uint64_t)ap[2] * mul + (1ULL << 23)) >> 24);
+            dp[3] = (uint8_t)(((uint64_t)ap[3] * mul + (1ULL << 23)) >> 24);
+            if (arow) {
+                const uint8_t* p = arow + (size_t)x * 4u;
+                ap[0] += p[0]; ap[1] += p[1]; ap[2] += p[2]; ap[3] += p[3];
+            }
+            if (srow) {
+                const uint8_t* p = srow + (size_t)x * 4u;
+                ap[0] -= p[0]; ap[1] -= p[1]; ap[2] -= p[2]; ap[3] -= p[3];
+            }
+        }
+    }
+}
+
+FL_EXPORT int32_t fastlottie_blur_surface(
+    uint32_t* pixels,
+    int32_t width,
+    int32_t height,
+    int32_t stride,
+    double sigma_x,
+    double sigma_y,
+    int32_t root_width,
+    int32_t root_height,
+    int32_t* out_rect
+) {
+    if (!pixels || !out_rect || width <= 0 || height <= 0 || stride < width) return -1;
+    if (sigma_x == 0.0 && sigma_y == 0.0) {
+        out_rect[0] = 0; out_rect[1] = 0; out_rect[2] = width; out_rect[3] = height;
+        return 1;
+    }
+
+    // Locate tight non-transparent pixel support and detect alpha-only buffers
+    // (e.g. SourceAlpha shadows/glows where RGB == 0 everywhere).
+    int32_t left = width, right = 0, top = height, bottom = 0;
+    uint32_t rgb_or = 0;
+    for (int32_t y = 0; y < height; y++) {
+        const uint32_t* row = pixels + (size_t)y * (size_t)stride;
+        int32_t x = 0;
+        while (x < width && row[x] == 0) x++;
+        if (x == width) continue;
+        if (x < left) left = x;
+        if (y < top) top = y;
+        bottom = y + 1;
+        int32_t end = width;
+        while (end > x && row[end - 1] == 0) end--;
+        if (end > right) right = end;
+        if (rgb_or == 0) {
+            for (int32_t k = x; k < end; k++) {
+                rgb_or |= (row[k] & 0x00FFFFFFu);
+                if (rgb_or) break;
+            }
+        }
+    }
+    if (right == 0) return 0;
+
+    if (!isfinite(sigma_x) || !isfinite(sigma_y) || sigma_x < 0.0 || sigma_y < 0.0) {
+        return -1;
+    }
+    if (sigma_x > (double)root_width) sigma_x = (double)root_width;
+    if (sigma_y > (double)root_height) sigma_y = (double)root_height;
+
+    double sx_r = sigma_x * 3.0;
+    if (sx_r < 0.0) sx_r = 0.0;
+    if (sx_r > (double)root_width) sx_r = (double)root_width;
+    int32_t rx = (int32_t)ceil(sx_r);
+
+    double sy_r = sigma_y * 3.0;
+    if (sy_r < 0.0) sy_r = 0.0;
+    if (sy_r > (double)root_height) sy_r = (double)root_height;
+    int32_t ry = (int32_t)ceil(sy_r);
+
+    int32_t x0 = left - rx; if (x0 < 0) x0 = 0;
+    int32_t x1 = right + rx; if (x1 > width) x1 = width;
+    int32_t y0 = top - ry; if (y0 < 0) y0 = 0;
+    int32_t y1 = bottom + ry; if (y1 > height) y1 = height;
+    int32_t sw = x1 - x0;
+    int32_t active_h = bottom - top;
+    int32_t out_h = y1 - y0;
+    if (sw <= 0 || active_h <= 0 || out_h <= 0) return 0;
+
+    const size_t need_px = (size_t)sw * (size_t)out_h;
+    const size_t need_acc = (size_t)sw * 4u;
+    uint32_t* buf_a = NULL;
+    uint32_t* buf_b = NULL;
+    uint32_t* acc = NULL;
+    int free_temp = 0;
+    if (need_px <= 1024u * 1024u && fl_blur_ensure_tls(need_px, need_acc)) {
+        buf_a = fl_blur_tls_a;
+        buf_b = fl_blur_tls_b;
+        acc = fl_blur_tls_acc;
+    } else {
+        buf_a = (uint32_t*)malloc(need_px * sizeof(uint32_t));
+        buf_b = (uint32_t*)malloc(need_px * sizeof(uint32_t));
+        acc = (uint32_t*)malloc(need_acc * sizeof(uint32_t));
+        free_temp = 1;
+        if (!buf_a || !buf_b || !acc) {
+            free(buf_a); free(buf_b); free(acc);
+            return -1;
+        }
+    }
+
+    // W3C SVG 2 §15.17 3-pass sliding-window box blur: O(W*H) independent of
+    // sigma! Used for sigma >= 2.0 on non-trivial regions (> 2500 px) where FIR
+    // becomes O(W*H*sigma) bottleneck; exact FIR NEON is retained for tiny
+    // sigmas (< 2.0) and small impulse regions (<= 2500 px).
+    const int allow_box = (need_px > 2500u);
+    const int use_box_x = allow_box && (sigma_x >= 2.0);
+    const int use_box_y = allow_box && (sigma_y >= 2.0);
+
+    if ((use_box_x || sigma_x == 0.0) && (use_box_y || sigma_y == 0.0)) {
+        if (rgb_or == 0) {
+            // 1-channel alpha-only fast path (4x less memory bandwidth).
+            uint8_t* a0 = (uint8_t*)buf_a;
+            uint8_t* a1 = (uint8_t*)buf_b;
+            for (int32_t y = 0; y < active_h; y++) {
+                const uint32_t* srow = pixels + (size_t)(top + y) * (size_t)stride + x0;
+                uint8_t* drow = a0 + (size_t)y * (size_t)sw;
+                for (int32_t x = 0; x < sw; x++) drow[x] = (uint8_t)(srow[x] >> 24);
+            }
+            uint8_t* cur = a0;
+            uint8_t* alt = a1;
+            if (sigma_x > 0.0) {
+                int32_t lo[3], hi[3], bw[3];
+                fl_svg_box_params(sigma_x, lo, hi, bw);
+                fl_box_h_alpha(cur, alt, sw, active_h, lo[0], hi[0], bw[0]);
+                fl_box_h_alpha(alt, cur, sw, active_h, lo[1], hi[1], bw[1]);
+                fl_box_h_alpha(cur, alt, sw, active_h, lo[2], hi[2], bw[2]);
+                uint8_t* tmp = cur; cur = alt; alt = tmp;
+            }
+            if (sigma_y > 0.0) {
+                int32_t lo[3], hi[3], bw[3];
+                fl_svg_box_params(sigma_y, lo, hi, bw);
+                fl_box_v_alpha(cur, alt, NULL, 0, 0, 0, sw, active_h, out_h, y0 - top, lo[0], hi[0], bw[0], acc);
+                fl_box_v_alpha(alt, cur, NULL, 0, 0, 0, sw, out_h, out_h, 0, lo[1], hi[1], bw[1], acc);
+                fl_box_v_alpha(cur, NULL, pixels, stride, x0, y0, sw, out_h, out_h, 0, lo[2], hi[2], bw[2], acc);
+            } else {
+                for (int32_t y = 0; y < active_h; y++) {
+                    const uint8_t* srow = cur + (size_t)y * (size_t)sw;
+                    uint32_t* drow = pixels + (size_t)(top + y) * (size_t)stride + x0;
+                    for (int32_t x = 0; x < sw; x++) drow[x] = ((uint32_t)srow[x]) << 24;
+                }
+            }
+        } else {
+            // 4-channel RGBA 3-pass sliding box blur with NEON vertical pass.
+            for (int32_t y = 0; y < active_h; y++) {
+                memcpy(
+                    buf_a + (size_t)y * (size_t)sw,
+                    pixels + (size_t)(top + y) * (size_t)stride + x0,
+                    (size_t)sw * sizeof(uint32_t)
+                );
+            }
+            uint32_t* cur = buf_a;
+            uint32_t* alt = buf_b;
+            if (sigma_x > 0.0) {
+                int32_t lo[3], hi[3], bw[3];
+                fl_svg_box_params(sigma_x, lo, hi, bw);
+                fl_box_h_rgba(cur, alt, sw, active_h, lo[0], hi[0], bw[0]);
+                fl_box_h_rgba(alt, cur, sw, active_h, lo[1], hi[1], bw[1]);
+                fl_box_h_rgba(cur, alt, sw, active_h, lo[2], hi[2], bw[2]);
+                uint32_t* tmp = cur; cur = alt; alt = tmp;
+            }
+            if (sigma_y > 0.0) {
+                int32_t lo[3], hi[3], bw[3];
+                fl_svg_box_params(sigma_y, lo, hi, bw);
+                fl_box_v_rgba(cur, alt, sw, 0, 0, sw, active_h, out_h, y0 - top, lo[0], hi[0], bw[0], acc);
+                fl_box_v_rgba(alt, cur, sw, 0, 0, sw, out_h, out_h, 0, lo[1], hi[1], bw[1], acc);
+                fl_box_v_rgba(cur, pixels, stride, x0, y0, sw, out_h, out_h, 0, lo[2], hi[2], bw[2], acc);
+            } else {
+                for (int32_t y = 0; y < active_h; y++) {
+                    memcpy(
+                        pixels + (size_t)(top + y) * (size_t)stride + x0,
+                        cur + (size_t)y * (size_t)sw,
+                        (size_t)sw * sizeof(uint32_t)
+                    );
+                }
+            }
+        }
+        if (free_temp) { free(buf_a); free(buf_b); free(acc); }
+        out_rect[0] = x0; out_rect[1] = y0; out_rect[2] = x1; out_rect[3] = y1;
+        return 1;
+    }
+
+    // Small-sigma exact FIR NEON path (zero malloc via TLS scratch).
+    int32_t max_r = rx > ry ? rx : ry;
+    uint32_t stack_w[256];
+    uint32_t* w_q = (max_r + 1 <= 256)
+        ? stack_w
+        : (uint32_t*)malloc((size_t)(max_r + 1) * sizeof(uint32_t));
+    if (!w_q) {
+        if (free_temp) { free(buf_a); free(buf_b); free(acc); }
+        return -1;
+    }
+
+    // Horizontal pass: pixels -> buf_a.
+    if (sigma_x == 0.0) {
+        for (int32_t y = top; y < bottom; y++) {
+            memcpy(
+                buf_a + (size_t)(y - top) * (size_t)sw,
+                pixels + (size_t)y * (size_t)stride + x0,
+                (size_t)sw * sizeof(uint32_t)
+            );
+        }
+    } else if (use_box_x) {
+        for (int32_t y = 0; y < active_h; y++) {
+            memcpy(
+                buf_b + (size_t)y * (size_t)sw,
+                pixels + (size_t)(top + y) * (size_t)stride + x0,
+                (size_t)sw * sizeof(uint32_t)
+            );
+        }
+        int32_t lo[3], hi[3], bw[3];
+        fl_svg_box_params(sigma_x, lo, hi, bw);
+        fl_box_h_rgba(buf_b, buf_a, sw, active_h, lo[0], hi[0], bw[0]);
+        fl_box_h_rgba(buf_a, buf_b, sw, active_h, lo[1], hi[1], bw[1]);
+        fl_box_h_rgba(buf_b, buf_a, sw, active_h, lo[2], hi[2], bw[2]);
+    } else {
+        double sum = 1.0;
+        for (int32_t i = 1; i <= rx; i++) {
+            double v = (double)i / sigma_x;
+            sum += 2.0 * exp(-0.5 * v * v);
+        }
+        double inv_sum = 65536.0 / sum;
+        w_q[0] = (uint32_t)llround(inv_sum);
+        for (int32_t i = 1; i <= rx; i++) {
+            double v = (double)i / sigma_x;
+            w_q[i] = (uint32_t)llround(exp(-0.5 * v * v) * inv_sum);
+        }
+        blur_pass_swar(
+            pixels, buf_a, stride, sw,
+            x0, x1, top, bottom,
+            left, right, top, bottom, x0, rx, w_q, 1
+        );
+    }
+
+    // Vertical pass: buf_a -> pixels.
+    if (sigma_y == 0.0) {
+        for (int32_t y = top; y < bottom; y++) {
+            memcpy(
+                pixels + (size_t)y * (size_t)stride + x0,
+                buf_a + (size_t)(y - top) * (size_t)sw,
+                (size_t)sw * sizeof(uint32_t)
+            );
+        }
+    } else if (use_box_y) {
+        int32_t lo[3], hi[3], bw[3];
+        fl_svg_box_params(sigma_y, lo, hi, bw);
+        fl_box_v_rgba(buf_a, buf_b, sw, 0, 0, sw, active_h, out_h, y0 - top, lo[0], hi[0], bw[0], acc);
+        fl_box_v_rgba(buf_b, buf_a, sw, 0, 0, sw, out_h, out_h, 0, lo[1], hi[1], bw[1], acc);
+        fl_box_v_rgba(buf_a, pixels, stride, x0, y0, sw, out_h, out_h, 0, lo[2], hi[2], bw[2], acc);
+    } else {
+        double sum = 1.0;
+        for (int32_t i = 1; i <= ry; i++) {
+            double v = (double)i / sigma_y;
+            sum += 2.0 * exp(-0.5 * v * v);
+        }
+        double inv_sum = 65536.0 / sum;
+        w_q[0] = (uint32_t)llround(inv_sum);
+        for (int32_t i = 1; i <= ry; i++) {
+            double v = (double)i / sigma_y;
+            w_q[i] = (uint32_t)llround(exp(-0.5 * v * v) * inv_sum);
+        }
+        blur_pass_swar(
+            buf_a, pixels, sw, stride,
+            x0, x1, y0, y1,
+            left, right, top, bottom, x0, ry, w_q, 0
+        );
+    }
+
+    if (w_q != stack_w) free(w_q);
+    if (free_temp) { free(buf_a); free(buf_b); free(acc); }
+    out_rect[0] = x0;
+    out_rect[1] = y0;
+    out_rect[2] = x1;
+    out_rect[3] = y1;
+    return 1;
 }
 
 #undef FL_ALWAYS_INLINE

@@ -207,3 +207,7 @@ Copyright 2026 Bùi Đại Dương
 Original FastLottie material is licensed under the Apache License, Version 2.0.
 Third-party material, including artwork, fixtures, and code, is subject to the
 terms of its respective copyright holders.
+
+Third-party notices:
+- native/stb_image.h (v2.19) by Sean Barrett — Dual-licensed under Public Domain
+  (Unlicense) or MIT License (http://nothings.org/stb).
