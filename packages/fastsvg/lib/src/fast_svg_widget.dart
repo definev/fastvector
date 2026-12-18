@@ -33,7 +33,8 @@ enum FastSvgRenderMode {
   /// Rasterizes once via FastVector's C11/NEON SIMD backend into a shared
   /// bounded LRU GPU texture (`ui.Image`) and draws a single textured quad per
   /// frame. Avoids Impeller per-frame path tessellation and MSAA offscreen
-  /// allocations—delivering 90–120 FPS with 2×–4× lower GPU memory.
+  /// allocations—delivering smooth 90–120 FPS pan/zoom frame times with zero
+  /// UI-thread raster stalls.
   raster,
 
   /// Draws vectors directly onto Flutter's Canvas (Impeller/Skia) with
@@ -1051,6 +1052,8 @@ final class _RenderFastSvg extends RenderBox {
   int _requestedH = 0;
   int? _requestedColor;
   FastSvgScene? _requestedScene;
+  FastSvgRasterCache? _requestedRasterCache;
+  Map<int, PixelVectorImage>? _requestedPixelImages;
   int _requestGen = 0;
   bool _readySignaled = false;
 
@@ -1058,6 +1061,8 @@ final class _RenderFastSvg extends RenderBox {
   int _imageGen = 0;
   FastSvgScene? _resolvedImagesScene;
   bool _resolvedImagesForRaster = false;
+  FlutterVectorImageCache? _resolvedImageCache;
+  FastSvgImageResolver? _resolvedImageResolver;
   bool _imagesResolved = true;
   final Map<int, VectorImage> _resolvedGpuImages = <int, VectorImage>{};
   final List<FlutterVectorImageHandle> _pinnedImageHandles =
@@ -1113,6 +1118,10 @@ final class _RenderFastSvg extends RenderBox {
         !identical(_imageCache, imageCache) ||
         _imageResolver != imageResolver;
     final semanticsChanged = _semanticsLabel != semanticsLabel;
+    final wasUsesRaster = _usesRaster;
+    final oldScene = _scene;
+    final oldImageCache = _imageCache;
+    final oldImageResolver = _imageResolver;
 
     if (!identical(_controller, controller)) {
       if (attached) _controller?.removeListener(_onControllerTick);
@@ -1123,12 +1132,6 @@ final class _RenderFastSvg extends RenderBox {
     if (!identical(_scene, scene)) {
       _readySignaled = false;
     }
-
-    final imagesNeedResync =
-        !identical(_scene, scene) ||
-        _renderMode != renderMode ||
-        !identical(_imageCache, imageCache) ||
-        _imageResolver != imageResolver;
 
     _scene = scene;
     _width = width;
@@ -1149,6 +1152,12 @@ final class _RenderFastSvg extends RenderBox {
     _semanticsLabel = semanticsLabel;
     _onReady = onReady;
 
+    final imagesNeedResync =
+        !identical(oldScene, _scene) ||
+        wasUsesRaster != _usesRaster ||
+        !identical(oldImageCache, _imageCache) ||
+        oldImageResolver != _imageResolver;
+
     if (!_usesRaster && _activeHandle != null) {
       _releaseHandle();
     }
@@ -1164,7 +1173,11 @@ final class _RenderFastSvg extends RenderBox {
     } else if (paintChanged) {
       if (hasSize) {
         _recomputeDstRect();
-        if (_usesRaster && _imagesResolved) _syncRasterHandle();
+        if (_usesRaster) {
+          if (_imagesResolved) _syncRasterHandle();
+        } else if (_imagesResolved) {
+          _notifyReadyOnce();
+        }
       }
       markNeedsPaint();
     }
@@ -1220,6 +1233,8 @@ final class _RenderFastSvg extends RenderBox {
     _resolvedGpuImages.clear();
     _resolvedPixelImages = null;
     _resolvedImagesScene = null;
+    _resolvedImageCache = null;
+    _resolvedImageResolver = null;
     _imagesResolved = true;
   }
 
@@ -1245,12 +1260,16 @@ final class _RenderFastSvg extends RenderBox {
     final scene = _scene;
     final forRaster = _usesRaster;
     if (identical(_resolvedImagesScene, scene) &&
-        _resolvedImagesForRaster == forRaster) {
+        _resolvedImagesForRaster == forRaster &&
+        identical(_resolvedImageCache, _imageCache) &&
+        _resolvedImageResolver == _imageResolver) {
       return;
     }
     _releaseResolvedImages();
     _resolvedImagesScene = scene;
     _resolvedImagesForRaster = forRaster;
+    _resolvedImageCache = _imageCache;
+    _resolvedImageResolver = _imageResolver;
 
     if (!scene.hasRasterImages) {
       _imagesResolved = true;
@@ -1281,74 +1300,93 @@ final class _RenderFastSvg extends RenderBox {
     final handles = <FlutterVectorImageHandle>[];
     final gpuMap = <int, VectorImage>{};
     final pxMap = <int, PixelVectorImage>{};
+    var committed = false;
 
-    for (var i = 0; i < scene.images.length; i++) {
-      if (!attached || gen != _imageGen) {
+    try {
+      for (var i = 0; i < scene.images.length; i++) {
+        if (!attached || gen != _imageGen) return;
+        final asset = scene.images[i];
+        if (asset.embeddedScene != null) continue;
+        try {
+          Uint8List? bytes = asset.encodedBytes;
+          VectorImage? directImg;
+          if (asset.isExternal) {
+            if (resolver == null) continue;
+            final resolved = await resolver(asset.href);
+            if (!attached || gen != _imageGen) return;
+            if (resolved is Uint8List) {
+              bytes = resolved;
+            } else if (resolved is VectorImage) {
+              directImg = resolved;
+            } else {
+              continue;
+            }
+          }
+
+          if (forRaster) {
+            if (directImg is PixelVectorImage) {
+              pxMap[i] = directImg;
+            } else if (directImg is FlutterVectorImage) {
+              pxMap[i] = await directImg.toPixelVectorImage();
+            } else if (bytes != null) {
+              final px = await cache.decodePixels(bytes, options: opts);
+              if (px != null) pxMap[i] = px;
+            }
+          } else {
+            if (directImg is PixelVectorImage) {
+              final handle = await cache.prepareGpu(directImg);
+              if (!attached || gen != _imageGen) return;
+              if (!handle.isDisposed) {
+                handle.pin();
+                handles.add(handle);
+                gpuMap[i] = handle.vectorImage;
+              } else {
+                gpuMap[i] = directImg;
+              }
+            } else if (directImg != null) {
+              gpuMap[i] = directImg;
+            } else if (bytes != null) {
+              final handle = await cache.decodeGpu(bytes, options: opts);
+              if (!attached || gen != _imageGen) return;
+              if (handle != null && !handle.isDisposed) {
+                handle.pin();
+                handles.add(handle);
+                gpuMap[i] = handle.vectorImage;
+              }
+            }
+          }
+        } catch (error, stack) {
+          FlutterError.reportError(
+            FlutterErrorDetails(
+              exception: error,
+              stack: stack,
+              library: 'fastsvg',
+              context: ErrorDescription(
+                'while resolving <image href="${asset.href}">',
+              ),
+            ),
+          );
+        }
+      }
+
+      if (!attached || gen != _imageGen) return;
+      _pinnedImageHandles.addAll(handles);
+      committed = true;
+      _resolvedGpuImages.addAll(gpuMap);
+      _resolvedPixelImages = pxMap.isEmpty ? null : pxMap;
+      _imagesResolved = true;
+      if (_usesRaster && hasSize) {
+        _syncRasterHandle();
+      } else {
+        markNeedsPaint();
+        _notifyReadyOnce();
+      }
+    } finally {
+      if (!committed) {
         for (final h in handles) {
           h.unpin();
         }
-        return;
       }
-      final asset = scene.images[i];
-      if (asset.embeddedScene != null) continue;
-      Uint8List? bytes = asset.encodedBytes;
-      VectorImage? directImg;
-      if (asset.isExternal) {
-        if (resolver == null) continue;
-        final resolved = await resolver(asset.href);
-        if (!attached || gen != _imageGen) {
-          for (final h in handles) {
-            h.unpin();
-          }
-          return;
-        }
-        if (resolved is Uint8List) {
-          bytes = resolved;
-        } else if (resolved is VectorImage) {
-          directImg = resolved;
-        } else {
-          continue;
-        }
-      }
-
-      if (forRaster) {
-        if (directImg is PixelVectorImage) {
-          pxMap[i] = directImg;
-        } else if (directImg is FlutterVectorImage) {
-          pxMap[i] = await directImg.toPixelVectorImage();
-        } else if (bytes != null) {
-          final px = await cache.decodePixels(bytes, options: opts);
-          if (px != null) pxMap[i] = px;
-        }
-      } else {
-        if (directImg != null) {
-          gpuMap[i] = directImg;
-        } else if (bytes != null) {
-          final handle = await cache.decodeGpu(bytes, options: opts);
-          if (handle != null && !handle.isDisposed) {
-            handle.pin();
-            handles.add(handle);
-            gpuMap[i] = handle.vectorImage;
-          }
-        }
-      }
-    }
-
-    if (!attached || gen != _imageGen) {
-      for (final h in handles) {
-        h.unpin();
-      }
-      return;
-    }
-    _pinnedImageHandles.addAll(handles);
-    _resolvedGpuImages.addAll(gpuMap);
-    _resolvedPixelImages = pxMap.isEmpty ? null : pxMap;
-    _imagesResolved = true;
-    if (_usesRaster && hasSize) {
-      _syncRasterHandle();
-    } else {
-      markNeedsPaint();
-      _notifyReadyOnce();
     }
   }
 
@@ -1356,6 +1394,8 @@ final class _RenderFastSvg extends RenderBox {
     _activeHandle?.unpin();
     _activeHandle = null;
     _requestedScene = null;
+    _requestedRasterCache = null;
+    _requestedPixelImages = null;
     _requestedW = 0;
     _requestedH = 0;
     _requestedColor = null;
@@ -1371,7 +1411,21 @@ final class _RenderFastSvg extends RenderBox {
   void _notifyReadyOnce() {
     if (_readySignaled) return;
     _readySignaled = true;
-    _onReady?.call();
+    final cb = _onReady;
+    if (cb == null) return;
+    try {
+      final binding = SchedulerBinding.instance;
+      if (binding.schedulerPhase == SchedulerPhase.idle ||
+          binding.schedulerPhase == SchedulerPhase.postFrameCallbacks) {
+        cb();
+        return;
+      }
+      binding.addPostFrameCallback((_) {
+        if (attached) _onReady?.call();
+      });
+    } catch (_) {
+      cb();
+    }
   }
 
   @override
@@ -1417,6 +1471,8 @@ final class _RenderFastSvg extends RenderBox {
     );
 
     if (identical(_requestedScene, _scene) &&
+        identical(_requestedRasterCache, _rasterCache) &&
+        identical(_requestedPixelImages, _resolvedPixelImages) &&
         _requestedW == pw &&
         _requestedH == ph &&
         _requestedColor == effectiveArgb &&
@@ -1427,6 +1483,8 @@ final class _RenderFastSvg extends RenderBox {
     }
 
     _requestedScene = _scene;
+    _requestedRasterCache = _rasterCache;
+    _requestedPixelImages = _resolvedPixelImages;
     _requestedW = pw;
     _requestedH = ph;
     _requestedColor = effectiveArgb;
@@ -1523,17 +1581,25 @@ final class _RenderFastSvg extends RenderBox {
     }
 
     // Build a resolution-independent key for the shared retained DisplayList
-    // cache. Non-scaling strokes depend on quantized viewport dimensions.
-    final nonScaling = _scene.hasNonScalingStroke;
-    final nsW = nonScaling ? (dst.width * 4.0).round() : 0;
-    final nsH = nonScaling ? (dst.height * 4.0).round() : 0;
+    // cache. Non-scaling strokes and non-uniform aspect ratios (e.g. BoxFit.fill
+    // with preserveAspectRatio) depend on quantized viewport dimensions.
+    final nonUniformScale =
+        _scene.width > 0 &&
+        _scene.height > 0 &&
+        ((dst.width / _scene.width) - (dst.height / _scene.height)).abs() >
+            1e-4;
+    final viewportDependent = _scene.hasNonScalingStroke || nonUniformScale;
+    final nsW = viewportDependent ? (dst.width * 4.0).round() : 0;
+    final nsH = viewportDependent ? (dst.height * 4.0).round() : 0;
     final ctrl = _controller;
     final ctrlRev = ctrl?.revision ?? 0;
     final effectiveCurArgb = _scene.usesCurrentColor
         ? (ctrl?.currentColor?.toARGB32() ?? _currentColor?.argb)
         : null;
     final effectiveTintArgb = ctrl?.tint?.toARGB32() ?? _tint?.argb;
-    final effectiveStrokeScale = ctrl?.strokeWidthScale ?? _strokeWidthScale;
+    final effectiveStrokeScale = (ctrl != null && ctrl.strokeWidthScale != 1.0)
+        ? ctrl.strokeWidthScale
+        : _strokeWidthScale;
     final effectivePalette = ctrl?.palette ?? _palette;
 
     var imgHash = 0;
@@ -1569,7 +1635,14 @@ final class _RenderFastSvg extends RenderBox {
         _swapDisplayList(hit);
         _lastVectorKey = key;
         _sameVectorKeyPaints = 2;
-        _paintDisplayList(canvas, offset, dst, needsClip, hit, nonScaling);
+        _paintDisplayList(
+          canvas,
+          offset,
+          dst,
+          needsClip,
+          hit,
+          viewportDependent,
+        );
         return;
       }
     }
@@ -1616,8 +1689,8 @@ final class _RenderFastSvg extends RenderBox {
 
     if (shouldRecord) {
       var hadPendingImage = false;
-      final recW = nonScaling ? dst.width : _scene.width;
-      final recH = nonScaling ? dst.height : _scene.height;
+      final recW = viewportDependent ? dst.width : _scene.width;
+      final recH = viewportDependent ? dst.height : _scene.height;
       final recorder = ui.PictureRecorder();
       final recCanvas = ui.Canvas(recorder);
       final vecCanvas = FlutterVectorCanvas(
@@ -1635,13 +1708,21 @@ final class _RenderFastSvg extends RenderBox {
           context: drawCtx,
         );
       } finally {
+        hadPendingImage = hadPendingImage || vecCanvas.hadPendingImage;
         vecCanvas.dispose();
       }
       final picture = recorder.endRecording();
       if (!hadPendingImage) {
         final handle = dlCache.put(key, picture, recW, recH);
         _swapDisplayList(handle);
-        _paintDisplayList(canvas, offset, dst, needsClip, handle, nonScaling);
+        _paintDisplayList(
+          canvas,
+          offset,
+          dst,
+          needsClip,
+          handle,
+          viewportDependent,
+        );
         return;
       }
       // Incomplete frame waiting for async image upload: draw once without
@@ -1654,7 +1735,7 @@ final class _RenderFastSvg extends RenderBox {
         picture,
         recW,
         recH,
-        nonScaling,
+        viewportDependent,
       );
       try {
         SchedulerBinding.instance.addPostFrameCallback(

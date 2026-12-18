@@ -29,7 +29,7 @@ final class FastSvgRasterWorkerPool {
   Future<void>? _starting;
   Timer? _idleTimer;
   int _nextJobId = 1;
-  bool _disposed = false;
+  int _epoch = 0;
 
   static bool _isWidgetTest() {
     if (kReleaseMode) return false;
@@ -53,7 +53,7 @@ final class FastSvgRasterWorkerPool {
     Map<int, PixelVectorImage>? resolvedImages,
   }) {
     if (!isSupported) return null;
-    _disposed = false;
+    final epoch = _epoch;
     final jobId = _nextJobId++;
     final completer = Completer<Uint8List>();
     _inflight[jobId] = completer;
@@ -69,34 +69,53 @@ final class FastSvgRasterWorkerPool {
         resolvedImages: resolvedImages,
       );
     } else {
-      _ensureStarted().then((_) {
-        if (_disposed || !_inflight.containsKey(jobId)) return;
-        _dispatch(
-          jobId: jobId,
-          sceneId: sceneId,
-          scene: scene,
-          width: width,
-          height: height,
-          currentColorArgb: currentColorArgb,
-          resolvedImages: resolvedImages,
-        );
-      });
+      _ensureStarted(epoch).then(
+        (_) {
+          if (epoch != _epoch || !_inflight.containsKey(jobId)) return;
+          _dispatch(
+            jobId: jobId,
+            sceneId: sceneId,
+            scene: scene,
+            width: width,
+            height: height,
+            currentColorArgb: currentColorArgb,
+            resolvedImages: resolvedImages,
+          );
+        },
+        onError: (Object error, StackTrace stack) {
+          if (epoch == _epoch) {
+            _starting = null;
+          }
+          final c = _inflight.remove(jobId);
+          if (c != null && !c.isCompleted) {
+            c.completeError(error, stack);
+          }
+        },
+      );
     }
     return completer.future;
   }
 
-  Future<void> _ensureStarted() {
-    return _starting ??= _spawnWorkers();
+  Future<void> _ensureStarted(int epoch) {
+    return _starting ??= _spawnWorkers(epoch);
   }
 
-  Future<void> _spawnWorkers() async {
+  Future<void> _spawnWorkers(int epoch) async {
     final replyPort = _replyPort ??= ReceivePort()..listen(_onWorkerMessage);
     final handshakes = <Future<_WorkerSlot>>[];
     for (var i = 0; i < _targetWorkers; i++) {
       handshakes.add(_spawnOne(replyPort.sendPort));
     }
-    final spawned = await Future.wait(handshakes);
-    if (_disposed) {
+    final List<_WorkerSlot> spawned;
+    try {
+      spawned = await Future.wait(handshakes);
+    } catch (_) {
+      if (epoch == _epoch) {
+        _starting = null;
+      }
+      rethrow;
+    }
+    if (epoch != _epoch) {
       for (final w in spawned) {
         w.isolate.kill(priority: Isolate.immediate);
       }
@@ -174,7 +193,7 @@ final class FastSvgRasterWorkerPool {
   }
 
   void dispose() {
-    _disposed = true;
+    _epoch++;
     _idleTimer?.cancel();
     _idleTimer = null;
     for (final w in _workers) {

@@ -77,8 +77,8 @@ final class FastSvgRasterHandle {
 ///
 /// Uploading compact flat RGBA8 textures avoids Impeller's per-frame vector
 /// path tessellation, MSAA 4× offscreen attachments, and filter ping-pong
-/// buffers—delivering 90–120 FPS with 2×–4× lower GPU memory and zero UI-thread
-/// raster stalls.
+/// buffers—delivering smooth 90–120 FPS pan/zoom frame times with zero
+/// UI-thread raster stalls.
 final class FastSvgRasterCache {
   FastSvgRasterCache({
     this.maxBytes = 32 * 1024 * 1024,
@@ -112,7 +112,7 @@ final class FastSvgRasterCache {
   ];
 
   final _entries = <_RasterKey, FastSvgRasterHandle>{};
-  final _pending = <_RasterKey, List<void Function(FastSvgRasterHandle)>>{};
+  final _pending = <_RasterKey, List<_RasterWaiter>>{};
   final _colorChangeTimes = Expando<_ColorRateTracker>();
   final _sceneIds = Expando<int>();
   int _nextSceneId = 1;
@@ -211,9 +211,16 @@ final class FastSvgRasterCache {
     required int width,
     required int height,
     Color32? currentColor,
+    Map<int, PixelVectorImage>? resolvedImages,
   }) {
     final effectiveColor = scene.usesCurrentColor ? currentColor?.argb : null;
-    final key = _RasterKey(scene, width, height, effectiveColor);
+    final key = _RasterKey(
+      scene,
+      width,
+      height,
+      effectiveColor,
+      _hashResolvedImages(resolvedImages),
+    );
     final hit = _entries[key];
     if (hit != null && !hit.isDisposed) {
       if (_entries.length > 1) {
@@ -235,9 +242,16 @@ final class FastSvgRasterCache {
     Color32? currentColor,
     Map<int, PixelVectorImage>? resolvedImages,
     required void Function(FastSvgRasterHandle handle) onReady,
+    void Function(Object error, StackTrace stack)? onError,
   }) {
     final effectiveColor = scene.usesCurrentColor ? currentColor?.argb : null;
-    final key = _RasterKey(scene, width, height, effectiveColor);
+    final key = _RasterKey(
+      scene,
+      width,
+      height,
+      effectiveColor,
+      _hashResolvedImages(resolvedImages),
+    );
     final hit = _entries[key];
     if (hit != null && !hit.isDisposed) {
       if (_entries.length > 1) {
@@ -247,14 +261,14 @@ final class FastSvgRasterCache {
       return hit;
     }
 
+    final waiter = _RasterWaiter(onReady: onReady, onError: onError);
     final waiters = _pending[key];
     if (waiters != null) {
-      waiters.add(onReady);
+      waiters.add(waiter);
       return null;
     }
 
-    final newWaiters = <void Function(FastSvgRasterHandle)>[onReady];
-    _pending[key] = newWaiters;
+    _pending[key] = <_RasterWaiter>[waiter];
     _rasterizeAndUpload(
       key: key,
       scene: scene,
@@ -273,6 +287,7 @@ final class FastSvgRasterCache {
     required double logicalHeight,
     double devicePixelRatio = 2.0,
     Color32? currentColor,
+    Map<int, PixelVectorImage>? resolvedImages,
   }) {
     final (w, h) = quantizeSize(
       scene,
@@ -287,14 +302,27 @@ final class FastSvgRasterCache {
       width: w,
       height: h,
       currentColor: currentColor,
+      resolvedImages: resolvedImages,
       onReady: (handle) {
         if (!completer.isCompleted) completer.complete(handle);
+      },
+      onError: (error, stack) {
+        if (!completer.isCompleted) completer.completeError(error, stack);
       },
     );
     if (hit != null && !completer.isCompleted) {
       completer.complete(hit);
     }
     return completer.future;
+  }
+
+  static int _hashResolvedImages(Map<int, PixelVectorImage>? resolvedImages) {
+    if (resolvedImages == null || resolvedImages.isEmpty) return 0;
+    var hash = resolvedImages.length;
+    for (final entry in resolvedImages.entries) {
+      hash ^= Object.hash(entry.key, identityHashCode(entry.value));
+    }
+    return hash;
   }
 
   void _rasterizeAndUpload({
@@ -380,6 +408,13 @@ final class FastSvgRasterCache {
       final bgraBytes = surface.copyBgraBytes();
       _resetIdleTimer();
       _decodePixels(key, bgraBytes, width, height);
+    } catch (error, stack) {
+      final listeners = _pending.remove(key);
+      if (listeners != null) {
+        for (final waiter in listeners) {
+          waiter.onError?.call(error, stack);
+        }
+      }
     } finally {
       surface.dispose();
     }
@@ -398,6 +433,11 @@ final class FastSvgRasterCache {
       height,
       ui.PixelFormat.bgra8888,
       (ui.Image image) {
+        final listeners = _pending.remove(key);
+        if (listeners == null) {
+          image.dispose();
+          return;
+        }
         final handle = FastSvgRasterHandle._(
           key: key,
           image: image,
@@ -405,12 +445,15 @@ final class FastSvgRasterCache {
           height: height,
           byteSize: pixelCount * 4,
         );
-        _insert(key, handle);
-        final listeners = _pending.remove(key);
-        if (listeners != null) {
-          for (final cb in listeners) {
-            cb(handle);
-          }
+        final retained = maxBytes > 0;
+        if (retained) {
+          _insert(key, handle);
+        }
+        for (final waiter in listeners) {
+          waiter.onReady(handle);
+        }
+        if (!retained) {
+          handle._markEvicted();
         }
       },
       rowBytes: width * 4,
@@ -480,11 +523,28 @@ final class FastSvgRasterCache {
       handle._markEvicted();
     }
     _entries.clear();
+    final pendingWaiters = _pending.values.toList(growable: false);
     _pending.clear();
     _currentBytes = 0;
     _releaseScratch();
     _workers.dispose();
+    if (pendingWaiters.isNotEmpty) {
+      final error = StateError('FastSvgRasterCache cleared');
+      final stack = StackTrace.current;
+      for (final waiters in pendingWaiters) {
+        for (final waiter in waiters) {
+          waiter.onError?.call(error, stack);
+        }
+      }
+    }
   }
+}
+
+final class _RasterWaiter {
+  const _RasterWaiter({required this.onReady, this.onError});
+
+  final void Function(FastSvgRasterHandle handle) onReady;
+  final void Function(Object error, StackTrace stack)? onError;
 }
 
 final class _ColorRateTracker {
@@ -495,12 +555,19 @@ final class _ColorRateTracker {
 }
 
 final class _RasterKey {
-  const _RasterKey(this.scene, this.width, this.height, this.colorArgb);
+  const _RasterKey(
+    this.scene,
+    this.width,
+    this.height,
+    this.colorArgb,
+    this.resolvedImagesHash,
+  );
 
   final FastSvgScene scene;
   final int width;
   final int height;
   final int? colorArgb;
+  final int resolvedImagesHash;
 
   @override
   bool operator ==(Object other) =>
@@ -509,9 +576,15 @@ final class _RasterKey {
           identical(scene, other.scene) &&
           width == other.width &&
           height == other.height &&
-          colorArgb == other.colorArgb);
+          colorArgb == other.colorArgb &&
+          resolvedImagesHash == other.resolvedImagesHash);
 
   @override
-  int get hashCode =>
-      Object.hash(identityHashCode(scene), width, height, colorArgb);
+  int get hashCode => Object.hash(
+    identityHashCode(scene),
+    width,
+    height,
+    colorArgb,
+    resolvedImagesHash,
+  );
 }

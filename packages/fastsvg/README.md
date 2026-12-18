@@ -149,7 +149,7 @@ FastSvg.network(
   ),
 );
 
-// Local file with stat() size & mtime validation (auto-reloads on disk edits; Web-safe)
+// Local file with stat() size & mtime validation (reloads stale cache entries on subsequent loads; Web-safe)
 FastSvg.file(
   File('/path/to/icon.svg'),
   width: 64,
@@ -157,7 +157,7 @@ FastSvg.file(
 );
 ```
 
-To eliminate placeholder flash on startup screens, warm `FastSvgSceneCache.instance` upfront with `FastSvg.precacheAsset`, `FastSvg.precacheNetwork`, or `FastSvg.precacheFile`.
+To eliminate frame-0 placeholder flash on startup screens, warm `FastSvgSceneCache.instance` upfront with `FastSvg.precacheAsset` or `FastSvg.precacheNetwork` (`FastSvg.precacheFile` warms the compiled scene cache across subsequent `stat()` checks).
 
 **For explicit scene sharing**, parse once outside `build`. Each widget can have its own size, style and tap handler.
 
@@ -433,8 +433,8 @@ In the **six-SVG pan and zoom** benchmark, cached raster draws had lower frame t
 
 | Device and report | Pan and zoom · p95 total frame time | Cold launch · median time to first frame |
 | --- | --- | --- |
-| [Pixel 7a · 90 Hz](../../benchmark/results/fastsvg_onscreen_android_20261218_011255.md) | Raster **4.59 ms** · Vector 10.73 ms | Raster 642.50 ms · Vector **230.14 ms** |
-| [Apple M5 · 120 Hz](../../benchmark/results/fastsvg_onscreen_macos_20261218_011132.md) | Raster **0.96 ms** · Vector 3.38 ms | Raster 213.25 ms · Vector **82.47 ms** |
+| [Pixel 7a · 90 Hz](https://github.com/definev/fastvector/blob/main/benchmark/results/fastsvg_onscreen_android_20261218_011255.md) | Raster **4.59 ms** · Vector 10.73 ms | Raster 642.50 ms · Vector **230.14 ms** |
+| [Apple M5 · 120 Hz](https://github.com/definev/fastvector/blob/main/benchmark/results/fastsvg_onscreen_macos_20261218_011132.md) | Raster **0.96 ms** · Vector 3.38 ms | Raster 213.25 ms · Vector **82.47 ms** |
 
 FastSVG 0.1.0 on Impeller. The pan and zoom runs used a 2-second warmup and 6-second sample. Cold launch used three fresh processes per mode. Results depend on device and artwork.
 
