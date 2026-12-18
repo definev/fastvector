@@ -16,7 +16,7 @@ workspace:
   - example
 
 dev_dependencies:
-  fastlottie_core: ^2.1.0
+  fastlottie_core: ^2.1.1
   fastsvg_core: ^0.1.0
   fastvector: ^0.2.0
   ffi: ^2.2.0

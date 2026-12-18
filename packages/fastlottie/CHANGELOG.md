@@ -1,3 +1,8 @@
+## 2.1.1
+
+### Changes
+- Updated dependencies to `fastlottie_core: ^2.1.1`, `fastvector: ^0.2.0`, and `fastvector_flutter: ^0.2.0`, and refreshed the bundled Web Worker asset.
+
 ## 2.1.0
 
 ### New APIs

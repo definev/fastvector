@@ -1,6 +1,6 @@
 name: fastlottie_core
 description: Headless Lottie JSON, dotLottie v1/v2, and Telegram sticker (TGS) compilation, software rendering, and caching.
-version: 2.1.0
+version: 2.1.1
 repository: https://github.com/definev/fastvector/tree/main/packages/fastlottie_core
 issue_tracker: https://github.com/definev/fastvector/issues
 
