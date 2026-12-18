@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512" role="img" aria-labelledby="title">
+  <title id="title">FastLottie — Bolt</title>
+  <path fill="#1C1B24" d="M15 4Q17 16 26 17Q17 18 15 30Q13 18 4 17Q13 16 15 4Z"/>
+  <path fill="#1C1B24" d="M31 20Q36 5 52 5H102Q118 5 110 20L95 45H108C119 45 122 53 113 61L30 122Q26 125 28 120L42 85H23Q7 85 13 69Z"/>
+  <path fill="#FFDB31" d="M38 22Q41.5 12 53 12H101Q106 12 103 17L84 52H108Q112 52 108 55L39 109L51 78H23Q18 78 20 72Z"/>
+  <g transform="translate(36 38) rotate(-6) scale(.86)">
+    <path d="M-15 -3H88M33 2Q39 -2 45 2" fill="none" stroke="#1C1B24" stroke-width="9" stroke-linecap="round"/>
+    <path fill="#1C1B24" stroke="#1C1B24" stroke-width="4.5" stroke-linejoin="round"
+          d="M-5 0Q-6 -4 0 -4H31Q37 -4 36 2C35 17 29 25 17 25C6 25 0 20 -4 8Z
+             M83 0Q84 -4 78 -4H47Q41 -4 42 2C43 17 49 25 61 25C72 25 78 20 82 8Z"/>
+    <path fill="#FF84B4" d="M13 0H25L11 19Q7 17 5 11ZM56 0H68L54 19Q50 17 48 11Z"/>
+  </g>
+  <path d="M54 67Q62 75 72 65" fill="none" stroke="#1C1B24" stroke-width="5.5" stroke-linecap="round"/>
+</svg>
