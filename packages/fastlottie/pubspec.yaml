@@ -1,6 +1,6 @@
 name: fastlottie
 description: "Faster than native — the Lottie renderer Flutter deserves. High-performance 2D Lottie (.json), dotLottie (.lottie), and Telegram sticker (.tgs) renderer for Flutter."
-version: 2.1.0
+version: 2.1.1
 repository: https://github.com/definev/fastvector/tree/main/packages/fastlottie
 issue_tracker: https://github.com/definev/fastvector/issues
 
@@ -19,7 +19,7 @@ platforms:
   windows:
 
 dependencies:
-  fastlottie_core: ^2.1.0
+  fastlottie_core: ^2.1.1
   fastvector: ^0.2.0
   fastvector_flutter: ^0.2.0
   flutter:

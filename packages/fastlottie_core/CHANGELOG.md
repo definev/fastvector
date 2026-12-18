@@ -1,3 +1,8 @@
+## 2.1.1
+
+### Changes
+- Updated `fastvector` dependency to `^0.2.0` and adapted scene gradient dispatch to `sealed class VectorShader`.
+
 ## 2.1.0
 
 ### New APIs

@@ -16,7 +16,7 @@ workspace:
   - example
 
 dev_dependencies:
-  fastlottie_core: ^2.1.0
+  fastlottie_core: ^2.1.1
   fastsvg_core: ^0.1.0
   fastvector: ^0.2.0
   ffi: ^2.2.0
@@ -126,3 +126,8 @@ melos:
     publish:dry-run:
       description: Validate all publishable packages with pub publish --dry-run.
       run: dart run melos publish --dry-run
+dependencies:
+  fastlottie: ^2.1.1
+  flutter:
+    sdk: flutter
+  material_ui: ^1.14.0
