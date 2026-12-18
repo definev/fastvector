@@ -1326,12 +1326,30 @@ final class _DrawScratch {
   }) : _hasOverrides = context.hasOverrides;
 
   final FastSvgScene scene;
-  final VectorCanvas canvas;
+  VectorCanvas canvas;
   final Color32 currentColor;
   final FastSvgDrawContext context;
   final bool _hasOverrides;
   final SvgNode? _skipEffectCacheNode;
   Affine2D _ctm;
+
+  void _withOffscreenCanvas(
+    VectorCanvas target,
+    Affine2D targetCtm,
+    void Function() fn,
+  ) {
+    final savedCanvas = canvas;
+    final savedCtm = _ctm;
+    canvas = target;
+    _ctm = targetCtm;
+    try {
+      fn();
+    } finally {
+      canvas = savedCanvas;
+      _ctm = savedCtm;
+    }
+  }
+
   Float64Scratch? _dashScratch;
   int _shapeLayerRank = 0;
   int? _resolvedImagesHash;
@@ -1429,6 +1447,10 @@ final class _DrawScratch {
               ? getBBox()
               : null;
           final region = filter.resolveRegion(bbox);
+          final devScale = math.max(
+            math.sqrt(_ctm.a * _ctm.a + _ctm.b * _ctm.b),
+            math.sqrt(_ctm.c * _ctm.c + _ctm.d * _ctm.d),
+          );
           executeSvgFilter(
             canvas,
             filter,
@@ -1436,6 +1458,9 @@ final class _DrawScratch {
             bbox,
             currentColor,
             drawBody,
+            drawSourceGraphicOn: (target, targetCtm) =>
+                _withOffscreenCanvas(target, targetCtm, drawBody),
+            deviceScale: devScale,
             tokens: context.tokens,
             defaultTokens: scene.defaultTokens,
             needsSourceIsolation: scene._nodeNeedsFilterIsolation(node),
@@ -1672,6 +1697,10 @@ final class _DrawScratch {
             ? getBBox()
             : null;
         final region = filter.resolveRegion(bbox);
+        final devScale = math.max(
+          math.sqrt(_ctm.a * _ctm.a + _ctm.b * _ctm.b),
+          math.sqrt(_ctm.c * _ctm.c + _ctm.d * _ctm.d),
+        );
         executeSvgFilter(
           canvas,
           filter,
@@ -1679,6 +1708,9 @@ final class _DrawScratch {
           bbox,
           currentColor,
           drawBody,
+          drawSourceGraphicOn: (target, targetCtm) =>
+              _withOffscreenCanvas(target, targetCtm, drawBody),
+          deviceScale: devScale,
           tokens: context.tokens,
           defaultTokens: scene.defaultTokens,
           needsSourceIsolation: scene._nodeNeedsFilterIsolation(node),
