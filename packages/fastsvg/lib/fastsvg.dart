@@ -1,0 +1,10 @@
+/// High-performance SVG widgets and Flutter renderer powered by `fastsvg_core`
+/// and `fastvector_flutter`.
+library;
+
+export 'package:fastsvg_core/fastsvg_core.dart';
+
+export 'src/fast_svg_controller.dart';
+export 'src/fast_svg_widget.dart';
+export 'src/raster_cache.dart';
+export 'src/scene_cache.dart';

@@ -1,0 +1,7 @@
+dartdoc:
+  categories:
+    "Migration":
+      markdown: doc/migrating-from-flutter-svg.md
+      displayName: "Migrating from flutter_svg"
+  categoryOrder:
+    - "Migration"
