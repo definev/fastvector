@@ -3516,6 +3516,7 @@ final class _FlatDrawPlan {
     final solidStrokePool = <Object, VectorPaint>{};
     final curColorFillPool = <int, VectorPaint>{};
     final curColorStrokePool = <Object, VectorPaint>{};
+    final curColorStrokeOpacity = Map<VectorPaint, double>.identity();
 
     void emitDraw(VectorPath path, VectorPaint paint) {
       drawPaths.add(path);
@@ -3631,6 +3632,7 @@ final class _FlatDrawPlan {
         ..strokeJoin = join
         ..strokeMiterLimit = miter;
       curColorStrokePool[key] = p;
+      curColorStrokeOpacity[p] = op;
       curColorPaints.add(p);
       curColorOp.add(op);
       return p;
@@ -3905,19 +3907,31 @@ final class _FlatDrawPlan {
                           )) {
                         return;
                       }
-                      final unscaledPaint =
-                          (uniformScale != null &&
-                              uniformScale > 0.0 &&
-                              uniformScale != 1.0)
-                          ? internSolidStroke(
-                              paint.color.argb,
-                              paint.isAntiAlias,
-                              paint.strokeWidth / uniformScale,
-                              paint.strokeCap,
-                              paint.strokeJoin,
-                              paint.strokeMiterLimit,
-                            )
-                          : paint;
+                      final VectorPaint unscaledPaint;
+                      if (uniformScale != null &&
+                          uniformScale > 0.0 &&
+                          uniformScale != 1.0) {
+                        final curOp = curColorStrokeOpacity[paint];
+                        unscaledPaint = curOp != null
+                            ? internCurrentColorStroke(
+                                curOp,
+                                paint.isAntiAlias,
+                                paint.strokeWidth / uniformScale,
+                                paint.strokeCap,
+                                paint.strokeJoin,
+                                paint.strokeMiterLimit,
+                              )
+                            : internSolidStroke(
+                                paint.color.argb,
+                                paint.isAntiAlias,
+                                paint.strokeWidth / uniformScale,
+                                paint.strokeCap,
+                                paint.strokeJoin,
+                                paint.strokeMiterLimit,
+                              );
+                      } else {
+                        unscaledPaint = paint;
+                      }
                       withEmittedScope(
                         nextScopeXf,
                         () => emitDraw(mergedPath, unscaledPaint),
