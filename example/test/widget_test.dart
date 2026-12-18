@@ -1,5 +1,6 @@
 import 'package:fastlottie/fastlottie.dart';
 import 'package:fastlottie_example/main.dart';
+import 'package:fastlottie_example/models/motion_sets.dart';
 import 'package:fastlottie_example/models/sample_catalog.dart';
 import 'package:fastlottie_example/tabs/dotlottie_tab.dart';
 import 'package:flutter/services.dart';
@@ -17,9 +18,29 @@ Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
-  test('all 230 gallery assets decode and compile cleanly', () async {
+  test('Every motion icon animates and UI styles hit real slots', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
-    expect(sampleAnimations, hasLength(230));
+    for (final entry in motionSets.entries) {
+      expect(entry.value, hasLength(24));
+      for (final sample in entry.value) {
+        final comp = await FastLottieComposition.loadAsset(
+          sample.assetPath,
+          options: const FastLottieOptions(indexProperties: true),
+        );
+        expect(comp.isStatic, isFalse, reason: sample.assetPath);
+        if (entry.key == MotionSet.interface) {
+          expect(
+            comp.bindings.map((b) => b.slot),
+            containsAll(['color.primary', 'style.outline.width']),
+            reason: sample.id,
+          );
+        }
+      }
+    }
+  });
+  test('all 235 catalog assets decode and compile cleanly', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    expect(sampleAnimations, hasLength(235));
     for (final sample in sampleAnimations) {
       final comp = await FastLottieComposition.loadAsset(sample.assetPath);
       expect(comp.width, greaterThan(0), reason: sample.assetPath);
@@ -156,7 +177,7 @@ void main() {
       await _pumpUntilFound(tester, find.text('Grinning Face'));
 
       // Tab 1: Sticker & UI Grid renders controls, filters, and author credits.
-      expect(find.text('Showing 230 of 230 bundled assets.'), findsOneWidget);
+      expect(find.text('Showing 235 of 235 bundled assets.'), findsOneWidget);
       expect(find.text('Credits'), findsOneWidget);
 
       await tester.tap(find.text('Poster'));
@@ -174,7 +195,7 @@ void main() {
       expect(find.text('Asset Credits & Open-Source Licenses'), findsOneWidget);
       expect(find.textContaining('Google LLC'), findsOneWidget);
       expect(find.textContaining('useAnimations'), findsWidgets);
-      expect(find.textContaining('Airbnb'), findsOneWidget);
+      expect(find.textContaining('Airbnb'), findsWidgets);
       await tester.tap(find.text('Close'));
       for (var i = 0; i < 8; i++) {
         await tester.pump(const Duration(milliseconds: 50));

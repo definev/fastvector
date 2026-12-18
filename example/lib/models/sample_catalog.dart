@@ -16,7 +16,21 @@ enum SampleSource {
     shortAuthor: 'Google Noto Emoji',
     license: 'CC BY 4.0',
     url: 'https://googlefonts.github.io/noto-emoji-files/',
-    notes: 'Google Animated Noto Emoji artwork encoded as compressed .tgs.',
+    notes: 'Animated Noto Emoji stickers and reef.lottie (Octopus, Crab and Spouting Whale). Added color slots, themes and centered pivots. creativecommons.org/licenses/by/4.0/',
+  ),
+  meteocons(
+    author: 'Bas Milius',
+    shortAuthor: 'Meteocons',
+    license: 'MIT',
+    url: 'https://github.com/basmilius/meteocons',
+    notes: '24 weather animations in Fill and Line. Coincident reset keys separated by 0.001 frame.',
+  ),
+  generative(
+    author: 'LottieFiles',
+    shortAuthor: 'Generative Icons',
+    license: 'MIT',
+    url: 'https://generativeicons.com/',
+    notes: '24 strong-motion UI icons with custom tints and stroke widths.',
   ),
   useAnimations(
     author: 'useAnimations',
@@ -32,12 +46,19 @@ enum SampleSource {
     url: 'https://github.com/airbnb/lottie-android',
     notes: 'Sample geometric wave animation from airbnb/lottie-android.',
   ),
+  community(
+    author: 'LottieFiles community via Airbnb’s lottie-android',
+    shortAuthor: 'LottieFiles',
+    license: 'Lottie Simple License',
+    url: 'https://github.com/airbnb/lottie-android/tree/05ea92e90381eb8a8ae06855ea2b74f322bebbec/snapshot-tests/src/main/assets/lottiefiles',
+    notes: 'Funky Chicken, Frog, Tractor, Dog and Me at office (Andrea Balbo).',
+  ),
   fastlottie(
     author: 'FastLottie Contributors',
     shortAuthor: 'FastLottie',
     license: 'Apache 2.0',
     url: 'https://github.com/definev/fastlottie',
-    notes: 'Synthetic test fixtures exercising shapes, dashes, and morphing.',
+    notes: 'Original scenes, cosmos.lottie and vector test fixtures.',
   );
 
   const SampleSource({
@@ -80,7 +101,7 @@ final class SampleAnimation {
   bool get isTgs => assetPath.endsWith('.tgs');
 }
 
-/// Curated 230-animation corpus bundled under `example/assets/`.
+/// Curated 235-animation corpus bundled under `example/assets/`.
 const List<SampleAnimation> sampleAnimations = [
   // Google Animated Noto Emoji (CC BY 4.0) — 200 TGS stickers
   SampleAnimation(
@@ -1903,6 +1924,46 @@ const List<SampleAnimation> sampleAnimations = [
     isMonochromeDarkInk: true,
   ),
 
+  SampleAnimation(
+    id: 'tractor',
+    assetPath: 'assets/illustrations/tractor.json',
+    title: 'Tractor',
+    subtitle: 'LottieFiles · JSON',
+    category: SampleCategory.showcase,
+    source: SampleSource.community,
+  ),
+  SampleAnimation(
+    id: 'funky_chicken',
+    assetPath: 'assets/illustrations/funky_chicken.json',
+    title: 'Funky Chicken',
+    subtitle: 'LottieFiles · JSON',
+    category: SampleCategory.showcase,
+    source: SampleSource.community,
+  ),
+  SampleAnimation(
+    id: 'frog',
+    assetPath: 'assets/illustrations/frog.json',
+    title: 'Frog pond',
+    subtitle: 'LottieFiles · JSON',
+    category: SampleCategory.showcase,
+    source: SampleSource.community,
+  ),
+  SampleAnimation(
+    id: 'dog',
+    assetPath: 'assets/illustrations/dog.json',
+    title: 'Puppy',
+    subtitle: 'LottieFiles · JSON',
+    category: SampleCategory.showcase,
+    source: SampleSource.community,
+  ),
+  SampleAnimation(
+    id: 'me_at_office',
+    assetPath: 'assets/illustrations/me_at_office.json',
+    title: 'Me at office',
+    subtitle: 'LottieFiles · JSON',
+    category: SampleCategory.showcase,
+    source: SampleSource.community,
+  ),
   // Showcase & Stress Suite (Airbnb Apache 2.0 + FastLottie Apache 2.0) — 6 JSONs
   SampleAnimation(
     id: 'airbnb_android_wave',
@@ -1939,7 +2000,7 @@ const List<SampleAnimation> sampleAnimations = [
   SampleAnimation(
     id: 'fastlottie_icon',
     assetPath: 'assets/showcase/icon.json',
-    title: 'Star Badge',
+    title: 'Spinning Tile',
     subtitle: 'Basic shape layers',
     category: SampleCategory.showcase,
     source: SampleSource.fastlottie,
@@ -1952,6 +2013,26 @@ const List<SampleAnimation> sampleAnimations = [
     category: SampleCategory.showcase,
     source: SampleSource.fastlottie,
   ),
+];
+
+/// Quick picks for the timeline.
+final List<SampleAnimation> timelineSamples = [
+  for (final id in const [
+    'tractor',
+    'funky_chicken',
+    'frog',
+    'dog',
+    'me_at_office',
+    'airbnb_android_wave',
+    'emoji_1f680',
+    'emoji_1f98a',
+    'emoji_1f389',
+    'fastlottie_morph',
+    'fastlottie_many_shapes',
+    'fastlottie_features',
+    'fastlottie_static',
+  ])
+    sampleAnimations.firstWhere((item) => item.id == id),
 ];
 
 /// Curated subset used across the Render Tiers workbench selector.

@@ -1,6 +1,17 @@
 # Example Asset Credits & Licenses
 
-This example application bundles the original dotLottie file `cosmos.lottie` plus 230 open-source Lottie (`.json`) and Telegram sticker (`.tgs`) animations to demonstrate FastLottie's rendering tiers, shared caching pipeline, and visibility lifecycle.
+The gallery bundles two dotLottie archives, 72 compressed motion icons and the original 235 JSON and TGS samples.
+
+## Motion icons
+
+The [motion catalog](../lib/models/motion_sets.dart) lists the exact upstream names. Files in `assets/motion/` are gzip-compressed Lottie JSON.
+
+- **UI** uses the strong animation from each of 24 [Generative Icons](https://generativeicons.com/) by LottieFiles, [catalog](https://generativeicons.com/catalog.json) v0.1.1. Extracted from `assets/<name>.lottie`, with export metadata removed and the tint slot set to 32% where available. [MIT license](motion/GENERATIVE.txt).
+- **Fill and Line** use 24 designs in two styles by Bas Milius from [Meteocons](https://github.com/basmilius/meteocons), [@meteocons/lottie 0.1.0](https://www.npmjs.com/package/@meteocons/lottie/v/0.1.0). Where a particle resets at the exact end of a cycle, the earlier key moves back 0.001 frame to keep times strictly increasing. [MIT license](motion/METEOCONS.txt).
+
+## Reef dotLottie bundle
+
+`assets/showcase/reef.lottie` adapts [Octopus](https://fonts.gstatic.com/s/e/notoemoji/latest/1f419/lottie.json), [Crab](https://fonts.gstatic.com/s/e/notoemoji/latest/1f980/lottie.json) and [Spouting Whale](https://fonts.gstatic.com/s/e/notoemoji/latest/1f433/lottie.json) from [Animated Noto Emoji](https://googlefonts.github.io/noto-emoji-files/?view=docs) by Google LLC, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). FastLottie contributors added centered precompositions, four shared color slots and the Coral, Lagoon and animated Aurora themes. The Flutter stage paints the water separately. The original `cosmos.lottie` remains a benchmark fixture.
 
 All third-party assets remain under their original licenses and are credited to their respective authors below:
 
@@ -42,3 +53,17 @@ Bundled files:
 - **Author / Creator:** FastLottie Contributors
 - **License:** [Apache License 2.0](../../LICENSE)
 - **Files:** `morph.json`, `many_shapes.json`, `features.json`, `icon.json`, `static.json`, `cosmos.lottie` (Orbit, Rocket and Star with Coral, Lagoon and Aurora themes).
+
+## 5. Gallery artwork and type
+
+Five unmodified LottieFiles community animations from [Airbnb’s Lottie Android snapshot corpus](https://github.com/airbnb/lottie-android/tree/05ea92e90381eb8a8ae06855ea2b74f322bebbec/snapshot-tests/src/main/assets/lottiefiles) are bundled in `assets/illustrations/`. The [Lottie Simple License](illustrations/LICENSE.txt) applies to these animations and their styled variants.
+
+| File | Demo |
+| --- | --- |
+| `funky_chicken.json` | Remix |
+| `tractor.json` | Timeline |
+| `frog.json` | Layers |
+| `dog.json` | Playback scope |
+| `me_at_office.json` | Source lab cover · [Andrea Balbo](https://lottiefiles.com/free-animation/me-at-office-7wBRF4UXnQ) |
+
+The flower, water layers and editor presets are original Lottie documents generated in Dart by the FastLottie contributors. The [Outfit](https://github.com/Outfitio/Outfit-Fonts) typeface is distributed under the [SIL Open Font License 1.1](fonts/OFL.txt).
