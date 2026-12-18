@@ -1,0 +1,30 @@
+# Local files and generated output
+*.class
+*.log
+*.pyc
+*.swp
+*.iml
+.DS_Store
+.idea/
+.vscode/
+.dart_tool/
+.flutter-plugins-dependencies
+/pubspec.lock
+/build/
+/coverage/
+/doc/api/
+
+# Example build and IDE artifacts
+example/.dart_tool/
+example/.idea/
+example/build/
+example/pubspec.lock
+example/android/.gradle/
+example/android/.kotlin/
+example/android/local.properties
+example/ios/Flutter/ephemeral/
+example/macos/Flutter/ephemeral/
+example/test/
+
+# Workspace-level shared test fixtures live outside this package
+/test/
