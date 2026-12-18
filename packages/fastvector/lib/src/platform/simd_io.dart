@@ -106,6 +106,76 @@ external void _blendRectAlpha(
     ffi.Int32,
     ffi.Int32,
     ffi.Int32,
+    ffi.Pointer<ffi.Uint32>,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Uint32,
+  )
+>(
+  assetId: 'package:fastvector/fastvector_simd.dart',
+  symbol: 'fastlottie_blend_subrect_alpha',
+  isLeaf: true,
+)
+external void _blendSubrectAlpha(
+  ffi.Pointer<ffi.Uint32> dst,
+  int dstLen,
+  int dstOffset,
+  int dstStride,
+  ffi.Pointer<ffi.Uint32> src,
+  int srcLen,
+  int srcOffset,
+  int srcStride,
+  int width,
+  int height,
+  int mode,
+  int alpha255,
+);
+
+@ffi.Native<
+  ffi.Void Function(
+    ffi.Pointer<ffi.Uint32>,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Pointer<ffi.Uint32>,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Uint32,
+  )
+>(
+  assetId: 'package:fastvector/fastvector_simd.dart',
+  symbol: 'fastlottie_matte_composite',
+  isLeaf: true,
+)
+external void _matteComposite(
+  ffi.Pointer<ffi.Uint32> dst,
+  int dstLen,
+  int dstOffset,
+  int dstStride,
+  ffi.Pointer<ffi.Uint32> src,
+  int srcLen,
+  int srcOffset,
+  int srcStride,
+  int width,
+  int height,
+  int op,
+  int paramPremul,
+);
+
+@ffi.Native<
+  ffi.Void Function(
+    ffi.Pointer<ffi.Uint32>,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
     ffi.Int32,
     ffi.Pointer<ffi.Int32>,
     ffi.Int32,
@@ -218,6 +288,68 @@ external void _gradientSpans(
   double ex,
   double ey,
 );
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Uint32>,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Double,
+    ffi.Double,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Pointer<ffi.Int32>,
+  )
+>(
+  assetId: 'package:fastvector/fastvector_simd.dart',
+  symbol: 'fastlottie_blur_surface',
+  isLeaf: true,
+)
+external int _blurSurface(
+  ffi.Pointer<ffi.Uint32> pixels,
+  int width,
+  int height,
+  int stride,
+  double sigmaX,
+  double sigmaY,
+  int rootWidth,
+  int rootHeight,
+  ffi.Pointer<ffi.Int32> outRect,
+);
+
+final _blurOutRect = calloc<ffi.Int32>(4);
+
+/// Returns the non-empty blurred pixel bounds, `(0, 0, 0, 0)` if all pixels
+/// were transparent, or `null` if native blur is unavailable.
+(int, int, int, int)? nativeBlurSurface(
+  NativePixelBuffer pixels,
+  int width,
+  int height,
+  int stride,
+  double sigmaX,
+  double sigmaY,
+  int rootWidth,
+  int rootHeight,
+) {
+  if (!isSimdSupported || pixels.ptr == null || width <= 0 || height <= 0) {
+    return null;
+  }
+  final status = _blurSurface(
+    pixels.ptr!,
+    width,
+    height,
+    stride,
+    sigmaX,
+    sigmaY,
+    rootWidth,
+    rootHeight,
+    _blurOutRect,
+  );
+  if (status < 0) return null;
+  if (status == 0) return const (0, 0, 0, 0);
+  return (_blurOutRect[0], _blurOutRect[1], _blurOutRect[2], _blurOutRect[3]);
+}
 
 bool get isNativeGradientSupported => isSimdSupported;
 
@@ -448,6 +580,99 @@ bool nativeBlendRectAlpha(
       alpha255,
     );
   }
+  if (fastlottieTelemetryEnabled) _kernelCalls++;
+  return true;
+}
+
+bool nativeBlendSubrectAlpha(
+  NativePixelBuffer dst,
+  int dstOffset,
+  int dstStride,
+  NativePixelBuffer src,
+  int srcOffset,
+  int srcStride,
+  int width,
+  int height,
+  int mode,
+  int alpha255,
+) {
+  final d = dst.ptr, s = src.ptr;
+  final dstLen = dst.typedList.length;
+  final srcLen = src.typedList.length;
+  if (!isSimdSupported ||
+      d == null ||
+      s == null ||
+      width <= 0 ||
+      height <= 0 ||
+      dstStride <= 0 ||
+      srcStride <= 0 ||
+      dstOffset < 0 ||
+      srcOffset < 0 ||
+      alpha255 <= 0 ||
+      srcOffset + (height - 1) * srcStride + width > srcLen ||
+      dstOffset + (height - 1) * dstStride + width > dstLen) {
+    return false;
+  }
+  _blendSubrectAlpha(
+    d,
+    dstLen,
+    dstOffset,
+    dstStride,
+    s,
+    srcLen,
+    srcOffset,
+    srcStride,
+    width,
+    height,
+    mode,
+    alpha255,
+  );
+  if (fastlottieTelemetryEnabled) _kernelCalls++;
+  return true;
+}
+
+bool nativeMatteComposite(
+  NativePixelBuffer dst,
+  int dstOffset,
+  int dstStride,
+  NativePixelBuffer src,
+  int srcOffset,
+  int srcStride,
+  int width,
+  int height,
+  int op, {
+  int paramPremul = 0,
+}) {
+  final d = dst.ptr, s = src.ptr;
+  final dstLen = dst.typedList.length;
+  final srcLen = src.typedList.length;
+  if (!isSimdSupported ||
+      d == null ||
+      s == null ||
+      width <= 0 ||
+      height <= 0 ||
+      dstStride <= 0 ||
+      srcStride <= 0 ||
+      dstOffset < 0 ||
+      srcOffset < 0 ||
+      srcOffset + (height - 1) * srcStride + width > srcLen ||
+      dstOffset + (height - 1) * dstStride + width > dstLen) {
+    return false;
+  }
+  _matteComposite(
+    d,
+    dstLen,
+    dstOffset,
+    dstStride,
+    s,
+    srcLen,
+    srcOffset,
+    srcStride,
+    width,
+    height,
+    op,
+    paramPremul,
+  );
   if (fastlottieTelemetryEnabled) _kernelCalls++;
   return true;
 }
@@ -3052,5 +3277,177 @@ final class NativeTileEngine {
     _batchF64 = null;
     _registeredGeoms.clear();
     _tileFree(_state);
+  }
+}
+
+@ffi.Native<
+  ffi.Void Function(
+    ffi.Pointer<ffi.Uint32>,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Pointer<ffi.Int32>,
+    ffi.Int32,
+    ffi.Pointer<ffi.Uint32>,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Uint32,
+  )
+>(
+  assetId: 'package:fastvector/fastvector_simd.dart',
+  symbol: 'fastvector_image_spans_v2',
+  isLeaf: true,
+)
+external void _nativeImageSpans(
+  ffi.Pointer<ffi.Uint32> dst,
+  int dstLen,
+  int dstStride,
+  ffi.Pointer<ffi.Int32> spans,
+  int spanCount,
+  ffi.Pointer<ffi.Uint32> src,
+  int srcW,
+  int srcH,
+  int srcStride,
+  double ia,
+  double ib,
+  double ic,
+  double id,
+  double itx,
+  double ity,
+  int tileX,
+  int tileY,
+  int filterMode,
+  int opacity,
+);
+
+@ffi.Native<
+  ffi.Pointer<ffi.Uint32> Function(
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Pointer<ffi.Int32>,
+    ffi.Pointer<ffi.Int32>,
+    ffi.Pointer<ffi.Int32>,
+  )
+>(
+  assetId: 'package:fastvector/fastvector_simd.dart',
+  symbol: 'fastvector_decode_image',
+  isLeaf: true,
+)
+external ffi.Pointer<ffi.Uint32> _nativeDecodeImage(
+  ffi.Pointer<ffi.Uint8> bytes,
+  int byteLen,
+  int maxDimension,
+  int maxPixels,
+  ffi.Pointer<ffi.Int32> outW,
+  ffi.Pointer<ffi.Int32> outH,
+  ffi.Pointer<ffi.Int32> outOpaque,
+);
+
+@ffi.Native<ffi.Void Function(ffi.Pointer<ffi.Uint32>)>(
+  assetId: 'package:fastvector/fastvector_simd.dart',
+  symbol: 'fastvector_free_decoded_image',
+  isLeaf: true,
+)
+external void _nativeFreeDecodedImage(ffi.Pointer<ffi.Uint32> pixels);
+
+bool get isNativeImageSupported => isSimdSupported;
+
+bool get isNativeImageDecodeSupported => isSimdSupported;
+
+bool nativeImageSpans(
+  NativePixelBuffer dst,
+  int stride,
+  NativeSpansBuffer spans,
+  int count,
+  NativePixelBuffer src,
+  int srcW,
+  int srcH,
+  int srcStride,
+  double ia,
+  double ib,
+  double ic,
+  double id,
+  double itx,
+  double ity,
+  int tileX,
+  int tileY,
+  int filterMode,
+  int opacity,
+) {
+  if (!isSimdSupported || count <= 0) return false;
+  final d = dst.ptr;
+  final s = spans.ptr;
+  final p = src.ptr;
+  if (d == null || s == null || p == null) return false;
+  _nativeImageSpans(
+    d,
+    dst.typedList.length,
+    stride,
+    s,
+    count,
+    p,
+    srcW,
+    srcH,
+    srcStride,
+    ia,
+    ib,
+    ic,
+    id,
+    itx,
+    ity,
+    tileX,
+    tileY,
+    filterMode,
+    opacity,
+  );
+  if (fastlottieTelemetryEnabled) _kernelCalls++;
+  return true;
+}
+
+(int width, int height, Uint32List pixels, bool isOpaque)? nativeDecodeImage(
+  Uint8List bytes, {
+  int maxDimension = 4096,
+  int maxPixels = 16 * 1024 * 1024,
+}) {
+  if (!isSimdSupported || bytes.isEmpty) return null;
+  final inBuf = malloc.allocate<ffi.Uint8>(bytes.length);
+  final outMeta = malloc.allocate<ffi.Int32>(3 * ffi.sizeOf<ffi.Int32>());
+  try {
+    inBuf.asTypedList(bytes.length).setAll(0, bytes);
+    final rawPtr = _nativeDecodeImage(
+      inBuf,
+      bytes.length,
+      maxDimension,
+      maxPixels,
+      outMeta,
+      outMeta + 1,
+      outMeta + 2,
+    );
+    if (rawPtr == ffi.nullptr) return null;
+    try {
+      final w = outMeta[0];
+      final h = outMeta[1];
+      final opaque = outMeta[2] != 0;
+      if (w <= 0 || h <= 0) return null;
+      final count = w * h;
+      final outPixels = Uint32List.fromList(rawPtr.asTypedList(count));
+      return (w, h, outPixels, opaque);
+    } finally {
+      _nativeFreeDecodedImage(rawPtr);
+    }
+  } finally {
+    malloc.free(inBuf);
+    malloc.free(outMeta);
   }
 }

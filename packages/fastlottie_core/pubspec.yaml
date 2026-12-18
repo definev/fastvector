@@ -12,7 +12,7 @@ resolution: workspace
 dependencies:
   archive: ^4.6.0
   code_assets: ^2.2.0
-  fastvector: ^0.1.0
+  fastvector: ^0.2.0
   ffi: ^2.2.0
   hooks: ^2.2.0
   meta: ^1.19.0

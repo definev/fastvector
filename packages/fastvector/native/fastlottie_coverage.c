@@ -965,9 +965,8 @@ static inline int fl_fixed(double v) {
 }
 
 static inline int fl_cov(int64_t area, int odd) {
-  int64_t cov = area >> 9;
-  if (cov < 0)
-    cov = -cov;
+  // Match Dart: round the magnitude before applying the fill rule.
+  int64_t cov = ((area < 0 ? -area : area) + 256) >> 9;
   if (!odd)
     return cov >= 256 ? 256 : (int)cov;
   cov &= 511;
@@ -1529,8 +1528,7 @@ static void fl_dense_sweep_solid_direct(
           row[ix].area = 0;
           cover += cc;
           {
-            int64_t cov = (cover * 512 - ca) >> 9;
-            if (cov < 0) cov = -cov;
+            const int cov = fl_cov(cover * 512 - ca, 0);
             if (cov >= 256) {
               dst_row[cx] = color;
             } else if (cov > 0) {
@@ -1605,8 +1603,7 @@ static void fl_dense_sweep_solid_direct(
           row[ix].area = 0;
           cover += cc;
           {
-            int64_t cov = (cover * 512 - ca) >> 9;
-            if (cov < 0) cov = -cov;
+            const int cov = fl_cov(cover * 512 - ca, 0);
             if (cov >= 256) {
               dst_row[cx] = color;
             } else if (cov > 0) {
@@ -1728,8 +1725,7 @@ static void fl_dense_sweep_solid_direct(
           row[ix].area = 0;
           cover += cc;
           {
-            int64_t cov = (cover * 512 - ca) >> 9;
-            if (cov < 0) cov = -cov;
+            const int cov = fl_cov(cover * 512 - ca, 0);
             if (cov > 0) {
               uint32_t src;
               if (cov >= 256) {
@@ -1841,8 +1837,7 @@ static void fl_dense_sweep_solid_direct(
           row[ix].area = 0;
           cover += cc;
           {
-            int64_t cov = (cover * 512 - ca) >> 9;
-            if (cov < 0) cov = -cov;
+            const int cov = fl_cov(cover * 512 - ca, 0);
             fl_solid_span_direct(dst, dst_len, origin_x, origin_y, stride, cy,
                                  cx, 1, cov >= 256 ? 256 : (int32_t)cov, color);
           }
@@ -2849,8 +2844,7 @@ static void fl_dense_sweep_src_over_masked(
           cells[ix].area = 0;
           cover += cc;
           if (fl_bit_test64(act_row, x >> 3)) {
-            int64_t cov = (cover * 512 - ca) >> 9;
-            if (cov < 0) cov = -cov;
+            const int cov = fl_cov(cover * 512 - ca, 0);
             if (cov >= 256) {
               dst_row[x] = color;
             } else if (cov > 0) {

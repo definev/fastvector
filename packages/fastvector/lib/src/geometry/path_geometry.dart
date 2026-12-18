@@ -246,8 +246,10 @@ void _extractSubsegment(
   int segCount,
   double d0,
   double d1,
-  PolyPath out,
-) {
+  PolyPath out, {
+  bool continueContour = false,
+  bool keepOpen = false,
+}) {
   // Binary search start segment.
   var lo = 0, hi = segCount - 1;
   while (lo < hi) {
@@ -258,7 +260,7 @@ void _extractSubsegment(
       hi = mid;
     }
   }
-  out.beginContour(false);
+  if (!continueContour) out.beginContour(false);
   var s = lo;
   // Emit start point.
   final i0 = start + s;
@@ -286,24 +288,79 @@ void _extractSubsegment(
     out.addVertex(src.vx[p1], src.vy[p1]);
     s++;
   }
+  if (!keepOpen) out.endContour();
+}
+
+void _emitPointAtDistance(
+  PolyPath src,
+  int start,
+  int count,
+  Float64List cum,
+  int segCount,
+  double d,
+  PolyPath out,
+  Map<int, (double, double)>? dotTangents,
+) {
+  var lo = 0, hi = segCount - 1;
+  while (lo < hi) {
+    final mid = (lo + hi) >> 1;
+    if (cum[mid + 1] <= d) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  final i0 = start + lo;
+  final i1 = start + ((lo + 1) % count);
+  final segLen = cum[lo + 1] - cum[lo];
+  final t = segLen <= 1e-12 ? 0.0 : ((d - cum[lo]) / segLen).clamp(0.0, 1.0);
+  if (dotTangents != null && segLen > 0) {
+    dotTangents[out.contourCount] = (
+      (src.vx[i1] - src.vx[i0]) / segLen,
+      (src.vy[i1] - src.vy[i0]) / segLen,
+    );
+  }
+  out.beginContour(false);
+  out.addVertex(
+    src.vx[i0] + (src.vx[i1] - src.vx[i0]) * t,
+    src.vy[i0] + (src.vy[i1] - src.vy[i0]) * t,
+  );
   out.endContour();
 }
 
-/// Applies evaluated positive dash and gap lengths to each contour.
+/// Applies evaluated non-negative dash and gap lengths to each contour.
+///
+/// When [emitZeroLengthDots] is true (SVG 2 stroke-dasharray semantics),
+/// zero-length "on" dashes (such as `[0, 4]`) emit single-vertex contours so
+/// [expandStroke] can draw round or square cap dots. Pass [dotTangents] to
+/// both operations for square caps to preserve each dot's orientation.
 void dashPolyPath(
   PolyPath src,
   Float64List values,
   double cycle,
   double offset,
   PolyPath dst,
-  Float64Scratch cumScratch,
-) {
+  Float64Scratch cumScratch, {
+  bool emitZeroLengthDots = false,
+  Map<int, (double, double)>? dotTangents,
+  int? maxIntervals,
+  Never Function()? onLimitExceeded,
+}) {
   final count = values.length;
   if (count == 0 || !cycle.isFinite || cycle <= 0 || !offset.isFinite) return;
+  var intervals = 0;
   final phase = offset % cycle;
   var first = 0;
   var consumed = phase;
   while (consumed >= values[first] && first < count - 1) {
+    // When phase lands exactly on a zero-length dash, start on that dash
+    // so an initial dot at distance 0 is preserved under SVG semantics.
+    if (emitZeroLengthDots &&
+        first.isEven &&
+        consumed == 0.0 &&
+        values[first] == 0.0) {
+      break;
+    }
     consumed -= values[first++];
   }
 
@@ -311,7 +368,14 @@ void dashPolyPath(
     final start = src.contourStart[k];
     final end = src.contourEnd[k];
     final ptsCount = end - start;
-    if (ptsCount < 2) continue;
+    if (ptsCount < 2) {
+      if (emitZeroLengthDots && ptsCount == 1 && first.isEven) {
+        dst.beginContour(false);
+        dst.addVertex(src.vx[start], src.vy[start]);
+        dst.endContour();
+      }
+      continue;
+    }
     final closed = src.contourClosed[k] == 1;
     final segCount = closed ? ptsCount : ptsCount - 1;
     final cum = cumScratch.ensure(segCount + 1);
@@ -323,28 +387,90 @@ void dashPolyPath(
           cum[s] + _hypot(src.vx[i1] - src.vx[i0], src.vy[i1] - src.vy[i0]);
     }
     final mLen = cum[segCount];
-    if (mLen <= 1e-7) continue;
-    if (mLen + cycle <= mLen) continue;
+    if (mLen <= 1e-7) {
+      if (emitZeroLengthDots && first.isEven) {
+        dst.beginContour(false);
+        dst.addVertex(src.vx[start], src.vy[start]);
+        dst.endContour();
+      }
+      continue;
+    }
+    if (mLen + cycle <= mLen) {
+      // The cursor cannot advance by a complete cycle at this magnitude.
+      if (onLimitExceeded != null) onLimitExceeded();
+      continue;
+    }
 
     var index = first;
     var distance = 0.0;
     var remaining = values[first] - consumed;
     if (remaining < 0.0) remaining = 0.0;
+    // Defer an initial on-interval until the end of a closed contour.
+    // If the final interval is also on, the seam needs a join, not two caps.
+    var firstEnd = 0.0;
     var stalled = 0;
+    var intervalEnd = 0.0;
     while (distance < mLen - 1e-7) {
-      final segEnd = math.min(mLen, distance + remaining);
-      if (index.isEven && segEnd > distance + 1e-7) {
-        _extractSubsegment(
-          src,
-          start,
-          ptsCount,
-          closed,
-          cum,
-          segCount,
-          distance,
-          segEnd,
-          dst,
-        );
+      if (maxIntervals != null && ++intervals > maxIntervals) {
+        if (onLimitExceeded != null) onLimitExceeded();
+        throw StateError('Dash interval budget exceeded');
+      }
+      intervalEnd = distance + remaining;
+      final segEnd = math.min(mLen, intervalEnd);
+      if (index.isEven) {
+        if (segEnd > distance + 1e-7) {
+          if (closed && distance == 0) {
+            if (segEnd == mLen) {
+              dst.beginContour(true);
+              for (var i = start; i < end; i++) {
+                dst.addVertex(src.vx[i], src.vy[i]);
+              }
+              dst.endContour();
+              break;
+            }
+            firstEnd = segEnd;
+          } else {
+            final wrap = firstEnd > 0 && segEnd == mLen;
+            _extractSubsegment(
+              src,
+              start,
+              ptsCount,
+              closed,
+              cum,
+              segCount,
+              distance,
+              segEnd,
+              dst,
+              keepOpen: wrap,
+            );
+            if (wrap) {
+              _extractSubsegment(
+                src,
+                start,
+                ptsCount,
+                true,
+                cum,
+                segCount,
+                0,
+                firstEnd,
+                dst,
+                continueContour: true,
+              );
+              firstEnd = 0;
+            }
+          }
+        } else if (emitZeroLengthDots && values[index] <= 1e-7) {
+          _emitPointAtDistance(
+            src,
+            start,
+            ptsCount,
+            cum,
+            segCount,
+            distance,
+            dst,
+            dotTangents,
+          );
+        }
       }
       if (segEnd <= distance) {
         if (++stalled >= count) break;
@@ -355,6 +481,36 @@ void dashPolyPath(
       index = (index + 1) % count;
       remaining = values[index];
       if (!remaining.isFinite || remaining < 0.0) remaining = 0.0;
+    }
+    if (firstEnd > 0) {
+      _extractSubsegment(
+        src,
+        start,
+        ptsCount,
+        true,
+        cum,
+        segCount,
+        0,
+        firstEnd,
+        dst,
+      );
+    }
+    // Open contours ending right on a zero-length "on" dash emit a terminal dot.
+    if (emitZeroLengthDots &&
+        !closed &&
+        (intervalEnd - mLen).abs() <= 1e-7 &&
+        index.isEven &&
+        values[index] <= 1e-7) {
+      _emitPointAtDistance(
+        src,
+        start,
+        ptsCount,
+        cum,
+        segCount,
+        mLen,
+        dst,
+        dotTangents,
+      );
     }
   }
 }
@@ -571,15 +727,17 @@ void expandStroke(
   double miterLimit,
   double flatness,
   PolyPath dst,
-  StrokeScratch scratch,
-) {
+  StrokeScratch scratch, {
+  Map<int, (double, double)>? dotTangents,
+}) {
   if (hw <= 0) return;
   if (scratch.nativeStroke &&
+      (dotTangents == null || dotTangents.isEmpty) &&
       scratch.expandNative(src, hw, cap, join, miterLimit, flatness, dst)) {
     return;
   }
   final miterSq = miterLimit * miterLimit;
-  final sagittaTol = math.max(0.12, flatness * 0.5);
+  final sagittaTol = flatness > 0 ? flatness * 0.5 : 0.12;
 
   for (var k = 0; k < src.contourCount; k++) {
     final start = src.contourStart[k];
@@ -608,21 +766,24 @@ void expandStroke(
     if (n == 0) continue;
     if (n == 1) {
       final cx = ptsX[0], cy = ptsY[0];
+      // Match the winding of the open stroke outline so a dot cannot
+      // subtract ink where it overlaps an ordinary segment.
       if (cap == 2) {
-        // Round dot via 4 quadrant normal-bisection arcs (zero trig calls).
         dst.beginContour(true);
         dst.addVertex(cx + hw, cy);
-        _strokeEmitNormalArc(dst, hw, sagittaTol, cx, cy, 1.0, 0.0, 0.0, 1.0);
-        _strokeEmitNormalArc(dst, hw, sagittaTol, cx, cy, 0.0, 1.0, -1.0, 0.0);
-        _strokeEmitNormalArc(dst, hw, sagittaTol, cx, cy, -1.0, 0.0, 0.0, -1.0);
-        _strokeEmitNormalArc(dst, hw, sagittaTol, cx, cy, 0.0, -1.0, 1.0, 0.0);
+        _strokeEmitNormalArc(dst, hw, sagittaTol, cx, cy, 1, 0, 0, -1);
+        _strokeEmitNormalArc(dst, hw, sagittaTol, cx, cy, 0, -1, -1, 0);
+        _strokeEmitNormalArc(dst, hw, sagittaTol, cx, cy, -1, 0, 0, 1);
+        _strokeEmitNormalArc(dst, hw, sagittaTol, cx, cy, 0, 1, 1, 0);
         dst.endContour();
       } else if (cap == 3) {
+        final (ux, uy) = dotTangents?[k] ?? (1.0, 0.0);
+        final dx = hw * (ux - uy), dy = hw * (ux + uy);
         dst.beginContour(true);
-        dst.addVertex(cx - hw, cy - hw);
-        dst.addVertex(cx + hw, cy - hw);
-        dst.addVertex(cx + hw, cy + hw);
-        dst.addVertex(cx - hw, cy + hw);
+        dst.addVertex(cx - dx, cy - dy);
+        dst.addVertex(cx - dy, cy + dx);
+        dst.addVertex(cx + dx, cy + dy);
+        dst.addVertex(cx + dy, cy - dx);
         dst.endContour();
       }
       continue;

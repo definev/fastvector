@@ -3,6 +3,8 @@ library;
 
 export 'src/backend/recording_canvas.dart';
 export 'src/backend/vector_canvas.dart';
+export 'src/core/image.dart';
+export 'src/core/image_decoder.dart';
 export 'src/core/paint.dart';
 export 'src/core/primitives.dart';
 export 'src/geometry/path_geometry.dart';

@@ -1,0 +1,312 @@
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#include <arm_neon.h>
+#define FV_HAS_NEON 1
+#else
+#define FV_HAS_NEON 0
+#endif
+
+#ifndef FL_EXPORT
+#if defined(_WIN32)
+#define FL_EXPORT __declspec(dllexport)
+#else
+#define FL_EXPORT __attribute__((visibility("default")))
+#endif
+#endif
+
+// ---- Bundled stb_image codec (MIT / Public Domain) -------------------------
+// Restricted to memory-only PNG, JPEG, BMP, GIF decoding with pre-decode
+// dimension/pixel budget validation.
+#define STBI_NO_STDIO
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_BMP
+#define STBI_ONLY_GIF
+#define STBI_ASSERT(x) ((void)0)
+#define STB_IMAGE_IMPLEMENTATION
+
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#pragma GCC diagnostic ignored "-Wshift-negative-value"
+#if defined(__clang__)
+#pragma GCC diagnostic ignored "-Wc23-extensions"
+#endif
+#endif
+
+#include "stb_image.h"
+
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+// ---- Pixel math helpers (premultiplied BGRA8888: 0xAARRGGBB little-endian) -
+
+static inline uint32_t fv_scale_premul255(uint32_t px, uint32_t alpha255) {
+  if (alpha255 >= 255u) return px;
+  if (alpha255 == 0u || px == 0u) return 0u;
+  uint32_t rb = (px & 0x00FF00FFu) * alpha255 + 0x00800080u;
+  rb = ((rb + ((rb >> 8) & 0x00FF00FFu)) >> 8) & 0x00FF00FFu;
+  uint32_t ag = ((px >> 8) & 0x00FF00FFu) * alpha255 + 0x00800080u;
+  ag = ((ag + ((ag >> 8) & 0x00FF00FFu)) >> 8) & 0x00FF00FFu;
+  return rb | (ag << 8);
+}
+
+static inline uint32_t fv_blend_src_over(uint32_t dst, uint32_t src) {
+  uint32_t sa = src >> 24;
+  if (sa == 0u) return dst;
+  if (sa == 255u) return src;
+  uint32_t inv = 255u - sa;
+  uint32_t rb = (dst & 0x00FF00FFu) * inv + 0x00800080u;
+  rb = ((rb + ((rb >> 8) & 0x00FF00FFu)) >> 8) & 0x00FF00FFu;
+  uint32_t ag = ((dst >> 8) & 0x00FF00FFu) * inv + 0x00800080u;
+  ag = ((ag + ((ag >> 8) & 0x00FF00FFu)) >> 8) & 0x00FF00FFu;
+  return src + (rb | (ag << 8));
+}
+
+static inline uint32_t fv_lerp_premul256(uint32_t a, uint32_t b, uint32_t t) {
+  if (t == 0u || a == b) return a;
+  if (t >= 256u) return b;
+  uint32_t inv = 256u - t;
+  uint32_t rb =
+      ((a & 0x00FF00FFu) * inv + (b & 0x00FF00FFu) * t + 0x00800080u) >> 8;
+  uint32_t ag = (((a >> 8) & 0x00FF00FFu) * inv +
+                 ((b >> 8) & 0x00FF00FFu) * t + 0x00800080u) >>
+                8;
+  return (rb & 0x00FF00FFu) | ((ag & 0x00FF00FFu) << 8);
+}
+
+static inline int32_t fv_tile_index(int32_t i, int32_t size, int32_t mode) {
+  switch (mode) {
+    case 0:  // clamp
+      if (i < 0) return 0;
+      if (i >= size) return size - 1;
+      return i;
+    case 1: {  // repeat
+      int32_t m = i % size;
+      return m < 0 ? m + size : m;
+    }
+    case 2: {  // mirror
+      int32_t period = size << 1;
+      int32_t p = i % period;
+      if (p < 0) p += period;
+      return p < size ? p : (period - 1 - p);
+    }
+    default:  // decal
+      return (i < 0 || i >= size) ? -1 : i;
+  }
+}
+
+static inline uint32_t fv_sample_bilinear(
+    const uint32_t* src,
+    int32_t w,
+    int32_t h,
+    int32_t stride,
+    double u,
+    double v,
+    int32_t tile_x,
+    int32_t tile_y) {
+  double fu = u - 0.5;
+  double fv = v - 0.5;
+  int32_t x0 = (int32_t)floor(fu);
+  int32_t y0 = (int32_t)floor(fv);
+  uint32_t fx = (uint32_t)llround((fu - (double)x0) * 256.0);
+  uint32_t fy = (uint32_t)llround((fv - (double)y0) * 256.0);
+  if (fx > 256u) fx = 256u;
+  if (fy > 256u) fy = 256u;
+
+  int32_t ix0 = fv_tile_index(x0, w, tile_x);
+  int32_t ix1 = fv_tile_index(x0 + 1, w, tile_x);
+  int32_t iy0 = fv_tile_index(y0, h, tile_y);
+  int32_t iy1 = fv_tile_index(y0 + 1, h, tile_y);
+
+  uint32_t p00 = (ix0 < 0 || iy0 < 0) ? 0u : src[(size_t)iy0 * (size_t)stride + (size_t)ix0];
+  uint32_t p10 = (ix1 < 0 || iy0 < 0) ? 0u : src[(size_t)iy0 * (size_t)stride + (size_t)ix1];
+  uint32_t p01 = (ix0 < 0 || iy1 < 0) ? 0u : src[(size_t)iy1 * (size_t)stride + (size_t)ix0];
+  uint32_t p11 = (ix1 < 0 || iy1 < 0) ? 0u : src[(size_t)iy1 * (size_t)stride + (size_t)ix1];
+
+  uint32_t top = fv_lerp_premul256(p00, p10, fx);
+  uint32_t bot = fv_lerp_premul256(p01, p11, fx);
+  return fv_lerp_premul256(top, bot, fy);
+}
+
+static inline uint32_t fv_sample_nearest(
+    const uint32_t* src,
+    int32_t w,
+    int32_t h,
+    int32_t stride,
+    double u,
+    double v,
+    int32_t tile_x,
+    int32_t tile_y) {
+  int32_t ix = fv_tile_index((int32_t)floor(u), w, tile_x);
+  if (ix < 0) return 0u;
+  int32_t iy = fv_tile_index((int32_t)floor(v), h, tile_y);
+  if (iy < 0) return 0u;
+  return src[(size_t)iy * (size_t)stride + (size_t)ix];
+}
+
+// ---- Exported C11 Image Span Kernel ----------------------------------------
+
+FL_EXPORT void fastvector_image_spans_v2(
+    uint32_t* dst,
+    int32_t dst_len,
+    int32_t dst_stride,
+    const int32_t* spans,
+    int32_t span_count,
+    const uint32_t* src,
+    int32_t src_w,
+    int32_t src_h,
+    int32_t src_stride,
+    double inv_a,
+    double inv_b,
+    double inv_c,
+    double inv_d,
+    double inv_tx,
+    double inv_ty,
+    int32_t tile_x,
+    int32_t tile_y,
+    int32_t filter_mode,
+    uint32_t opacity_255) {
+  if (!dst || !spans || !src || span_count <= 0 || src_w <= 0 || src_h <= 0 ||
+      dst_stride <= 0 || dst_len <= 0 || opacity_255 == 0u) {
+    return;
+  }
+
+  for (int32_t i = 0; i < span_count; i++) {
+    uint32_t xy = (uint32_t)spans[i * 2];
+    uint32_t run = (uint32_t)spans[i * 2 + 1];
+    int32_t y = (int32_t)((xy >> 16) & 0xFFFFu);
+    int32_t x = (int32_t)(xy & 0xFFFFu);
+    int32_t len = (int32_t)(run >> 8);
+    uint32_t coverage = (run & 0xFFu) + 1u;
+    if (len <= 0) continue;
+
+    int64_t row_off = (int64_t)y * (int64_t)dst_stride + (int64_t)x;
+    if (row_off < 0 || row_off + len > (int64_t)dst_len) continue;
+    uint32_t* d = dst + row_off;
+
+    uint32_t alpha_scale =
+        (coverage == 256u) ? opacity_255 : ((opacity_255 * coverage + 128u) >> 8);
+    if (alpha_scale == 0u) continue;
+
+    double py = (double)y + 0.5;
+    double px0 = (double)x + 0.5;
+    double u = inv_a * px0 + inv_c * py + inv_tx;
+    double v = inv_b * px0 + inv_d * py + inv_ty;
+
+    if (filter_mode == 0) {
+      for (int32_t col = 0; col < len; col++) {
+        uint32_t s = fv_sample_nearest(
+            src, src_w, src_h, src_stride, u, v, tile_x, tile_y);
+        if (s != 0u) {
+          if (alpha_scale < 255u) s = fv_scale_premul255(s, alpha_scale);
+          d[col] = fv_blend_src_over(d[col], s);
+        }
+        u += inv_a;
+        v += inv_b;
+      }
+    } else {
+      for (int32_t col = 0; col < len; col++) {
+        uint32_t s = fv_sample_bilinear(
+            src, src_w, src_h, src_stride, u, v, tile_x, tile_y);
+        if (s != 0u) {
+          if (alpha_scale < 255u) s = fv_scale_premul255(s, alpha_scale);
+          d[col] = fv_blend_src_over(d[col], s);
+        }
+        u += inv_a;
+        v += inv_b;
+      }
+    }
+  }
+}
+
+// ---- Exported C11 Native Image Decoder (PNG/JPEG/BMP/GIF -> Premul BGRA) ---
+
+FL_EXPORT uint32_t* fastvector_decode_image(
+    const uint8_t* bytes,
+    int32_t byte_len,
+    int32_t max_dimension,
+    int32_t max_pixels,
+    int32_t* out_width,
+    int32_t* out_height,
+    int32_t* out_opaque) {
+  if (!bytes || byte_len <= 0 || !out_width || !out_height || !out_opaque) {
+    return NULL;
+  }
+  int w = 0, h = 0, comp = 0;
+  if (!stbi_info_from_memory(bytes, byte_len, &w, &h, &comp)) {
+    return NULL;
+  }
+  // Top-down BMPs store negative biHeight in stbi_info_from_memory.
+  if (h < 0 && h != INT32_MIN) h = -h;
+  if (w <= 0 || h <= 0 || w > max_dimension || h > max_dimension ||
+      (int64_t)w * (int64_t)h > (int64_t)max_pixels) {
+    return NULL;
+  }
+  stbi_uc* raw = stbi_load_from_memory(bytes, byte_len, &w, &h, &comp, 4);
+  if (!raw) return NULL;
+
+  // Re-verify post-decode dimensions against budget.
+  if (w <= 0 || h <= 0 || w > max_dimension || h > max_dimension ||
+      (int64_t)w * (int64_t)h > (int64_t)max_pixels) {
+    stbi_image_free(raw);
+    return NULL;
+  }
+
+  // Convert straight RGBA8888 -> premultiplied BGRA8888 in-place.
+  size_t count = (size_t)w * (size_t)h;
+  uint32_t* pixels = (uint32_t*)raw;
+  int32_t opaque = 1;
+  size_t i = 0;
+
+#if FV_HAS_NEON
+  // Fast NEON path when image has no alpha channel (JPEG / 24-bit PNG/BMP):
+  // just swizzle R <-> B and set A = 255 for 16 pixels per iteration.
+  if (comp == 1 || comp == 3) {
+    for (; i + 16 <= count; i += 16) {
+      uint8x16x4_t rgba = vld4q_u8(raw + i * 4);
+      uint8x16x4_t bgra;
+      bgra.val[0] = rgba.val[2];
+      bgra.val[1] = rgba.val[1];
+      bgra.val[2] = rgba.val[0];
+      bgra.val[3] = vdupq_n_u8(255);
+      vst4q_u8(raw + i * 4, bgra);
+    }
+  }
+#endif
+
+  for (; i < count; i++) {
+    uint8_t* p = raw + i * 4;
+    uint32_t r = p[0];
+    uint32_t g = p[1];
+    uint32_t b = p[2];
+    uint32_t a = p[3];
+    if (a == 255u) {
+      pixels[i] = 0xFF000000u | (r << 16) | (g << 8) | b;
+    } else if (a == 0u) {
+      opaque = 0;
+      pixels[i] = 0u;
+    } else {
+      opaque = 0;
+      uint32_t pr = (r * a + 127u) / 255u;
+      uint32_t pg = (g * a + 127u) / 255u;
+      uint32_t pb = (b * a + 127u) / 255u;
+      pixels[i] = (a << 24) | (pr << 16) | (pg << 8) | pb;
+    }
+  }
+
+  *out_width = w;
+  *out_height = h;
+  *out_opaque = opaque;
+  return pixels;
+}
+
+FL_EXPORT void fastvector_free_decoded_image(uint32_t* pixels) {
+  if (pixels) stbi_image_free(pixels);
+}

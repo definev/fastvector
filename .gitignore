@@ -41,3 +41,16 @@ migrate_working_dir/
 rlottie-master
 thorvg-main
 doc/sketch
+/video/
+benchmark/fastsvg/onscreen_app/pubspec.lock
+benchmark/fastsvg/onscreen_app/build/
+packages/*/example/build/
+packages/*/example/pubspec.lock
+**/__pycache__/
+**/android/.gradle/
+**/android/.kotlin/
+**/android/local.properties
+**/Flutter/ephemeral/
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/flutter_export_environment.sh
+**/Runner/GeneratedPluginRegistrant.*

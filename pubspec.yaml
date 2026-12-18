@@ -14,7 +14,7 @@ workspace:
 
 dev_dependencies:
   fastlottie_core: ^2.1.0
-  fastvector: ^0.1.0
+  fastvector: ^0.2.0
   ffi: ^2.2.0
   lints: ^6.0.0
   melos: ^8.11.0
@@ -63,7 +63,9 @@ melos:
 
     test:dart:
       description: Run pure-Dart package tests.
-      exec: dart test
+      exec:
+        command: dart test
+        concurrency: 1
       packageFilters:
         flutter: false
         noPrivate: true

@@ -2329,8 +2329,9 @@ final class FtScanlineRasterizer {
 
   @pragma('vm:prefer-inline')
   static int _calcCoverage(int area, bool evenOdd) {
-    var cov = _asr(area, 9);
-    if (cov < 0) cov = -cov;
+    // Round the magnitude. Shifting a negative signed area first biases
+    // coverage by one unit when the path direction is reversed.
+    var cov = (area.abs() + 256) ~/ 512;
     if (!evenOdd) {
       return cov >= 256 ? 256 : cov;
     }

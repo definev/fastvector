@@ -361,7 +361,7 @@ FL_EXPORT int64_t fl_expand_stroke(
                   0,
                   contour_capacity,
                   hw,
-                  fmax(0.12, flatness * 0.5),
+                  flatness > 0 ? flatness * 0.5 : 0.12,
                   miter * miter,
                   cap,
                   join};
@@ -423,17 +423,17 @@ FL_EXPORT int64_t fl_expand_stroke(
       if (cap == 2) {
         FL_STROKE_TRY(stroke_begin(&out));
         FL_STROKE_VERTEX(cx + hw, cy);
-        FL_STROKE_ARC(cx, cy, 1, 0, 0, 1);
-        FL_STROKE_ARC(cx, cy, 0, 1, -1, 0);
-        FL_STROKE_ARC(cx, cy, -1, 0, 0, -1);
-        FL_STROKE_ARC(cx, cy, 0, -1, 1, 0);
+        FL_STROKE_ARC(cx, cy, 1, 0, 0, -1);
+        FL_STROKE_ARC(cx, cy, 0, -1, -1, 0);
+        FL_STROKE_ARC(cx, cy, -1, 0, 0, 1);
+        FL_STROKE_ARC(cx, cy, 0, 1, 1, 0);
         stroke_end(&out);
       } else if (cap == 3) {
         FL_STROKE_TRY(stroke_begin(&out));
         FL_STROKE_VERTEX(cx - hw, cy - hw);
-        FL_STROKE_VERTEX(cx + hw, cy - hw);
-        FL_STROKE_VERTEX(cx + hw, cy + hw);
         FL_STROKE_VERTEX(cx - hw, cy + hw);
+        FL_STROKE_VERTEX(cx + hw, cy + hw);
+        FL_STROKE_VERTEX(cx + hw, cy - hw);
         stroke_end(&out);
       }
       continue;

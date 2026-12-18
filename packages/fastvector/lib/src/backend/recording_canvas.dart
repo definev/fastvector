@@ -1,3 +1,4 @@
+import '../core/image.dart';
 import '../core/paint.dart';
 import '../core/primitives.dart';
 import '../geometry/raster_geometry.dart';
@@ -13,7 +14,10 @@ final class VectorCommandRecorder
 
   VectorCommandRecorder.portable()
     : paths = const DartVectorPathFactory(),
-      capabilities = const VectorBackendCapabilities(supportsBlendModes: true);
+      capabilities = const VectorBackendCapabilities(
+        supportsBlendModes: true,
+        supportsImages: true,
+      );
 
   @override
   final VectorPathFactory paths;
@@ -106,9 +110,16 @@ final class VectorCommandRecorder
   }
 
   @override
-  void drawRoundedRect(Rect2D rect, double radius, VectorPaint paint) {
+  void drawRoundedRect(
+    Rect2D rect,
+    double radius,
+    VectorPaint paint, {
+    double? radiusY,
+  }) {
     final copy = paint.copy();
-    _commands.add((target) => target.drawRoundedRect(rect, radius, copy));
+    _commands.add(
+      (target) => target.drawRoundedRect(rect, radius, copy, radiusY: radiusY),
+    );
   }
 
   @override
@@ -134,8 +145,37 @@ final class VectorCommandRecorder
   }
 
   @override
-  void saveBlurLayer(Rect2D? bounds, double sigmaX, double sigmaY) {
+  void drawCircle(Offset2D center, double radius, VectorPaint paint) {
+    final copy = paint.copy();
+    _commands.add((target) => target.drawCircle(center, radius, copy));
+  }
+
+  @override
+  void drawImageRect(
+    VectorImage image,
+    Rect2D src,
+    Rect2D dst,
+    VectorPaint paint,
+  ) {
+    final copy = paint.copy();
+    _commands.add((target) => target.drawImageRect(image, src, dst, copy));
+  }
+
+  @override
+  void saveBlurLayer(
+    Rect2D? bounds,
+    double sigmaX,
+    double sigmaY, {
+    VectorColorFilter? colorFilter,
+  }) {
     _saveDepth++;
-    _commands.add((target) => target.saveBlurLayer(bounds, sigmaX, sigmaY));
+    _commands.add(
+      (target) => target.saveBlurLayer(
+        bounds,
+        sigmaX,
+        sigmaY,
+        colorFilter: colorFilter,
+      ),
+    );
   }
 }

@@ -15,7 +15,6 @@ Uint32List _gradientLut(VectorGradient gradient) =>
 
 Uint32List _buildGradientLut(VectorGradient gradient) {
   final stops = gradient.stops;
-  final colors = gradient.colors;
   final lut = Uint32List(1024);
   var left = 0;
   for (var i = 0; i < lut.length; i++) {
@@ -23,26 +22,32 @@ Uint32List _buildGradientLut(VectorGradient gradient) {
     while (left < stops.length - 1 && stops[left + 1] <= t) {
       left++;
     }
-    final right = math.min(left + 1, stops.length - 1);
-    final a = colors[left].argb;
-    final b = colors[right].argb;
-    final fraction = right == left || stops[right] == stops[left]
-        ? 0.0
-        : ((t - stops[left]) / (stops[right] - stops[left])).clamp(0.0, 1.0);
-    int channel(int shift) {
-      final from = (a >>> shift) & 255;
-      final to = (b >>> shift) & 255;
-      return (from + (to - from) * fraction).round();
-    }
-
-    lut[i] = SwarBlender.premulBgra(
-      channel(24),
-      channel(16),
-      channel(8),
-      channel(0),
-    );
+    lut[i] = _interpolate(gradient, left, t);
   }
   return lut;
+}
+
+int _interpolate(VectorGradient gradient, int left, double t) {
+  final stops = gradient.stops;
+  final colors = gradient.colors;
+  final right = math.min(left + 1, stops.length - 1);
+  final a = colors[left].argb;
+  final b = colors[right].argb;
+  final fraction = right == left || stops[right] == stops[left]
+      ? 0.0
+      : ((t - stops[left]) / (stops[right] - stops[left])).clamp(0.0, 1.0);
+  int channel(int shift) {
+    final from = (a >>> shift) & 255;
+    final to = (b >>> shift) & 255;
+    return (from + (to - from) * fraction).round();
+  }
+
+  return SwarBlender.premulBgra(
+    channel(24),
+    channel(16),
+    channel(8),
+    channel(0),
+  );
 }
 
 /// Samples in the gradient's local coordinates.
@@ -57,17 +62,45 @@ final class SoftwareGradientSampler {
   // Shared with the backend only. Public buildGradientLut returns a copy.
   Uint32List get lut => _lut;
 
+  late final bool _needsExactStops = _checkStopSpacing();
+
+  bool _checkStopSpacing() {
+    // Incremental span evaluation and SIMD square roots can round a sample
+    // to an adjacent LUT entry. Allow smooth multi-stop gradients (such as
+    // 5-stop SVG ribbons) as long as every stop interval changes by at most
+    // one 8-bit channel step per LUT entry, rejecting hard/steep stops.
+    final stops = gradient.stops;
+    final colors = gradient.colors;
+    for (var i = 1; i < stops.length; i++) {
+      final span = stops[i] - stops[i - 1];
+      final a = colors[i - 1].argb;
+      final b = colors[i].argb;
+      final maxDelta = math.max(
+        math.max(
+          ((a >>> 24) - (b >>> 24)).abs(),
+          (((a >>> 16) & 255) - ((b >>> 16) & 255)).abs(),
+        ),
+        math.max(
+          (((a >>> 8) & 255) - ((b >>> 8) & 255)).abs(),
+          ((a & 255) - (b & 255)).abs(),
+        ),
+      );
+      if (span <= 0.0) {
+        if (maxDelta > 0) return true;
+      } else if (maxDelta > span * 1023.0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   bool get supportsSpans {
-    if (gradient.tileMode != TileMode2D.clamp || gradient.focal != null) {
+    if (gradient.tileMode != TileMode2D.clamp ||
+        gradient.focal != null ||
+        gradient.focalRadius > 0.0) {
       return false;
     }
-    // Incremental span evaluation and SIMD square roots can round a sample
-    // to an adjacent LUT entry. Require at least 255 LUT intervals per
-    // transition so a straight 8-bit channel changes by at most one step.
-    final stops = gradient.stops;
-    for (var i = 1; i < stops.length; i++) {
-      if (stops[i] - stops[i - 1] < 255 / 1023) return false;
-    }
+    if (_needsExactStops) return false;
     final radius = gradient.radius;
     if (radius == null) {
       final lengthSq = _dx * _dx + _dy * _dy;
@@ -94,7 +127,42 @@ final class SoftwareGradientSampler {
           : ((x - start.dx) * _dx + (y - start.dy) * _dy) / lengthSquared;
     } else {
       final focus = gradient.focal;
-      if (focus == null || focus.dx == start.dx && focus.dy == start.dy) {
+      final r0 = gradient.focalRadius;
+      if (r0 > 0.0) {
+        // Two-circle radial gradient (SVG 2 `fr`, Skia conical gradient).
+        final fx = focus?.dx ?? start.dx;
+        final fy = focus?.dy ?? start.dy;
+        final cdx = start.dx - fx;
+        final cdy = start.dy - fy;
+        final dr = radius - r0;
+        final px = x - fx;
+        final py = y - fy;
+        final a = cdx * cdx + cdy * cdy - dr * dr;
+        final b = px * cdx + py * cdy + r0 * dr;
+        final c = px * px + py * py - r0 * r0;
+        if (a.abs() < 1e-12) {
+          if (b.abs() < 1e-12) return 0;
+          t = c / (2.0 * b);
+          if (r0 + t * dr < 0.0) return 0;
+        } else {
+          final disc = b * b - a * c;
+          if (!(disc >= 0.0)) return 0;
+          final root = math.sqrt(disc);
+          // Candidate roots: choose the largest t with non-negative radius.
+          final t1 = (b + root) / a;
+          final t2 = (b - root) / a;
+          final hi = t1 > t2 ? t1 : t2;
+          final lo = t1 > t2 ? t2 : t1;
+          if (r0 + hi * dr >= 0.0) {
+            t = hi;
+          } else if (r0 + lo * dr >= 0.0) {
+            t = lo;
+          } else {
+            return 0;
+          }
+        }
+      } else if (focus == null ||
+          focus.dx == start.dx && focus.dy == start.dy) {
         final u = x - start.dx, v = y - start.dy;
         t = math.sqrt(u * u + v * v) / radius;
       } else {
@@ -138,6 +206,19 @@ final class SoftwareGradientSampler {
       TileMode2D.mirror => t.isFinite ? 1.0 - ((t % 2.0) - 1.0).abs() : 1.0,
       TileMode2D.decal => t >= 0 && t <= 1 ? t : -1.0,
     };
-    return normalized < 0 ? 0 : _lut[(normalized * 1023).round()];
+    if (normalized < 0) return 0;
+    if (!_needsExactStops) return _lut[(normalized * 1023).round()];
+    // Upper bound makes the final stop at a discontinuity win on equality.
+    final stops = gradient.stops;
+    var lo = 0, hi = stops.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >>> 1;
+      if (stops[mid] <= normalized) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return _interpolate(gradient, math.max(0, lo - 1), normalized);
   }
 }

@@ -1,3 +1,4 @@
+import 'image.dart';
 import 'primitives.dart';
 
 enum FillRule2D { nonZero, evenOdd }
@@ -27,6 +28,13 @@ enum BlendMode2D {
   color,
   luminosity,
   plus,
+  clear,
+  src,
+  dst,
+  dstOver,
+  srcOut,
+  srcATop,
+  dstATop,
 }
 
 enum VectorStyle { stroke, fill }
@@ -64,20 +72,47 @@ final class VectorMatrixFilter extends VectorColorFilter {
   final List<double> matrix;
 }
 
-/// An immutable gradient in the same coordinate space as its path.
-final class VectorGradient {
+/// Base class for paint shaders ([VectorGradient] and [VectorImageShader]).
+sealed class VectorShader {
+  VectorShader({this.transform});
+
+  /// Optional affine transform mapping from shader space to local path space.
+  final Affine2D? transform;
+
+  /// Opaque backend-private shader cache slot (e.g. `ui.Shader` on Flutter).
+  Object? backendCache;
+
+  static void _checkTransform(Affine2D? transform) {
+    if (transform == null) return;
+    if (!transform.a.isFinite ||
+        !transform.b.isFinite ||
+        !transform.c.isFinite ||
+        !transform.d.isFinite ||
+        !transform.tx.isFinite ||
+        !transform.ty.isFinite) {
+      throw ArgumentError.value(transform, 'transform');
+    }
+  }
+}
+
+/// An immutable gradient in the same coordinate space as its path, optionally
+/// transformed by [transform] (mapping from gradient space to local path space).
+final class VectorGradient extends VectorShader {
   VectorGradient.linear(
     this.start,
     Offset2D this.end,
     List<Color32> colors,
     List<double> stops, {
     this.tileMode = TileMode2D.clamp,
+    super.transform,
   }) : radius = null,
        focal = null,
+       focalRadius = 0.0,
        colors = List.unmodifiable(colors),
        stops = _checkedStops(colors, stops) {
     _checkPoint(start);
     _checkPoint(end!);
+    VectorShader._checkTransform(transform);
   }
 
   VectorGradient.radial(
@@ -87,6 +122,8 @@ final class VectorGradient {
     List<double> stops, {
     this.tileMode = TileMode2D.clamp,
     this.focal,
+    this.focalRadius = 0.0,
+    super.transform,
   }) : end = null,
        colors = List.unmodifiable(colors),
        stops = _checkedStops(colors, stops) {
@@ -95,6 +132,10 @@ final class VectorGradient {
     if (!radius!.isFinite || radius! <= 0) {
       throw ArgumentError.value(radius, 'radius');
     }
+    if (!focalRadius.isFinite || focalRadius < 0) {
+      throw ArgumentError.value(focalRadius, 'focalRadius');
+    }
+    VectorShader._checkTransform(transform);
   }
 
   static void _checkPoint(Offset2D point) {
@@ -127,9 +168,30 @@ final class VectorGradient {
   final Offset2D? end;
   final double? radius;
   final Offset2D? focal;
+  final double focalRadius;
   final List<Color32> colors;
   final List<double> stops;
   final TileMode2D tileMode;
+}
+
+/// An immutable image/texture shader mapping [image] across a filled or stroked
+/// shape with independent X/Y [TileMode2D], optional [transform] (image space
+/// to local path space), and [filterQuality].
+final class VectorImageShader extends VectorShader {
+  VectorImageShader(
+    this.image, {
+    this.tileX = TileMode2D.clamp,
+    this.tileY = TileMode2D.clamp,
+    this.filterQuality = FilterQuality2D.low,
+    super.transform,
+  }) {
+    VectorShader._checkTransform(transform);
+  }
+
+  final VectorImage image;
+  final TileMode2D tileX;
+  final TileMode2D tileY;
+  final FilterQuality2D filterQuality;
 }
 
 /// Reusable drawing state. Backends consume its current values synchronously.
@@ -145,12 +207,22 @@ final class VectorPaint {
     ..strokeJoin = strokeJoin
     ..strokeMiterLimit = strokeMiterLimit
     ..strokeWidth = strokeWidth
+    ..filterQuality = filterQuality
     ..shader = shader;
 
   int _revision = 0;
+  int _structuralRevision = 0;
 
   /// Changes whenever a property changes, allowing adapters to reuse paint.
   int get revision => _revision;
+
+  /// Changes only when a non-color property changes (allows single-property
+  /// color updates on GPU backends without re-syncing all paint attributes).
+  int get structuralRevision => _structuralRevision;
+
+  /// Opaque backend-private paint cache slot (eliminates per-draw `Expando`
+  /// weak-table lookups on hot vector rendering paths).
+  Object? backendCache;
 
   BlendMode2D _blendMode = BlendMode2D.srcOver;
   BlendMode2D get blendMode => _blendMode;
@@ -158,6 +230,7 @@ final class VectorPaint {
     if (value == _blendMode) return;
     _blendMode = value;
     _revision++;
+    _structuralRevision++;
   }
 
   VectorColorFilter? _colorFilter;
@@ -171,6 +244,7 @@ final class VectorPaint {
       final filter => filter,
     };
     _revision++;
+    _structuralRevision++;
   }
 
   static List<double> _copyMatrix(List<double> matrix) {
@@ -198,6 +272,7 @@ final class VectorPaint {
     if (value == _isAntiAlias) return;
     _isAntiAlias = value;
     _revision++;
+    _structuralRevision++;
   }
 
   VectorStyle _style = VectorStyle.fill;
@@ -206,6 +281,7 @@ final class VectorPaint {
     if (value == _style) return;
     _style = value;
     _revision++;
+    _structuralRevision++;
   }
 
   StrokeCap2D _strokeCap = StrokeCap2D.butt;
@@ -214,6 +290,7 @@ final class VectorPaint {
     if (value == _strokeCap) return;
     _strokeCap = value;
     _revision++;
+    _structuralRevision++;
   }
 
   StrokeJoin2D _strokeJoin = StrokeJoin2D.miter;
@@ -222,6 +299,7 @@ final class VectorPaint {
     if (value == _strokeJoin) return;
     _strokeJoin = value;
     _revision++;
+    _structuralRevision++;
   }
 
   double _strokeMiterLimit = 4;
@@ -230,6 +308,7 @@ final class VectorPaint {
     if (value == _strokeMiterLimit) return;
     _strokeMiterLimit = value;
     _revision++;
+    _structuralRevision++;
   }
 
   double _strokeWidth = 0;
@@ -238,13 +317,24 @@ final class VectorPaint {
     if (value == _strokeWidth) return;
     _strokeWidth = value;
     _revision++;
+    _structuralRevision++;
   }
 
-  VectorGradient? _shader;
-  VectorGradient? get shader => _shader;
-  set shader(VectorGradient? value) {
+  FilterQuality2D _filterQuality = FilterQuality2D.low;
+  FilterQuality2D get filterQuality => _filterQuality;
+  set filterQuality(FilterQuality2D value) {
+    if (value == _filterQuality) return;
+    _filterQuality = value;
+    _revision++;
+    _structuralRevision++;
+  }
+
+  VectorShader? _shader;
+  VectorShader? get shader => _shader;
+  set shader(VectorShader? value) {
     if (value == _shader) return;
     _shader = value;
     _revision++;
+    _structuralRevision++;
   }
 }

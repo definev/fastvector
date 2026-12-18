@@ -11,6 +11,7 @@ CLibrary createCLibrary(OS targetOS) => CLibrary(
     'native/fastlottie_simd.c',
     'native/fastlottie_geometry.c',
     'native/fastlottie_tile.c',
+    'native/fastvector_image.c',
   ],
   libraries: [if (targetOS == OS.linux || targetOS == OS.android) 'm'],
   std: 'c11',

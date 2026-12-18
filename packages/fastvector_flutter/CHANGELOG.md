@@ -1,3 +1,12 @@
+## 0.2.0
+
+### New APIs
+- **Image & pattern bridge:** `FlutterVectorImage` and `FlutterVectorImageCache` (bounded LRU GPU texture cache with pin/unpin lifecycle and deferred post-frame disposal).
+- **`FlutterVectorCanvas` parity:** Implemented `drawImageRect`, `renderOffscreenImage`, `VectorImageShader` (`ui.ImageShader`), `VectorGradient.transform` / `focalRadius`, BT.709 SVG luminance matte, and full Porter-Duff blend modes.
+
+### Dependencies
+- Updated `fastvector` constraint to `^0.2.0`.
+
 ## 0.1.0
 
 ### New APIs

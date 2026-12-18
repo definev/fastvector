@@ -2,6 +2,9 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../core/paint.dart';
+import '../platform/simd_stub.dart'
+    if (dart.library.ffi) '../platform/simd_io.dart'
+    if (dart.library.js_interop) '../platform/simd_wasm.dart';
 import 'pixel_buffer_surface.dart';
 import 'swar_blender.dart';
 
@@ -27,19 +30,48 @@ int _mulChannels(int a, int b) {
 }
 
 @pragma('vm:prefer-inline')
+int _addPremulSaturating(int a, int b) {
+  final ca = (a >>> 24) + (b >>> 24);
+  final cr = ((a >>> 16) & 255) + ((b >>> 16) & 255);
+  final cg = ((a >>> 8) & 255) + ((b >>> 8) & 255);
+  final cb = (a & 255) + (b & 255);
+  return ((ca > 255 ? 255 : ca) << 24) |
+      ((cr > 255 ? 255 : cr) << 16) |
+      ((cg > 255 ? 255 : cg) << 8) |
+      (cb > 255 ? 255 : cb);
+}
+
+@pragma('vm:prefer-inline')
 int blendVectorPixel(int source, int destination, BlendMode2D mode) {
   return switch (mode) {
     BlendMode2D.srcOver => SwarBlender.blendSrcOver(source, destination),
+    BlendMode2D.clear => 0,
+    BlendMode2D.src => source,
+    BlendMode2D.dst => destination,
+    BlendMode2D.dstOver => SwarBlender.blendSrcOver(destination, source),
     BlendMode2D.srcIn => SwarBlender.scalePremul255(source, destination >>> 24),
     BlendMode2D.dstIn => SwarBlender.scalePremul255(destination, source >>> 24),
+    BlendMode2D.srcOut => SwarBlender.scalePremul255(
+      source,
+      255 - (destination >>> 24),
+    ),
     BlendMode2D.dstOut => SwarBlender.scalePremul255(
       destination,
       255 - (source >>> 24),
     ),
+    BlendMode2D.srcATop => _addPremulSaturating(
+      SwarBlender.scalePremul255(source, destination >>> 24),
+      SwarBlender.scalePremul255(destination, 255 - (source >>> 24)),
+    ),
+    BlendMode2D.dstATop => _addPremulSaturating(
+      SwarBlender.scalePremul255(destination, source >>> 24),
+      SwarBlender.scalePremul255(source, 255 - (destination >>> 24)),
+    ),
     BlendMode2D.modulate => _mulChannels(source, destination),
-    BlendMode2D.xor =>
-      SwarBlender.scalePremul255(source, 255 - (destination >>> 24)) +
-          SwarBlender.scalePremul255(destination, 255 - (source >>> 24)),
+    BlendMode2D.xor => _addPremulSaturating(
+      SwarBlender.scalePremul255(source, 255 - (destination >>> 24)),
+      SwarBlender.scalePremul255(destination, 255 - (source >>> 24)),
+    ),
     _ => SwarBlender.blendPixel(
       source,
       destination,
@@ -69,6 +101,14 @@ int blendCovered(int source, int destination, BlendMode2D mode, int coverage) {
   return pixel;
 }
 
+@pragma('vm:prefer-inline')
+int _clampRound255(double v) {
+  if (v.isNaN || v <= 0.0) return 0;
+  if (v >= 255.0) return 255;
+  return v.round();
+}
+
+@pragma('vm:prefer-inline')
 int filterVectorPixel(int pixel, VectorColorFilter? filter) {
   switch (filter) {
     case null:
@@ -77,19 +117,61 @@ int filterVectorPixel(int pixel, VectorColorFilter? filter) {
       return blendVectorPixel(premultiplyColor(color), pixel, mode);
     case VectorMatrixFilter(:final matrix):
       final a = pixel >>> 24;
-      double straight(int shift) =>
-          a == 0 ? 0 : math.min(255.0, ((pixel >>> shift) & 255) * 255.0 / a);
-      final r = straight(16), g = straight(8), b = straight(0);
-      int row(int i) {
-        final v =
-            r * matrix[i] +
-            g * matrix[i + 1] +
-            b * matrix[i + 2] +
-            a * matrix[i + 3] +
-            matrix[i + 4];
-        return v.isNaN ? 0 : v.clamp(0.0, 255.0).round();
+      final double r, g, b;
+      if (a == 0) {
+        if (matrix[4] == 0.0 &&
+            matrix[9] == 0.0 &&
+            matrix[14] == 0.0 &&
+            matrix[19] == 0.0) {
+          return 0;
+        }
+        r = 0.0;
+        g = 0.0;
+        b = 0.0;
+      } else if (a == 255) {
+        r = ((pixel >>> 16) & 255).toDouble();
+        g = ((pixel >>> 8) & 255).toDouble();
+        b = (pixel & 255).toDouble();
+      } else {
+        final inv = 255.0 / a;
+        final rp = ((pixel >>> 16) & 255) * inv;
+        final gp = ((pixel >>> 8) & 255) * inv;
+        final bp = (pixel & 255) * inv;
+        r = rp < 255.0 ? rp : 255.0;
+        g = gp < 255.0 ? gp : 255.0;
+        b = bp < 255.0 ? bp : 255.0;
       }
-      return SwarBlender.premulBgra(row(15), row(0), row(5), row(10));
+      final ad = a.toDouble();
+      final outA = _clampRound255(
+        r * matrix[15] +
+            g * matrix[16] +
+            b * matrix[17] +
+            ad * matrix[18] +
+            matrix[19],
+      );
+      if (outA == 0) return 0;
+      final outR = _clampRound255(
+        r * matrix[0] +
+            g * matrix[1] +
+            b * matrix[2] +
+            ad * matrix[3] +
+            matrix[4],
+      );
+      final outG = _clampRound255(
+        r * matrix[5] +
+            g * matrix[6] +
+            b * matrix[7] +
+            ad * matrix[8] +
+            matrix[9],
+      );
+      final outB = _clampRound255(
+        r * matrix[10] +
+            g * matrix[11] +
+            b * matrix[12] +
+            ad * matrix[13] +
+            matrix[14],
+      );
+      return SwarBlender.premulBgra(outA, outR, outG, outB);
   }
 }
 
@@ -104,10 +186,26 @@ int blurRadius(double sigma, int limit) => (sigma * 3).clamp(0, limit).ceil();
   double sigmaY,
   int rootWidth,
   int rootHeight,
-  Uint32List Function(int) acquire,
-) {
+  Uint32List Function(int) acquire, {
+  bool preferNative = true,
+}) {
   final width = surface.width, height = surface.height;
   if (sigmaX == 0 && sigmaY == 0) return (0, 0, width, height);
+  if (preferNative) {
+    final nativeRect = nativeBlurSurface(
+      surface.buffer,
+      width,
+      height,
+      surface.rowStride,
+      sigmaX,
+      sigmaY,
+      rootWidth,
+      rootHeight,
+    );
+    if (nativeRect != null) {
+      return nativeRect.$3 <= nativeRect.$1 ? null : nativeRect;
+    }
+  }
   final pixels = surface.buffer.typedList;
   var left = width, right = 0, top = height, bottom = 0;
   for (var y = 0; y < height; y++) {

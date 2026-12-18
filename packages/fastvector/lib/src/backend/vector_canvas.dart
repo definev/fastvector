@@ -1,3 +1,4 @@
+import '../core/image.dart';
 import '../core/paint.dart';
 import '../core/primitives.dart';
 import '../geometry/raster_geometry.dart';
@@ -8,6 +9,7 @@ final class VectorBackendCapabilities {
     this.supportsNativeBezier = false,
     this.supportsTemporalTiles = false,
     this.supportsBlendModes = false,
+    this.supportsImages = false,
   });
 
   /// The target consumes curves directly instead of flattening them in Dart.
@@ -18,6 +20,9 @@ final class VectorBackendCapabilities {
 
   /// The target implements the [BlendMode2D] operations.
   final bool supportsBlendModes;
+
+  /// The target supports [VectorCanvas.drawImageRect] and [VectorImageShader].
+  final bool supportsImages;
 }
 
 abstract interface class VectorBackend<S extends VectorSurface> {
@@ -39,8 +44,22 @@ abstract interface class VectorPath {
   void addRect(Rect2D rect);
   void addPath(VectorPath path, Offset2D offset, {Affine2D? transform});
   void arcTo(Rect2D rect, double start, double sweep, bool forceMoveTo);
+
+  /// Appends an SVG endpoint-parameterized elliptical arc (`A`/`a`) from the
+  /// current point to `(x, y)` per W3C SVG 2 Appendix B.
+  void arcToSvg(
+    double rx,
+    double ry,
+    double xAxisRotationDegrees,
+    bool largeArc,
+    bool sweep,
+    double x,
+    double y,
+  );
+
   void moveTo(double x, double y);
   void lineTo(double x, double y);
+  void quadraticTo(double x1, double y1, double x2, double y2);
   void cubicTo(
     double x1,
     double y1,
@@ -51,13 +70,29 @@ abstract interface class VectorPath {
   );
   void close();
   void reset();
+
+  /// Tight bounding box of the path geometry, or [Rect2D.zero] if empty.
+  Rect2D getBounds();
+
+  /// Whether [point] lies inside this path according to [fillType].
+  bool contains(Offset2D point);
+
   Iterable<VectorPathMetric> computeMetrics();
+}
+
+/// Position and unit tangent vector along a [VectorPathMetric].
+final class VectorPathTangent {
+  const VectorPathTangent(this.position, this.vector);
+
+  final Offset2D position;
+  final Offset2D vector;
 }
 
 abstract interface class VectorPathMetric {
   double get length;
   bool get isClosed;
   VectorPath extractPath(double start, double end);
+  VectorPathTangent? getTangentForOffset(double distance);
 }
 
 /// Implementations must use a stable factory identity across compatible canvases.
@@ -82,8 +117,25 @@ abstract interface class VectorCanvas {
   void translate(double dx, double dy);
   void transform(Affine2D transform);
   void drawRect(Rect2D rect, VectorPaint paint);
-  void drawRoundedRect(Rect2D rect, double radius, VectorPaint paint);
+  void drawRoundedRect(
+    Rect2D rect,
+    double radius,
+    VectorPaint paint, {
+    double? radiusY,
+  });
+  void drawCircle(Offset2D center, double radius, VectorPaint paint);
   void drawBezierPath(VectorPath path, VectorPaint paint);
+
+  /// Draws [count] consecutive paths and paints starting at [start] under the
+  /// current transform and clip. Backends may override this for monomorphic
+  /// batch dispatch and paint-state deduplication.
+  void drawBezierPathRun(
+    List<VectorPath> paths,
+    List<VectorPaint> paints,
+    int start,
+    int count,
+  );
+
   void drawPolyPath(
     PolyPath path,
     VectorPaint paint, {
@@ -96,6 +148,29 @@ abstract interface class VectorCanvas {
     VectorGradient gradient,
     VectorPaint paint,
   );
+
+  /// Draws the pixel sub-rectangle [src] from [image] into local coordinates
+  /// [dst], honoring the canvas transform, clip, and [paint] (opacity,
+  /// blendMode, colorFilter, filterQuality, isAntiAlias).
+  void drawImageRect(
+    VectorImage image,
+    Rect2D src,
+    Rect2D dst,
+    VectorPaint paint,
+  );
+
+  /// Draws [image] at [offset] in local coordinates at its intrinsic size.
+  void drawImage(VectorImage image, Offset2D offset, VectorPaint paint);
+
+  /// Synchronously renders [draw] into a backend-native offscreen [VectorImage]
+  /// of size `[width] × [height]` (e.g. a `<pattern>` tile), optionally cached
+  /// by [cacheKey]. Returns `null` if unsupported by the backend.
+  VectorImage? renderOffscreenImage(
+    int width,
+    int height,
+    VectorDraw draw, {
+    Object? cacheKey,
+  });
 
   /// Draws [content] into an isolated layer and masks it with [matte].
   void compositeMatte(
@@ -129,7 +204,14 @@ abstract interface class VectorCanvas {
 
   /// Saves a layer whose contents are Gaussian-blurred on restore.
   /// As in [applyBlur], [bounds] enclose the input, including stroke extents.
-  void saveBlurLayer(Rect2D? bounds, double sigmaX, double sigmaY);
+  /// When [colorFilter] is provided, it is applied to the blurred layer output
+  /// in the same pass (avoiding a second nested offscreen layer).
+  void saveBlurLayer(
+    Rect2D? bounds,
+    double sigmaX,
+    double sigmaY, {
+    VectorColorFilter? colorFilter,
+  });
 
   /// Releases canvas-owned resources. Balance save and restore before calling
   /// this method to finish drawing pending layers. The surface remains owned
@@ -140,10 +222,50 @@ abstract interface class VectorCanvas {
 /// Draws into the canvas passed by the caller during the current operation.
 typedef VectorDraw = void Function(VectorCanvas canvas);
 
-enum MatteMode2D { alpha, invertedAlpha, luma, invertedLuma }
+enum MatteMode2D {
+  alpha,
+  invertedAlpha,
+
+  /// BT.601 luminance (`0.299 R + 0.587 G + 0.114 B`), matching Lottie / AE.
+  luma,
+  invertedLuma,
+
+  /// BT.709 / sRGB luminance (`0.2126 R + 0.7152 G + 0.0722 B`), matching
+  /// SVG 1.1 & CSS Masking Level 1.
+  svgLuminance,
+  invertedSvgLuminance,
+}
 
 /// Implements complex operations in terms of the backend's layer primitives.
 mixin VectorCanvasEffects implements VectorCanvas {
+  @override
+  void drawBezierPathRun(
+    List<VectorPath> paths,
+    List<VectorPaint> paints,
+    int start,
+    int count,
+  ) {
+    final end = start + count;
+    for (var i = start; i < end; i++) {
+      drawBezierPath(paths[i], paints[i]);
+    }
+  }
+
+  @override
+  void drawCircle(Offset2D center, double radius, VectorPaint paint) {
+    if (radius <= 0) return;
+    drawRoundedRect(
+      Rect2D.fromLTRB(
+        center.dx - radius,
+        center.dy - radius,
+        center.dx + radius,
+        center.dy + radius,
+      ),
+      radius,
+      paint,
+    );
+  }
+
   @override
   void drawGradient(
     VectorPath path,
@@ -158,6 +280,27 @@ mixin VectorCanvasEffects implements VectorCanvas {
   }
 
   @override
+  void drawImage(VectorImage image, Offset2D offset, VectorPaint paint) {
+    final w = image.width.toDouble();
+    final h = image.height.toDouble();
+    if (w <= 0 || h <= 0) return;
+    drawImageRect(
+      image,
+      Rect2D.fromLTWH(0, 0, w, h),
+      Rect2D.fromLTWH(offset.dx, offset.dy, w, h),
+      paint,
+    );
+  }
+
+  @override
+  VectorImage? renderOffscreenImage(
+    int width,
+    int height,
+    VectorDraw draw, {
+    Object? cacheKey,
+  }) => null;
+
+  @override
   void compositeMatte(
     Rect2D bounds, {
     required VectorDraw content,
@@ -166,12 +309,21 @@ mixin VectorCanvasEffects implements VectorCanvas {
     VectorPaint? paint,
     bool isolateMatte = false,
   }) {
-    final luma = mode == MatteMode2D.luma || mode == MatteMode2D.invertedLuma;
+    final luma =
+        mode == MatteMode2D.luma ||
+        mode == MatteMode2D.invertedLuma ||
+        mode == MatteMode2D.svgLuminance ||
+        mode == MatteMode2D.invertedSvgLuminance;
+    final svgLuma =
+        mode == MatteMode2D.svgLuminance ||
+        mode == MatteMode2D.invertedSvgLuminance;
     final inverted =
-        mode == MatteMode2D.invertedAlpha || mode == MatteMode2D.invertedLuma;
+        mode == MatteMode2D.invertedAlpha ||
+        mode == MatteMode2D.invertedLuma ||
+        mode == MatteMode2D.invertedSvgLuminance;
     final mattePaint = VectorPaint()
       ..blendMode = inverted ? BlendMode2D.dstOut : BlendMode2D.dstIn
-      ..colorFilter = luma ? _lumaFilter : null;
+      ..colorFilter = !luma ? null : (svgLuma ? _svgLumaFilter : _lumaFilter);
     saveLayer(bounds, paint ?? _isolationPaint);
     try {
       content(this);
@@ -271,6 +423,29 @@ const _lumaFilter = VectorColorFilter.matrix([
   .299,
   .587,
   .114,
+  0,
+  0,
+]);
+
+const _svgLumaFilter = VectorColorFilter.matrix([
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  .2126,
+  .7152,
+  .0722,
   0,
   0,
 ]);

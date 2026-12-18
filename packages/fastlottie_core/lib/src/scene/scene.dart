@@ -2360,10 +2360,10 @@ class _Style implements _Draw {
       path = ui.dashedPath!;
     }
     final shader = paint.shader;
-    if (shader == null) {
-      canvas.drawBezierPath(path, paint);
-    } else {
+    if (shader is VectorGradient) {
       canvas.drawGradient(path, shader, paint);
+    } else {
+      canvas.drawBezierPath(path, paint);
     }
   }
 }
