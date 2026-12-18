@@ -129,6 +129,7 @@ final class RasterWorkerPool<T> {
     String? diskCacheDirectory,
     this.browserAssets,
     this.onSurfaceReady,
+    this.onSurfaceError,
   }) : _workerCount = _isWeb
            ? browserRasterWorkerCount(workerCount)
            : defaultWorkerCount(workerCount),
@@ -151,6 +152,8 @@ final class RasterWorkerPool<T> {
     required int renderMicros,
   })?
   onSurfaceReady;
+  final void Function(T context, Object error, {required bool interrupted})?
+  onSurfaceError;
   final int _workerCount;
   final BrowserRasterAssets? browserAssets;
   final int maximumCompressedMemoryBytes;
@@ -422,7 +425,11 @@ final class RasterWorkerPool<T> {
     for (final request in interrupted) {
       _takeRequest(request.reqId);
       _forgetIdleShard(request.entryKey);
-      listener.onWorkerInterrupted(request.context, error);
+      if (request.surfaceJob) {
+        onSurfaceError?.call(request.context, error, interrupted: true);
+      } else {
+        listener.onWorkerInterrupted(request.context, error);
+      }
     }
   }
 
@@ -486,10 +493,12 @@ final class RasterWorkerPool<T> {
       scheduleMicrotask(() {
         final pending = _takeRequest(request.reqId);
         if (pending != null) {
-          listener.onStripError(
-            pending.context,
-            StateError('Injected worker failure'),
-          );
+          final err = StateError('Injected worker failure');
+          if (pending.surfaceJob) {
+            onSurfaceError?.call(pending.context, err, interrupted: false);
+          } else {
+            listener.onStripError(pending.context, err);
+          }
         }
       });
       return;
@@ -837,7 +846,12 @@ final class RasterWorkerPool<T> {
         final pending = _takeRequest(reqId);
         if (pending == null) return;
         _forgetIdleShard(pending.entryKey);
-        listener.onStripError(pending.context, StateError(message));
+        final err = StateError(message);
+        if (pending.surfaceJob) {
+          onSurfaceError?.call(pending.context, err, interrupted: false);
+        } else {
+          listener.onStripError(pending.context, err);
+        }
       case (
         repSceneMissing,
         requestId: final int reqId,
@@ -848,10 +862,12 @@ final class RasterWorkerPool<T> {
         if (pending.retried) {
           _takeRequest(reqId);
           _forgetIdleShard(pending.entryKey);
-          listener.onStripError(
-            pending.context,
-            StateError('Missing worker scene for $contentKey'),
-          );
+          final err = StateError('Missing worker scene for $contentKey');
+          if (pending.surfaceJob) {
+            onSurfaceError?.call(pending.context, err, interrupted: false);
+          } else {
+            listener.onStripError(pending.context, err);
+          }
           return;
         }
         pending.retried = true;
@@ -861,7 +877,11 @@ final class RasterWorkerPool<T> {
         } catch (error) {
           _takeRequest(reqId);
           _forgetIdleShard(pending.entryKey);
-          listener.onStripError(pending.context, error);
+          if (pending.surfaceJob) {
+            onSurfaceError?.call(pending.context, error, interrupted: false);
+          } else {
+            listener.onStripError(pending.context, error);
+          }
         }
       case (
         repSurfaceReady,
