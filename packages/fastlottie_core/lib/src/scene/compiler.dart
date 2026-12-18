@@ -850,7 +850,26 @@ class _Compiler {
           fail(path.field('sc'), 'Invalid solid color');
         }
         final hex = sc.substring(1);
-        final rgb = int.parse(hex, radix: 16);
+        final int? parsedRgb;
+        if (hex.length == 6 && _isHexDigits(hex)) {
+          parsedRgb = int.tryParse(hex, radix: 16);
+        } else if (hex.length == 3 && _isHexDigits(hex)) {
+          final v = int.tryParse(hex, radix: 16);
+          if (v == null) {
+            parsedRgb = null;
+          } else {
+            final r4 = (v >> 8) & 0xf;
+            final g4 = (v >> 4) & 0xf;
+            final b4 = v & 0xf;
+            parsedRgb = ((r4 * 17) << 16) | ((g4 * 17) << 8) | (b4 * 17);
+          }
+        } else {
+          parsedRgb = null;
+        }
+        if (parsedRgb == null) {
+          fail(path.field('sc'), 'Invalid solid color');
+        }
+        final rgb = parsedRgb;
         final r = ((rgb >> 16) & 0xff) / 255.0;
         final g = ((rgb >> 8) & 0xff) / 255.0;
         final b = (rgb & 0xff) / 255.0;
@@ -2992,4 +3011,15 @@ class _Compiler {
   double _easeValue(dynamic value, int index) =>
       ((value is List ? value[value.length == 1 ? 0 : index] : value) as num)
           .toDouble();
+
+  static bool _isHexDigits(String s) {
+    for (var i = 0; i < s.length; i++) {
+      final c = s.codeUnitAt(i);
+      final isDigit = c >= 0x30 && c <= 0x39;
+      final isUpper = c >= 0x41 && c <= 0x46;
+      final isLower = c >= 0x61 && c <= 0x66;
+      if (!isDigit && !isUpper && !isLower) return false;
+    }
+    return true;
+  }
 }

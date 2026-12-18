@@ -728,4 +728,36 @@ void main() {
       ),
     );
   });
+
+  test('solid layer hex color supports #rgb and #rrggbb and rejects malformed sc cleanly', () {
+    Map<String, dynamic> solidDoc(String sc) => {
+      'fr': 30,
+      'ip': 0,
+      'op': 30,
+      'w': 32,
+      'h': 32,
+      'layers': [
+        {'ty': 1, 'sw': 32, 'sh': 32, 'sc': sc, 'ks': <String, dynamic>{}},
+      ],
+    };
+
+    final whiteScene = load(bytes(solidDoc('#fff')));
+    expect(pixel(whiteScene), 0xffffffff);
+
+    final pinkScene = load(bytes(solidDoc('#ff00aa')));
+    expect(pixel(pinkScene), 0xffff00aa);
+
+    for (final bad in ['#', '#12', '#12345678', '#zzzzzz', '#+12345']) {
+      expect(
+        () => load(bytes(solidDoc(bad))),
+        throwsA(
+          isA<UnsupportedLottieException>().having(
+            (e) => e.message,
+            'message',
+            contains('Invalid solid color'),
+          ),
+        ),
+      );
+    }
+  });
 }
