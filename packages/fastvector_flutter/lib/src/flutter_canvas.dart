@@ -180,12 +180,16 @@ final class FlutterVectorCanvas
       imageCache: effectiveCache,
       onImagePending: onImagePending,
     );
+    final ui.Picture picture;
     try {
       draw(offCanvas);
-    } finally {
+    } catch (_) {
       offCanvas.dispose();
+      recorder.endRecording().dispose();
+      rethrow;
     }
-    final picture = recorder.endRecording();
+    offCanvas.dispose();
+    picture = recorder.endRecording();
     try {
       final uiImage = picture.toImageSync(width, height);
       final vecImg = FlutterVectorImage(uiImage);
