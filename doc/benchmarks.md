@@ -61,15 +61,15 @@ Five identical real-world scenarios using the same 16-fixture corpus (`3 s` warm
 
 ### 2.1 Android — Google Pixel 7a *(90 Hz, `11.11 ms` budget, DPR `2.444`, Impeller/Vulkan)*
 
-4-way head-to-head (`Thermal Status = 0`; FPS from `SurfaceFlinger --latency` for native and `FrameTiming` for Flutter; RAM from `dumpsys meminfo` Total PSS):
+4-way head-to-head (`Thermal Status = 1`, `36.9–37.9 °C`; FPS from `SurfaceFlinger --latency` for native and `FrameTiming` for Flutter; RAM from `dumpsys meminfo` Total PSS):
 
 | Scenario | `FastLottie Raster` *(default)* | `FastLottie Vector` *(GPU)* | `dotlottie-android 0.18.1` | `lottie-android 6.7.1 HW` |
 | :--- | :--- | :--- | :--- | :--- |
-| **S1** (16 unique) | **90.0 FPS** · p95 `4.96 ms` · `0.2%` jank · CPU `190.6%` · `275.2 MiB` | `90.0 FPS` · p95 `21.82 ms` · `83.8%` · CPU `141.0%` · `256.4 MiB` | `79.8 FPS` · p95 `17.32 ms` · `49.7%` · CPU `105.4%` · `151.2 MiB` | `78.5 FPS` · p95 `25.49 ms` · `100.0%` · CPU `135.9%` · `220.4 MiB` |
-| **S2** (24× shared) | **90.0 FPS** · p95 `5.25 ms` · **`0.0%` jank** · **CPU `66.4%`** · `201.2 MiB` | `53.6 FPS` · p95 `41.98 ms` · `100.0%` · CPU `166.9%` · `330.2 MiB` | `22.2 FPS` · p95 `87.77 ms` · `100.0%` · CPU `110.0%` · `191.2 MiB` | `34.5 FPS` · p95 `101.44 ms` · `100.0%` · CPU `193.5%` · `308.7 MiB` |
-| **S3** (Hero 929px) | **90.0 FPS** · p95 `5.51 ms` · **`0.1%` jank** · CPU `92.5%` · `242.3 MiB` | `90.0 FPS` · p95 `14.34 ms` · `23.2%` · CPU `99.7%` · `237.4 MiB` | `28.4 FPS` · p95 `27.31 ms` · `49.2%` · CPU `74.9%` · `122.7 MiB` | `76.8 FPS` · p95 `25.86 ms` · `99.9%` · CPU `143.0%` · `259.4 MiB` |
-| **S4** (240 scroll) | **90.0 FPS** · p95 `6.61 ms` · **`0.2%` jank** · CPU `195.2%` · `281.3 MiB` | `69.9 FPS` · p95 `32.19 ms` · `100.0%` · CPU `156.5%` · `378.0 MiB` | `24.1 FPS` · p95 `125.46 ms` · `100.0%` · CPU `115.8%` · `246.1 MiB` | `37.8 FPS` · p95 `88.99 ms` · `100.0%` · CPU `170.2%` · `449.0 MiB` |
-| **S5** (Cold TTFF) | TTFF **`124.3 ms`** *(load `116.4`)* · `257.4 MiB` | TTFF `133.8 ms` *(load `110.2`)* · `247.8 MiB` | TTFF `56.5 ms` *(lazy parse)* · `156.5 MiB` | TTFF `269.9 ms` *(load `103.1`)* · `250.7 MiB` |
+| **S1** (16 unique) | **90.0 FPS** · p95 `4.85 ms` · **`0.1%` jank** · CPU `197.2%` · `285.1 MiB` | `89.0 FPS` · p95 `22.81 ms` · `87.8%` · CPU `147.4%` · `259.4 MiB` | `79.6 FPS` · p95 `17.08 ms` · `47.1%` · CPU `107.6%` · `139.3 MiB` | `79.3 FPS` · p95 `26.12 ms` · `100.0%` · CPU `139.4%` · `217.0 MiB` |
+| **S2** (24× shared) | **90.0 FPS** · p95 `5.18 ms` · **`0.1%` jank** · **CPU `67.5%`** · `212.7 MiB` | `50.5 FPS` · p95 `44.59 ms` · `100.0%` · CPU `155.9%` · `325.0 MiB` | `22.9 FPS` · p95 `82.03 ms` · `99.6%` · CPU `109.4%` · `189.7 MiB` | `32.3 FPS` · p95 `108.83 ms` · `100.0%` · CPU `192.5%` · `320.3 MiB` |
+| **S3** (Hero 929px) | **90.0 FPS** · p95 `4.73 ms` · **`0.2%` jank** · CPU `89.9%` · `248.9 MiB` | `90.0 FPS` · p95 `14.13 ms` · `20.3%` · CPU `102.5%` · `241.8 MiB` | `28.4 FPS` · p95 `27.11 ms` · `27.9%` · CPU `75.1%` · `128.7 MiB` | `77.4 FPS` · p95 `25.61 ms` · `100.0%` · CPU `144.0%` · `270.9 MiB` |
+| **S4** (240 scroll) | **90.0 FPS** · p95 `5.74 ms` · **`0.1%` jank** · CPU `196.5%` · `267.9 MiB` | `69.6 FPS` · p95 `31.49 ms` · `100.0%` · CPU `154.9%` · `375.6 MiB` | `22.9 FPS` · p95 `130.21 ms` · `100.0%` · CPU `115.9%` · `240.7 MiB` | `37.7 FPS` · p95 `89.91 ms` · `100.0%` · CPU `170.0%` · `457.7 MiB` |
+| **S5** (Cold TTFF) | TTFF **`189.8 ms`** *(load `166.5`)* · `273.0 MiB` | TTFF `161.3 ms` *(load `133.4`)* · `247.4 MiB` | TTFF `60.0 ms` *(lazy parse)* · `153.9 MiB` | TTFF `305.8 ms` *(load `127.0`)* · `241.3 MiB` |
 
 **Round 1 optimization impact — Android (`ui.Image` → `HardwareBuffer` 4-slot sync FFI-JNI + native C shared cache, PR #75 / #76):**
 
