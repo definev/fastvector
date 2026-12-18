@@ -78,7 +78,7 @@ final class FlutterVectorImage implements VectorImage {
 /// Decodes PNG, JPEG, WebP, GIF, BMP (and OS-supported formats like HEIC/AVIF)
 /// using Flutter's native platform codecs off the UI thread with zero extra
 /// binary size.
-final class FlutterPlatformImageDecoder implements VectorImageDecoder {
+class FlutterPlatformImageDecoder implements VectorImageDecoder {
   const FlutterPlatformImageDecoder();
 
   @override

@@ -249,20 +249,27 @@ final class FlutterVectorImageCache {
     if (inflight != null) return inflight;
 
     final epoch = _epoch;
-    final future = _decoder.decode(bytes, options: options).then((decoded) {
-      if (epoch != _epoch) {
-        decoded?.dispose();
-        return null;
-      }
-      _pendingGpuDecodes.remove(key);
-      if (decoded == null) return null;
-      final handle = FlutterVectorImageHandle._(
-        vectorImage: decoded,
-        byteSize: decoded.byteSize,
-      );
-      _insertGpu(key, handle);
-      return handle;
-    });
+    late final Future<FlutterVectorImageHandle?> future;
+    future = _decoder
+        .decode(bytes, options: options)
+        .then((decoded) {
+          if (epoch != _epoch) {
+            decoded?.dispose();
+            return null;
+          }
+          if (decoded == null) return null;
+          final handle = FlutterVectorImageHandle._(
+            vectorImage: decoded,
+            byteSize: decoded.byteSize,
+          );
+          _insertGpu(key, handle);
+          return handle;
+        })
+        .whenComplete(() {
+          if (identical(_pendingGpuDecodes[key], future)) {
+            _pendingGpuDecodes.remove(key);
+          }
+        });
     _pendingGpuDecodes[key] = future;
     return future;
   }
@@ -293,13 +300,20 @@ final class FlutterVectorImageCache {
     if (inflight != null) return inflight;
 
     final epoch = _epoch;
-    final future = _decoder.decodeToPixels(bytes, options: options).then((px) {
-      if (epoch != _epoch) return null;
-      _pendingPixelDecodes.remove(key);
-      if (px == null) return null;
-      _insertPixel(key, px);
-      return px;
-    });
+    late final Future<PixelVectorImage?> future;
+    future = _decoder
+        .decodeToPixels(bytes, options: options)
+        .then((px) {
+          if (epoch != _epoch) return null;
+          if (px == null) return null;
+          _insertPixel(key, px);
+          return px;
+        })
+        .whenComplete(() {
+          if (identical(_pendingPixelDecodes[key], future)) {
+            _pendingPixelDecodes.remove(key);
+          }
+        });
     _pendingPixelDecodes[key] = future;
     return future;
   }
@@ -408,6 +422,14 @@ final class _EncodedKey {
     this.maxPixels,
   );
 
+  @pragma('vm:prefer-inline')
+  static int _mul32(int a, int b) {
+    final u = a & 0xFFFFFFFF;
+    final lo = (u & 0xFFFF) * b;
+    final hi = ((u >>> 16) * b) & 0xFFFF;
+    return (lo + (hi << 16)) & 0xFFFFFFFF;
+  }
+
   factory _EncodedKey.fromBytes(
     Uint8List bytes,
     int? targetW,
@@ -415,14 +437,14 @@ final class _EncodedKey {
     int maxDimension,
     int maxPixels,
   ) {
-    // Dual 32-bit FNV-1a (JS-safe 64-bit fingerprint without BigInt/overflow).
+    // Dual 32-bit FNV-1a (JS-safe 64-bit fingerprint via 16-bit split multiply).
     var h1 = 0x811c9dc5;
     var h2 = 0x9e3779b9;
     final len = bytes.length;
     for (var i = 0; i < len; i++) {
       final b = bytes[i];
-      h1 = ((h1 ^ b) * 0x01000193) & 0xFFFFFFFF;
-      h2 = (((h2 ^ b) * 0x85ebca6b) ^ (h1 >>> 13)) & 0xFFFFFFFF;
+      h1 = _mul32(h1 ^ b, 0x01000193);
+      h2 = (_mul32(h2 ^ b, 0x85ebca6b) ^ (h1 >>> 13)) & 0xFFFFFFFF;
     }
     return _EncodedKey(h1, h2, len, targetW, targetH, maxDimension, maxPixels);
   }

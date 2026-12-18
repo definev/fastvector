@@ -397,4 +397,86 @@ void main() {
     recorder2.endRecording().dispose();
     cache.clear();
   });
+
+  test('FlutterVectorImageCache decodeGpu/decodePixels recover after throwing decoder', () async {
+    final png = _encodeRgbaPng(
+      2,
+      2,
+      Uint8List.fromList([
+        255,
+        0,
+        0,
+        255,
+        0,
+        255,
+        0,
+        255,
+        0,
+        0,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+      ]),
+    );
+    final decoder = _FlakyDecoder();
+    final cache = FlutterVectorImageCache(decoder: decoder);
+    addTearDown(cache.clear);
+
+    await expectLater(cache.decodeGpu(png), throwsStateError);
+    final gpuHandle = await cache.decodeGpu(png);
+    expect(gpuHandle, isNotNull);
+    expect(gpuHandle!.width, 2);
+
+    decoder.failNextPixel = true;
+    await expectLater(cache.decodePixels(png), throwsStateError);
+    final px = await cache.decodePixels(png);
+    expect(px, isNotNull);
+    expect(px!.width, 2);
+  });
+
+  test('FlutterVectorCanvas.renderOffscreenImage ends recorder cleanly if draw throws', () {
+    final recorder = ui.PictureRecorder();
+    final canvas = FlutterVectorCanvas(ui.Canvas(recorder));
+    expect(
+      () => canvas.renderOffscreenImage(
+        8,
+        8,
+        (_) => throw StateError('draw boom'),
+      ),
+      throwsStateError,
+    );
+    canvas.dispose();
+    recorder.endRecording().dispose();
+  });
+}
+
+final class _FlakyDecoder extends FlutterPlatformImageDecoder {
+  int _gpuCalls = 0;
+  bool failNextPixel = false;
+
+  @override
+  Future<FlutterVectorImage?> decode(
+    Uint8List bytes, {
+    ImageDecodeOptions options = const ImageDecodeOptions(),
+  }) async {
+    if (_gpuCalls++ == 0) {
+      throw StateError('Transient decode failure');
+    }
+    return super.decode(bytes, options: options);
+  }
+
+  @override
+  Future<PixelVectorImage?> decodeToPixels(
+    Uint8List bytes, {
+    ImageDecodeOptions options = const ImageDecodeOptions(),
+  }) async {
+    if (failNextPixel) {
+      failNextPixel = false;
+      throw StateError('Transient pixel decode failure');
+    }
+    return super.decodeToPixels(bytes, options: options);
+  }
 }
