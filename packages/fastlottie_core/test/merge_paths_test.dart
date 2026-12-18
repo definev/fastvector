@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fastlottie_core/fastlottie_core.dart';
@@ -109,5 +110,27 @@ void main() {
     final sw0 = _render(comp, 0, pixelWidth: 256, pixelHeight: 256);
     final sw30 = _render(comp, 30, pixelWidth: 256, pixelHeight: 256);
     expect(sw0, isNot(equals(sw30)));
+  });
+
+  test('hidden merge paths modifier (hd: true) acts as a no-op', () {
+    final json = mergeScene(
+      items: [
+        rectShape(x: 128, y: 128, w: 60, h: 60),
+        {...mergeOp(3), 'hd': true},
+      ],
+    );
+    // Standard compiler
+    final std = _compile(json);
+    final stdPx = _render(std, 0, pixelWidth: 256, pixelHeight: 256);
+    expect(stdPx[128 * 256 * 4 + 128 * 4 + 3], 255);
+
+    // Streaming compiler path (via LottieScene.fromBytes)
+    final streamed = LottieScene.fromBytes(
+      utf8.encode(jsonEncode(json)),
+      options: const FastLottieOptions(),
+    );
+    addTearDown(streamed.dispose);
+    final streamPx = _render(streamed, 0, pixelWidth: 256, pixelHeight: 256);
+    expect(streamPx[128 * 256 * 4 + 128 * 4 + 3], 255);
   });
 }

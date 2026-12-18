@@ -1587,7 +1587,6 @@ final class _StreamingLottieCompiler {
           sources.add(_Shape(_MergePathSource(operands, mmVal)));
         }
       } else {
-        if (hd) sources.clear();
         _charge(1);
       }
       return afterItemPos;

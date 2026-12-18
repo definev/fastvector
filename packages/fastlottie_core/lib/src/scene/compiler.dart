@@ -2275,7 +2275,6 @@ class _Compiler {
               sources.add(_Shape(_MergePathSource(operands, mode)));
             }
           } else {
-            if (hidden) sources.clear();
             _chargeCommands(1, p);
           }
         default:
