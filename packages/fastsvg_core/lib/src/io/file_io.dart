@@ -80,10 +80,13 @@ Future<Uint8List> platformReadSvgFileBytes(
     unawaited(subscription?.cancel());
   }
 
+  if (cancelToken?.isCancelled ?? false) {
+    throw const FastSvgNetworkCancelledException();
+  }
   cancelToken?.addCancelListener(onCancel);
   try {
     if (aborted || (cancelToken?.isCancelled ?? false)) {
-      throw const FastSvgNetworkCancelledException();
+      return await done.future;
     }
     subscription = file.openRead().listen(
       (chunk) {

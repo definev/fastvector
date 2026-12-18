@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:fastsvg_core/fastsvg_core.dart';
 import 'package:fastvector/fastvector.dart';
 import 'package:test/test.dart';
@@ -126,4 +128,125 @@ g > rect:first-child ~ rect:last-child[data-tag*="cd"][class~="ok"]{fill:lime}
       throwsA(isA<SvgStrictException>()),
     );
   });
+
+  test('CSS <style> rules apply to <mask> elements', () {
+    final px = _render(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'
+      '<style>#m{fill:white}</style>'
+      '<defs><mask id="m"><rect width="16" height="16"/></mask></defs>'
+      '<rect width="16" height="16" fill="#FF0000" mask="url(#m)"/>'
+      '</svg>',
+      16,
+      16,
+    );
+    expect(_pixel(px, 16, 8, 8), 0xFFFF0000);
+  });
+
+  test('feOffset percentage dx/dy under primitiveUnits=objectBoundingBox is not double-scaled', () {
+    final px = _render(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+      '<defs><filter id="f" x="0" y="0" width="2" height="2" primitiveUnits="objectBoundingBox">'
+      '<feOffset dx="50%" dy="0"/>'
+      '</filter></defs>'
+      '<rect x="10" y="10" width="40" height="40" fill="#FF0000" filter="url(#f)"/>'
+      '</svg>',
+      100,
+      100,
+    );
+    // Original rect is x=10..50; +50% of 40 = +20 -> shifted to x=30..70.
+    expect(_pixel(px, 100, 15, 30), 0);
+    expect(_pixel(px, 100, 60, 30), 0xFFFF0000);
+  });
+
+  test('hitTest ignores transparent FastSvgNodeOverride fill', () {
+    final scene = FastSvgDocument.parse(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">'
+      '<rect id="r" width="20" height="20" fill="#FF0000"/>'
+      '</svg>',
+    );
+    expect(scene.hitTest(const Offset2D(10, 10))?.nodeId, 'r');
+    expect(
+      scene.hitTest(
+        const Offset2D(10, 10),
+        context: const FastSvgDrawContext(
+          idOverrides: {'r': FastSvgNodeOverride(fill: Color32(0))},
+        ),
+      ),
+      isNull,
+    );
+  });
+
+  test('root <svg transform> clips content to viewport bounds', () {
+    final scene = FastSvgDocument.parse(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" '
+      'viewBox="0 0 10 10" transform="translate(5,0)">'
+      '<rect x="1" y="1" width="8" height="8" fill="#FF0000"/>'
+      '</svg>',
+    );
+    final backend = SoftwareVectorBackend();
+    final surface = PixelBufferSurface(20, 10);
+    final canvas = backend.openCanvas(surface);
+    try {
+      scene.draw(canvas, viewport: const Rect2D.fromLTWH(0, 0, 10, 10));
+      final px = Uint32List.fromList(surface.buffer.typedList);
+      // Pixel at x=7 is inside viewport; pixel at x=12 is outside viewport and must be clipped.
+      expect(_pixel(px, 20, 7, 5), 0xFFFF0000);
+      expect(_pixel(px, 20, 12, 5), 0);
+    } finally {
+      canvas.dispose();
+      surface.dispose();
+      backend.dispose();
+    }
+  });
+
+  test(
+    'nested data:image/svg+xml enforces DTD blocking and shared node budget',
+    () {
+      expect(
+        () => FastSvgDocument.parse(
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+          '<image width="10" height="10" href="data:image/svg+xml,%3C!DOCTYPE%20foo%3E%3Csvg%2F%3E"/>'
+          '</svg>',
+        ),
+        throwsA(
+          isA<SvgParseException>().having(
+            (e) => e.diagnostic.code,
+            'code',
+            SvgDiagnosticCode.dtdBlocked,
+          ),
+        ),
+      );
+      expect(
+        () => FastSvgDocument.parse(
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+          '<image width="10" height="10" href="data:image/svg+xml,%3Csvg%3E%3Crect%2F%3E%3Crect%2F%3E%3Crect%2F%3E%3C%2Fsvg%3E"/>'
+          '</svg>',
+          options: const SvgCompileOptions(
+            limits: SvgLimits(maxExpandedNodes: 2),
+          ),
+        ),
+        throwsA(
+          isA<SvgParseException>().having(
+            (e) => e.diagnostic.code,
+            'code',
+            SvgDiagnosticCode.resourceLimitExceeded,
+          ),
+        ),
+      );
+    },
+  );
 }
+
+Uint32List _render(String svg, int w, int h) {
+  final doc = FastSvgDocument.parse(svg);
+  final backend = SoftwareVectorBackend();
+  final surface = doc.renderToSurface(backend, w, h);
+  try {
+    return Uint32List.fromList(surface.buffer.typedList);
+  } finally {
+    surface.dispose();
+    backend.dispose();
+  }
+}
+
+int _pixel(Uint32List pixels, int width, int x, int y) => pixels[y * width + x];

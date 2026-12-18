@@ -427,6 +427,15 @@ final class _SvgCompiler {
     }
   }
 
+  static int _countSceneNodes(List<SvgNode> nodes) {
+    var total = 0;
+    for (final n in nodes) {
+      total++;
+      if (n is SvgGroupNode) total += _countSceneNodes(n.children);
+    }
+    return total;
+  }
+
   double _rootFontSize = 16;
   double _vw = 300, _vh = 150;
   double? _length(
@@ -1618,7 +1627,12 @@ final class _SvgCompiler {
       final contentVp = contentUnits == SvgUnits.objectBoundingBox
           ? const _ViewportMetrics(1.0, 1.0)
           : vp;
-      final maskStyle = _resolveStyle(target, const _StyleState(), contentVp);
+      final maskStyle = _resolveStyle(
+        target,
+        const _StyleState(),
+        contentVp,
+        inlineStyle: inline,
+      );
       final kids = <SvgNode>[];
       for (final child in target.children) {
         final compiled = _compileElement(child, maskStyle, contentVp);
@@ -1740,10 +1754,12 @@ final class _SvgCompiler {
           );
 
         case 'feOffset':
-          final dx =
-              _length(child.attributes['dx'], reference: vp.width) ?? 0.0;
-          final dy =
-              _length(child.attributes['dy'], reference: vp.height) ?? 0.0;
+          final refW = primUnits == SvgUnits.objectBoundingBox ? 1.0 : vp.width;
+          final refH = primUnits == SvgUnits.objectBoundingBox
+              ? 1.0
+              : vp.height;
+          final dx = _length(child.attributes['dx'], reference: refW) ?? 0.0;
+          final dy = _length(child.attributes['dy'], reference: refH) ?? 0.0;
           primitives.add(FeOffset(input: in1, dx: dx, dy: dy, result: result));
 
         case 'feFlood':
@@ -1835,10 +1851,12 @@ final class _SvgCompiler {
           }
 
         case 'feDropShadow':
-          final dx =
-              _length(child.attributes['dx'], reference: vp.width) ?? 2.0;
-          final dy =
-              _length(child.attributes['dy'], reference: vp.height) ?? 2.0;
+          final refW = primUnits == SvgUnits.objectBoundingBox ? 1.0 : vp.width;
+          final refH = primUnits == SvgUnits.objectBoundingBox
+              ? 1.0
+              : vp.height;
+          final dx = _length(child.attributes['dx'], reference: refW) ?? 2.0;
+          final dy = _length(child.attributes['dy'], reference: refH) ?? 2.0;
           final nums = child.attributes['stdDeviation'] == null
               ? const <double>[2.0]
               : parseNumberList(child.attributes['stdDeviation']!);
@@ -2281,11 +2299,27 @@ final class _SvgCompiler {
         return null;
       }
       try {
+        final remNodes = options.limits.maxExpandedNodes - _expandedNodes;
+        final remSegments = options.limits.maxSegments - _totalSegments;
+        if (remNodes <= 0 || remSegments <= 0) {
+          throw SvgParseException(
+            SvgDiagnostic(
+              code: SvgDiagnosticCode.resourceLimitExceeded,
+              message:
+                  'Nested SVG <image> exceeds document node/segment budget',
+              line: node.line,
+              column: node.column,
+              elementId: node.id,
+              attribute: 'href',
+              severity: SvgDiagnosticSeverity.error,
+            ),
+          );
+        }
         final childLimits = SvgLimits(
           maxSourceBytes: options.limits.maxSourceBytes,
           maxDepth: options.limits.maxDepth - 1,
-          maxExpandedNodes: options.limits.maxExpandedNodes,
-          maxSegments: options.limits.maxSegments,
+          maxExpandedNodes: remNodes,
+          maxSegments: remSegments,
           maxImageBytes: options.limits.maxImageBytes,
           maxImagePixels: options.limits.maxImagePixels,
           maxImageDimension: options.limits.maxImageDimension,
@@ -2300,6 +2334,39 @@ final class _SvgCompiler {
             systemLanguage: options.systemLanguage,
           ),
         );
+        var nestedSegs = 0;
+        for (final g in embeddedScene.geometries) {
+          nestedSegs += g.verbCount;
+        }
+        _totalSegments += nestedSegs;
+        if (_totalSegments > options.limits.maxSegments) {
+          throw SvgParseException(
+            SvgDiagnostic(
+              code: SvgDiagnosticCode.resourceLimitExceeded,
+              message:
+                  'Path segments ($_totalSegments) exceed limit (${options.limits.maxSegments})',
+              line: node.line,
+              column: node.column,
+              elementId: node.id,
+              severity: SvgDiagnosticSeverity.error,
+            ),
+          );
+        }
+        _countExpandedNode(node, _countSceneNodes(embeddedScene.children));
+      } on SvgStrictException {
+        rethrow;
+      } on SvgParseException catch (e) {
+        if (e.diagnostic.code == SvgDiagnosticCode.dtdBlocked ||
+            e.diagnostic.code == SvgDiagnosticCode.resourceLimitExceeded) {
+          rethrow;
+        }
+        _diag(
+          SvgDiagnosticCode.malformedXml,
+          'Failed to parse embedded SVG <image>: $e',
+          node,
+          attribute: 'href',
+        );
+        return null;
       } catch (e) {
         _diag(
           SvgDiagnosticCode.malformedXml,

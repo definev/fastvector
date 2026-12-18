@@ -561,7 +561,7 @@ final class FastSvgScene {
   bool get _fitsInViewport => _rootFitsInViewport ??= _computeFitsInViewport();
 
   bool _computeFitsInViewport() {
-    if (preserveAspectRatio.slice) return false;
+    if (rootTransform != null || preserveAspectRatio.slice) return false;
     final logical = viewBox ?? Rect2D.fromLTWH(0, 0, width, height);
     if (logical.isEmpty) return false;
     for (final child in children) {
@@ -632,8 +632,10 @@ final class FastSvgScene {
     return false;
   }
 
-  static final _flutterPathsNonZero = Expando<VectorPath>();
-  static final _flutterPathsEvenOdd = Expando<VectorPath>();
+  static final _flutterPathsNonZero =
+      Expando<({Type factoryType, VectorPath path})>();
+  static final _flutterPathsEvenOdd =
+      Expando<({Type factoryType, VectorPath path})>();
   static final _shapeFillPaints = Expando<VectorPaint>();
   static final _shapeStrokePaints = Expando<VectorPaint>();
   static final _shapeFillCurrentColor = Expando<int>();
@@ -860,16 +862,17 @@ final class FastSvgScene {
       case SvgShapeNode():
         final visible = ov?.visible ?? node.visible;
         if (!visible || !node.pointerEnabled) return false;
-        final hasFill =
-            ov?.fill != null ||
-            (node.fill is! SvgNoPaint && node.fillOpacity > 0.0);
+        final hasFill = ov?.fill != null
+            ? (ov!.fill!.argb >>> 24) > 0
+            : (node.fill is! SvgNoPaint && node.fillOpacity > 0.0);
         final effectiveStrokeWidth =
             (ov?.strokeWidth ?? node.strokeWidth) *
             (ov?.strokeWidthScale ?? 1.0) *
             context.strokeWidthScale;
         final hasStroke =
-            (ov?.stroke != null ||
-                (node.stroke is! SvgNoPaint && node.strokeOpacity > 0.0)) &&
+            (ov?.stroke != null
+                ? (ov!.stroke!.argb >>> 24) > 0
+                : (node.stroke is! SvgNoPaint && node.strokeOpacity > 0.0)) &&
             effectiveStrokeWidth > 0.0;
         if (!hasFill && !hasStroke) return false;
 
@@ -1078,11 +1081,15 @@ final class FastSvgScene {
     final cache = fillRule == FillRule2D.evenOdd
         ? _flutterPathsEvenOdd
         : _flutterPathsNonZero;
+    final factoryType = canvas.paths.runtimeType;
     final cached = cache[source];
-    if (cached != null) return cached;
+    if (cached != null && identical(cached.factoryType, factoryType)) {
+      return cached.path;
+    }
     final native = canvas.paths.create()..fillType = fillRule;
     source.appendTo(native);
-    return cache[source] = native;
+    cache[source] = (factoryType: factoryType, path: native);
+    return native;
   }
 
   /// Computes local objectBoundingBox for a group or shape node (cached).
@@ -1491,6 +1498,8 @@ final class _DrawScratch {
       // drawImageRect quad while staying crisp under zoom.
       if (canvas is! SoftwareVectorCanvas &&
           !_hasOverrides &&
+          _contextFill is SvgNoPaint &&
+          _contextStroke is SvgNoPaint &&
           (hasFilter || hasMask) &&
           !identical(node, _skipEffectCacheNode)) {
         final effectBounds = _resolveGpuEffectBounds(node, getBBox);
@@ -3503,7 +3512,7 @@ final class _FlatDrawPlan {
     // Intern identical solid and currentColor paints so repeated shapes share
     // one VectorPaint (and one Flutter ui.Paint) and theme switches mutate only
     // the distinct currentColor paint buckets.
-    final solidFillPool = <int, VectorPaint>{};
+    final solidFillPool = <(int, bool), VectorPaint>{};
     final solidStrokePool = <Object, VectorPaint>{};
     final curColorFillPool = <int, VectorPaint>{};
     final curColorStrokePool = <Object, VectorPaint>{};
@@ -3556,7 +3565,7 @@ final class _FlatDrawPlan {
     }
 
     VectorPaint internSolidFill(int argb, bool aa) {
-      final key = (argb << 1) | (aa ? 1 : 0);
+      final key = (argb, aa);
       return solidFillPool[key] ??= (VectorPaint()
         ..style = VectorStyle.fill
         ..isAntiAlias = aa
@@ -3896,9 +3905,22 @@ final class _FlatDrawPlan {
                           )) {
                         return;
                       }
+                      final unscaledPaint =
+                          (uniformScale != null &&
+                              uniformScale > 0.0 &&
+                              uniformScale != 1.0)
+                          ? internSolidStroke(
+                              paint.color.argb,
+                              paint.isAntiAlias,
+                              paint.strokeWidth / uniformScale,
+                              paint.strokeCap,
+                              paint.strokeJoin,
+                              paint.strokeMiterLimit,
+                            )
+                          : paint;
                       withEmittedScope(
                         nextScopeXf,
-                        () => emitDraw(mergedPath, paint),
+                        () => emitDraw(mergedPath, unscaledPaint),
                       );
                       return;
                     }
@@ -4064,11 +4086,51 @@ final class _FlatDrawPlan {
                               strokeAlreadyScaled: true,
                             )) {
                           localCoalescer.flush();
+                          final fallbackPaint =
+                              (totalScale != null && totalScale != 1.0)
+                              ? switch (sh.stroke) {
+                                  SvgSolidPaint(:final color) =>
+                                    internSolidStroke(
+                                      ((((color.argb >>> 24) * op).round())
+                                                  .clamp(0, 255) <<
+                                              24) |
+                                          (color.argb & 0x00FFFFFF),
+                                      sh.antiAlias,
+                                      sh.strokeWidth,
+                                      sh.strokeCap,
+                                      sh.strokeJoin,
+                                      sh.strokeMiterLimit,
+                                    ),
+                                  SvgCurrentColorPaint(:final localColor)
+                                      when localColor != null =>
+                                    internSolidStroke(
+                                      ((((localColor.argb >>> 24) * op).round())
+                                                  .clamp(0, 255) <<
+                                              24) |
+                                          (localColor.argb & 0x00FFFFFF),
+                                      sh.antiAlias,
+                                      sh.strokeWidth,
+                                      sh.strokeCap,
+                                      sh.strokeJoin,
+                                      sh.strokeMiterLimit,
+                                    ),
+                                  SvgCurrentColorPaint() =>
+                                    internCurrentColorStroke(
+                                      op,
+                                      sh.antiAlias,
+                                      sh.strokeWidth,
+                                      sh.strokeCap,
+                                      sh.strokeJoin,
+                                      sh.strokeMiterLimit,
+                                    ),
+                                  _ => p,
+                                }
+                              : p;
                           withEmittedScope(
                             identical(shXf, Affine2D.identity)
                                 ? nextScopeXf
                                 : nextScopeXf * shXf,
-                            () => emitDraw(path, p!),
+                            () => emitDraw(path, fallbackPaint),
                           );
                         }
                       }

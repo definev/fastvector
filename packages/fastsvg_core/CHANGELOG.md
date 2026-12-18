@@ -2,7 +2,7 @@
 
 ### New APIs
 - **Parsing & compilation (`package:fastsvg_core/fastsvg_core.dart`):** `FastSvgDocument.parse`, `FastSvgDocument.parseBytes`, `FastSvgScene`, `SvgCompileOptions`, `SvgLimits`, `SvgDiagnosticMode` (`tolerant` / `strict`), `SvgDiagnostic`, `SvgParseException`, and `SvgStrictException`.
-- **Network & file loading:** `FastSvgDocument.loadNetwork`, `fetchNetworkBytes`, `clearNetworkDiskCache`, `loadFile`, `readFileBytes`, `statFile`, `FastSvgCancelToken`, `SvgRequestCoalescer`, `FastSvgNetworkException`, `FastSvgNetworkCancelledException`, and `FastSvgFileException` (supporting native `dart:io` and browser `fetch` on Web).
+- **Network & file loading:** `FastSvgDocument.loadNetwork`, `fetchNetworkBytes`, `clearNetworkDiskCache`, `loadFile`, `readFileBytes`, `statFile`, `FastSvgCancelToken`, `SvgRequestCoalescer`, `FastSvgNetworkException`, `FastSvgNetworkCancelledException`, and `FastSvgFileException` (native `dart:io` HTTP + LRU disk cache & file I/O; browser `fetch` on Web).
 - **Headless & canvas rendering:** `FastSvgScene.draw(...)` (portable across CPU `SoftwareVectorBackend` and Flutter `FlutterVectorCanvas`) and `FastSvgScene.renderToSurface(...)` for premultiplied BGRA8888 output.
 - **Zero-reparse runtime styling:** `FastSvgDrawContext` (`currentColor`, `tint`, CSS `var(--token)` `tokens`, `#id` / `.class` `FastSvgNodeOverride`, SF-Symbols-inspired `FastSvgPalette`, and `strokeWidthScale`).
 - **Vector hit-testing:** `FastSvgScene.hitTest(...)` and `FastSvgScene.hitTestAll(...)` returning `FastSvgHitResult` with transform, clip, fill-rule, stroke, and `pointer-events` fidelity.

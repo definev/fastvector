@@ -13,7 +13,7 @@ on [`fastvector`](https://pub.dev/packages/fastvector).
 - **Zero external parser dependencies** — Streaming XML, SVG path (`M/L/H/V/C/S/Q/T/A/Z`), and CSS `<style>` parser in pure Dart.
 - **Compile once into an immutable `FastSvgScene`** — Share one scene across canvases, sizes, themes, and isolates without re-parsing XML.
 - **Portable across CPU SIMD & Flutter GPU** — Renders through `fastvector`'s `VectorCanvas` (C11 NEON/SSE2 native kernels, Wasm SIMD, pure Dart fallback, or Flutter's `FlutterVectorCanvas`).
-- **Hardened network & file loaders** — `FastSvgDocument.loadNetwork` (HTTP/HTTPS-only, cross-origin sensitive header stripping, streaming byte budgets, request coalescing, cancellation tokens, and validate-before-write LRU disk cache) and `FastSvgDocument.loadFile` (pre-read `stat()` check & byte-capped streaming).
+- **Hardened network & file loaders** — `FastSvgDocument.loadNetwork` (HTTP/HTTPS-only, streaming byte budgets, request coalescing, and cancellation tokens on both native `dart:io` and Web `fetch`; cross-origin sensitive header stripping and validate-before-write LRU disk caching apply to native `dart:io`) and `FastSvgDocument.loadFile` (pre-read `stat()` check & byte-capped streaming on `dart:io`).
 - **Zero-reparse runtime styling** — Override `currentColor`, `tint`, CSS custom properties (`var(--token)`), `#id` / `.class` properties (`FastSvgNodeOverride`), SF-Symbols-style `FastSvgPalette`, and `strokeWidthScale` at draw time via `FastSvgDrawContext`.
 - **Curve-accurate vector hit-testing** — `scene.hitTest(point)` / `scene.hitTestAll(point)` honor transforms, clips, fill rules (`nonZero`/`evenOdd`), stroked paths, `pointer-events`, and active overrides.
 - **Secure Static Mode by default** — Rejects DTD/XXE, `<script>`, inline event handlers, and external `<image>` URLs, with configurable `SvgLimits` and `tolerant` / `strict` diagnostics.
@@ -98,14 +98,14 @@ final scene = FastSvgDocument.parseBytes(
 
 - **`SvgDiagnosticMode.tolerant`** *(default)*: compiles supported content and attaches warnings to `scene.diagnostics`.
 - **`SvgDiagnosticMode.strict`**: throws `SvgStrictException` if any diagnostic is emitted.
-- **Fatal errors** (malformed XML, DTD/XXE, exceeded `SvgLimits`) always throw `SvgParseException`.
+- **Fatal errors** (malformed root XML, DTD/XXE, or exceeded document `SvgLimits` such as `maxSourceBytes`, `maxDepth`, `maxExpandedNodes`, `maxSegments`) throw `SvgParseException`. Embedded `<image>` payload limits (`maxImageBytes`) or malformed embedded `<image>` data URIs drop the image with an error diagnostic in `tolerant` mode (and throw `SvgStrictException` in `strict` mode).
 
 ---
 
 ## Supported SVG Scope
 
 - **Geometry & structure:** all path commands, `rect` (`rx ≠ ry`), `circle`, `ellipse`, `line`, `polygon`, `polyline`, `transform`, `transform-origin`, `transform-box`, nested `<svg>`, `viewBox`, `preserveAspectRatio`, `<defs>`, `<g>`, `<symbol>`, `<use>`, multi-child `<clipPath>`, `<switch>` (`systemLanguage`), `<title>`/`<desc>`.
-- **Paint, effects & media:** fills, strokes, caps/joins/miter, `stroke-dasharray`/`dashoffset` (including zero-length dots and `pathLength`), linear & radial gradients (`gradientTransform`, `objectBoundingBox`, `spreadMethod`), `<mask>` (BT.709 luminance & alpha), Filter DAG (`feGaussianBlur`, `feDropShadow`, `feOffset`, `feFlood`, `feComposite`, `feMerge`, `feColorMatrix`, `feBlend`), `mix-blend-mode`/`isolation`, `<marker>` (`context-fill`/`context-stroke`), `vector-effect="non-scaling-stroke"`, `paint-order`, `<image>` (data URI PNG/JPEG/GIF/BMP + nested `data:image/svg+xml`), and `<pattern>` (including `patternTransform` and Figma image fills).
+- **Paint, effects & media:** fills, strokes, caps/joins/miter, `stroke-dasharray`/`dashoffset` (including zero-length dots and `pathLength`), linear & radial gradients (`gradientTransform`, `objectBoundingBox`, `spreadMethod`), `<mask>` (BT.709 luminance & alpha), Filter DAG (`feGaussianBlur`, `feDropShadow`, `feOffset`, `feFlood`, `feComposite`, `feMerge`, `feColorMatrix`, `feBlend`), `mix-blend-mode`/`isolation`, `<marker>` (`context-fill`/`context-stroke`), `vector-effect="non-scaling-stroke"`, `paint-order`, `<image>` (data URI PNG/JPEG/GIF/BMP via native decoder on `dart:io` or caller/Flutter `VectorImageDecoder` on Web + nested `data:image/svg+xml`), and `<pattern>` (including `patternTransform` and Figma image fills).
 - **CSS & runtime styling:** `<style>` cascade (`.class`, `#id`, tag, combinators, attribute selectors, `:first-child`/`:last-child`/`:nth-child`/`:not`, `:root`, `!important`) and `var(--token, fallback)`.
 - **Current limitations:** `<text>` / `<tspan>` / `<textPath>`, SMIL animations, `<script>`, and `<foreignObject>` are not supported in `0.1.0`.
 
