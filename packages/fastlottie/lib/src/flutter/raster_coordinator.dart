@@ -25,6 +25,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
 
   final _highPriorityQueue = LinkedHashSet<_RasterEntry>.identity();
   final _lowPriorityQueue = LinkedHashSet<_RasterEntry>.identity();
+  final _evictedPending = LinkedHashSet<_RasterEntry>.identity();
   final _activeDiskKeyRefs = <String, int>{};
   final _activeDiskKeys = <String>{};
   final _activeWorkerShards = <int, int>{};
@@ -158,6 +159,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
     }
     _highPriorityQueue.clear();
     _lowPriorityQueue.clear();
+    _evictedPending.clear();
     if (notifyInFlight) {
       for (final entry in _inFlightShards.keys) {
         if (!entry.retired &&
@@ -194,6 +196,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
   }
 
   void onEntryReleased(_RasterEntry entry) {
+    _evictedPending.remove(entry);
     _forgetDuplicate(entry);
     if (entry.inFlightStripStart >= 0) {
       workerPool.cancelInFlight(entry);
@@ -886,6 +889,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
     int stripCount, {
     required bool highPriority,
   }) {
+    _evictedPending.remove(entry);
     if (entry.inFlightStripStart == stripStart &&
         entry.inFlightStripCount >= stripCount) {
       entry.pendingStripStart = -1;
@@ -930,11 +934,18 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
           final victim = victimQueue.first;
           onEntryReleased(victim);
           if (!victim.retired && victim.users.isNotEmpty) {
-            scheduleMicrotask(() {
-              if (!_disposed && !victim.retired && victim.users.isNotEmpty) {
-                _notifyUsers(victim);
+            if (victim.users.length == 1) {
+              victim.users.first._completePrewarmWaiters();
+            } else {
+              for (final user in victim.users.toList(growable: false)) {
+                user._completePrewarmWaiters();
               }
-            });
+            }
+            if (victim.rendering == null &&
+                victim.rasterError == null &&
+                victim.desiredFrameIndex >= 0) {
+              _evictedPending.add(victim);
+            }
           }
         }
         entry.queuedForRaster = true;
@@ -1522,7 +1533,9 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
   void _pumpPending() {
     if (_disposed ||
         !cache._enabled ||
-        (_highPriorityQueue.isEmpty && _lowPriorityQueue.isEmpty) ||
+        (_highPriorityQueue.isEmpty &&
+            _lowPriorityQueue.isEmpty &&
+            _evictedPending.isEmpty) ||
         _activeJobs >= _maximumInFlight) {
       return;
     }
@@ -1531,12 +1544,26 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
     scheduleMicrotask(() {
       _pumpScheduled = false;
       if (_disposed || !cache._enabled) return;
-      while ((_highPriorityQueue.isNotEmpty || _lowPriorityQueue.isNotEmpty) &&
+      while ((_highPriorityQueue.isNotEmpty ||
+              _lowPriorityQueue.isNotEmpty ||
+              _evictedPending.isNotEmpty) &&
           _activeJobs < _maximumInFlight) {
         final high = _firstDispatchable(_highPriorityQueue);
-        final queue = high != null ? _highPriorityQueue : _lowPriorityQueue;
-        final entry = high ?? _firstDispatchable(_lowPriorityQueue);
-        if (entry == null) break;
+        final low = high == null ? _firstDispatchable(_lowPriorityQueue) : null;
+        final _RasterEntry? entry;
+        final Set<_RasterEntry> queue;
+        if (high != null) {
+          entry = high;
+          queue = _highPriorityQueue;
+        } else if (low != null) {
+          entry = low;
+          queue = _lowPriorityQueue;
+        } else {
+          final evicted = _firstDispatchable(_evictedPending);
+          if (evicted == null) break;
+          entry = evicted;
+          queue = _evictedPending;
+        }
         queue.remove(entry);
         entry.queuedForRaster = false;
         entry.queuedHighPriority = false;

@@ -803,7 +803,28 @@ class FastLottieRasterCache {
       _coordinator.disposeEntrySurface(entry, immediate: true);
       _coordinator.onEntryDemoted(entry);
       if (entry.users.isNotEmpty) {
-        _coordinator._notifyUsers(entry);
+        var deferred = false;
+        try {
+          if (SchedulerBinding.instance.schedulerPhase ==
+              SchedulerPhase.persistentCallbacks) {
+            SchedulerBinding.instance.addPostFrameCallback((_) {
+              if (!_disposed && !entry.retired && entry.users.isNotEmpty) {
+                _coordinator._notifyUsers(entry);
+              }
+            });
+            SchedulerBinding.instance.ensureVisualUpdate();
+            deferred = true;
+          }
+        } on FlutterError {
+          // Binding not initialized; fall through to microtask.
+        }
+        if (!deferred) {
+          scheduleMicrotask(() {
+            if (!_disposed && !entry.retired && entry.users.isNotEmpty) {
+              _coordinator._notifyUsers(entry);
+            }
+          });
+        }
       }
       return;
     }

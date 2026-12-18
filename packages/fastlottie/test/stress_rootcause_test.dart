@@ -435,4 +435,51 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets(
+    'queue-overflow eviction does not trigger a microtask repaint storm on evicted entries',
+    (tester) async {
+      final cache = FastLottieRasterCache(
+        maximumBytes: 16 * 1024 * 1024,
+        maximumInFlight: 1,
+        maximumPendingFrames: 1,
+        framesPerStrip: 1,
+        workerCount: 1,
+        allowUiVectorFallback: false,
+      );
+      final players = [
+        for (var i = 1; i <= 3; i++)
+          FastLottiePlayer(
+            _coloredIcon(i, frames: 12),
+            mode: FastLottieRenderMode.raster(cache: cache),
+          ),
+      ];
+      final notifications = List<int>.filled(players.length, 0);
+      for (var i = 0; i < players.length; i++) {
+        players[i].addListener(() => notifications[i]++);
+      }
+      addTearDown(() {
+        for (final player in players) {
+          player.dispose();
+        }
+        cache.dispose();
+      });
+
+      // Player 0 occupies the in-flight slot; player 1 occupies the 1 pending
+      // slot; player 2 evicts player 1 from the queue.
+      _record(players[0], 0, size: 48);
+      _record(players[1], 0, size: 48);
+      _record(players[2], 0, size: 48);
+
+      // Pump microtasks without draining workers: evicted player 1 must NOT be
+      // notified to repaint immediately in a microtask loop.
+      await tester.pump();
+      expect(notifications[1], 0);
+
+      await _drain(tester, cache);
+      expect(cache.lastError, isNull);
+      // Evicted player 1 must still be re-dispatched and rendered after drain.
+      expect(notifications[1], greaterThan(0));
+    },
+  );
 }
