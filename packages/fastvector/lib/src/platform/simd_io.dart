@@ -332,7 +332,16 @@ final _blurOutRect = calloc<ffi.Int32>(4);
   int rootWidth,
   int rootHeight,
 ) {
-  if (!isSimdSupported || pixels.ptr == null || width <= 0 || height <= 0) {
+  if (!isSimdSupported ||
+      pixels.ptr == null ||
+      width <= 0 ||
+      height <= 0 ||
+      stride < width ||
+      !sigmaX.isFinite ||
+      !sigmaY.isFinite ||
+      sigmaX < 0.0 ||
+      sigmaY < 0.0 ||
+      (height - 1) * stride + width > pixels.typedList.length) {
     return null;
   }
   final status = _blurSurface(
@@ -3385,7 +3394,22 @@ bool nativeImageSpans(
   int filterMode,
   int opacity,
 ) {
-  if (!isSimdSupported || count <= 0) return false;
+  if (!isSimdSupported ||
+      count <= 0 ||
+      stride <= 0 ||
+      srcW <= 0 ||
+      srcH <= 0 ||
+      srcStride < srcW ||
+      count * 2 > spans.typedList.length ||
+      (srcH - 1) * srcStride + srcW > src.typedList.length ||
+      !ia.isFinite ||
+      !ib.isFinite ||
+      !ic.isFinite ||
+      !id.isFinite ||
+      !itx.isFinite ||
+      !ity.isFinite) {
+    return false;
+  }
   final d = dst.ptr;
   final s = spans.ptr;
   final p = src.ptr;

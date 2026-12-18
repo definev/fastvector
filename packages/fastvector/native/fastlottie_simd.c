@@ -2855,7 +2855,15 @@ static int fl_blur_ensure_tls(size_t need_px, size_t need_acc_u32) {
 }
 
 static inline void fl_svg_box_params(double sigma, int32_t lo[3], int32_t hi[3], int32_t w[3]) {
-    int32_t d = (int32_t)floor(sigma * 1.8799712059732503 + 0.5);
+    if (!isfinite(sigma) || sigma <= 0.0) {
+        lo[0] = lo[1] = lo[2] = 0;
+        hi[0] = hi[1] = hi[2] = 0;
+        w[0] = w[1] = w[2] = 1;
+        return;
+    }
+    double scaled = sigma * 1.8799712059732503 + 0.5;
+    if (scaled > 16384.0) scaled = 16384.0;
+    int32_t d = (int32_t)floor(scaled);
     if (d <= 1) {
         lo[0] = lo[1] = lo[2] = 0;
         hi[0] = hi[1] = hi[2] = 0;
@@ -3219,6 +3227,12 @@ FL_EXPORT int32_t fastlottie_blur_surface(
         }
     }
     if (right == 0) return 0;
+
+    if (!isfinite(sigma_x) || !isfinite(sigma_y) || sigma_x < 0.0 || sigma_y < 0.0) {
+        return -1;
+    }
+    if (sigma_x > (double)root_width) sigma_x = (double)root_width;
+    if (sigma_y > (double)root_height) sigma_y = (double)root_height;
 
     double sx_r = sigma_x * 3.0;
     if (sx_r < 0.0) sx_r = 0.0;

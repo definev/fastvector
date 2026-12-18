@@ -349,4 +349,52 @@ void main() {
     expect(pixels[0], 0xFFE53935);
     cache.clear();
   });
+
+  test(
+    'FlutterVectorImageCache.prepareGpu rejects on clear instead of hanging',
+    () async {
+      final img = _makeTestPattern(size: 4);
+      final cache = FlutterVectorImageCache();
+      final future = cache.prepareGpu(img);
+      cache.clear();
+      await expectLater(future, throwsStateError);
+    },
+  );
+
+  test('FlutterVectorCanvas.renderOffscreenImage skips cache when image is pending', () async {
+    final img = _makeTestPattern(size: 4);
+    final cache = FlutterVectorImageCache();
+    const key = 'pending-offscreen-test';
+
+    final recorder = ui.PictureRecorder();
+    final canvas = FlutterVectorCanvas(ui.Canvas(recorder), imageCache: cache);
+    canvas.renderOffscreenImage(
+      4,
+      4,
+      (c) => c.drawImage(img, Offset2D.zero, VectorPaint()),
+      cacheKey: key,
+    );
+    expect(canvas.hadPendingImage, isTrue);
+    expect(cache.lookupByKey(key), isNull);
+    canvas.dispose();
+    recorder.endRecording().dispose();
+
+    await cache.prepareGpu(img);
+    final recorder2 = ui.PictureRecorder();
+    final canvas2 = FlutterVectorCanvas(
+      ui.Canvas(recorder2),
+      imageCache: cache,
+    );
+    canvas2.renderOffscreenImage(
+      4,
+      4,
+      (c) => c.drawImage(img, Offset2D.zero, VectorPaint()),
+      cacheKey: key,
+    );
+    expect(canvas2.hadPendingImage, isFalse);
+    expect(cache.lookupByKey(key), isNotNull);
+    canvas2.dispose();
+    recorder2.endRecording().dispose();
+    cache.clear();
+  });
 }

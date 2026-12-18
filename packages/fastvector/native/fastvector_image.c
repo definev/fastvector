@@ -21,6 +21,7 @@
 // Restricted to memory-only PNG, JPEG, BMP, GIF decoding with pre-decode
 // dimension/pixel budget validation.
 #define STBI_NO_STDIO
+#define STBI_NO_FAILURE_STRINGS
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
 #define STBI_ONLY_BMP
@@ -102,6 +103,38 @@ static inline int32_t fv_tile_index(int32_t i, int32_t size, int32_t mode) {
   }
 }
 
+static inline int fv_normalize_coord(
+    double coord,
+    int32_t size,
+    int32_t mode,
+    int32_t* out_floor,
+    double* out_frac) {
+  if (!isfinite(coord)) return 0;
+  double reduced = coord;
+  if (mode == 1) {
+    // repeat: reduce into [0, size) before int32 conversion.
+    double period = (double)size;
+    reduced = fmod(coord, period);
+    if (reduced < 0.0) reduced += period;
+  } else if (mode == 2) {
+    // mirror: reduce into [0, 2*size) before int32 conversion.
+    double period = (double)size * 2.0;
+    reduced = fmod(coord, period);
+    if (reduced < 0.0) reduced += period;
+  } else {
+    // clamp (0) or decal (3): clamp outside [-2, size + 1] to avoid int32 UB
+    // while preserving exact bilinear edge behavior at -1..size.
+    double lo = -2.0;
+    double hi = (double)size + 1.0;
+    if (reduced < lo) reduced = lo;
+    if (reduced > hi) reduced = hi;
+  }
+  double fl = floor(reduced);
+  *out_floor = (int32_t)fl;
+  if (out_frac) *out_frac = reduced - fl;
+  return 1;
+}
+
 static inline uint32_t fv_sample_bilinear(
     const uint32_t* src,
     int32_t w,
@@ -111,12 +144,16 @@ static inline uint32_t fv_sample_bilinear(
     double v,
     int32_t tile_x,
     int32_t tile_y) {
-  double fu = u - 0.5;
-  double fv = v - 0.5;
-  int32_t x0 = (int32_t)floor(fu);
-  int32_t y0 = (int32_t)floor(fv);
-  uint32_t fx = (uint32_t)llround((fu - (double)x0) * 256.0);
-  uint32_t fy = (uint32_t)llround((fv - (double)y0) * 256.0);
+  int32_t x0 = 0;
+  int32_t y0 = 0;
+  double fdx = 0.0;
+  double fdy = 0.0;
+  if (!fv_normalize_coord(u - 0.5, w, tile_x, &x0, &fdx) ||
+      !fv_normalize_coord(v - 0.5, h, tile_y, &y0, &fdy)) {
+    return 0u;
+  }
+  uint32_t fx = (uint32_t)llround(fdx * 256.0);
+  uint32_t fy = (uint32_t)llround(fdy * 256.0);
   if (fx > 256u) fx = 256u;
   if (fy > 256u) fy = 256u;
 
@@ -144,9 +181,15 @@ static inline uint32_t fv_sample_nearest(
     double v,
     int32_t tile_x,
     int32_t tile_y) {
-  int32_t ix = fv_tile_index((int32_t)floor(u), w, tile_x);
+  int32_t x0 = 0;
+  int32_t y0 = 0;
+  if (!fv_normalize_coord(u, w, tile_x, &x0, NULL) ||
+      !fv_normalize_coord(v, h, tile_y, &y0, NULL)) {
+    return 0u;
+  }
+  int32_t ix = fv_tile_index(x0, w, tile_x);
   if (ix < 0) return 0u;
-  int32_t iy = fv_tile_index((int32_t)floor(v), h, tile_y);
+  int32_t iy = fv_tile_index(y0, h, tile_y);
   if (iy < 0) return 0u;
   return src[(size_t)iy * (size_t)stride + (size_t)ix];
 }
@@ -174,7 +217,8 @@ FL_EXPORT void fastvector_image_spans_v2(
     int32_t filter_mode,
     uint32_t opacity_255) {
   if (!dst || !spans || !src || span_count <= 0 || src_w <= 0 || src_h <= 0 ||
-      dst_stride <= 0 || dst_len <= 0 || opacity_255 == 0u) {
+      src_stride < src_w || dst_stride <= 0 || dst_len <= 0 ||
+      opacity_255 == 0u) {
     return;
   }
 

@@ -425,5 +425,48 @@ void main() {
       ); // (12%4=0, 4%4=0) -> repeated red tile!
       rec.dispose();
     });
+
+    test('extreme image shader scale does not overflow native sampling', () {
+      final img = _makeQuadrantImage(size: 4);
+      final px = _render(16, 16, (c) {
+        c.drawRect(
+          const Rect2D.fromLTWH(0, 0, 16, 16),
+          VectorPaint()
+            ..shader = VectorImageShader(
+              img,
+              tileX: TileMode2D.repeat,
+              tileY: TileMode2D.mirror,
+              transform: const Affine2D(1e-12, 0, 0, 1e-12, 0, 0),
+            ),
+        );
+      }, preferNative: true);
+      expect(px.length, 256);
+    });
+
+    test('renderOffscreenImage unwinds stack and clips cleanly on throw', () {
+      final backend = SoftwareVectorBackend();
+      final surface = PixelBufferSurface(16, 16);
+      final canvas = backend.openCanvas(surface);
+      try {
+        expect(
+          () => canvas.renderOffscreenImage(8, 8, (c) {
+            c.saveLayer(const Rect2D.fromLTWH(0, 0, 8, 8), VectorPaint());
+            c.clipRect(const Rect2D.fromLTWH(1, 1, 4, 4));
+            throw StateError('boom');
+          }),
+          throwsStateError,
+        );
+        // Outer canvas must still draw cleanly after inner throw.
+        canvas.drawRect(
+          const Rect2D.fromLTWH(0, 0, 16, 16),
+          VectorPaint()..color = const Color32(0xFF00FF00),
+        );
+        expect(surface.buffer.typedList[0], 0xFF00FF00);
+      } finally {
+        canvas.dispose();
+        surface.dispose();
+        backend.dispose();
+      }
+    });
   });
 }

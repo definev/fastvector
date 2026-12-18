@@ -6,10 +6,10 @@
 ### New APIs
 - **Images & pattern shaders:** `VectorImage`, `PixelVectorImage` (premultiplied BGRA8888 with lazy mipmaps), `VectorImageShader` (`clamp`/`repeat`/`mirror`/`decal`, `FilterQuality2D`, `Affine2D`), `VectorCanvas.drawImageRect`, `VectorCanvas.renderOffscreenImage`, and native image decoding (`stb_image.h` + `fastvector_image.c`).
 - **Packed SoA `DartVectorPath`:** Rebuilt path storage on `TypedData` with `quadraticTo`, `arcToSvg`, analytic `getBounds()`, `contains(Offset2D)`, and `VectorPathMetric.getTangentForOffset()`.
-- **Gradients, masks & compositing:** Added `VectorGradient.transform` and `focalRadius`, `MatteMode2D.svgLuminance` / `invertedSvgLuminance` (BT.709), full Porter-Duff `BlendMode2D` modes, `drawRRect` (`rx ≠ ry`), SVG zero-length dot dashing, and `non-scaling-stroke` support.
+- **Gradients, masks & compositing:** Added `VectorGradient.transform` and `focalRadius`, `MatteMode2D.svgLuminance` / `invertedSvgLuminance` (BT.709), full Porter-Duff `BlendMode2D` modes, `drawRoundedRect(..., {double? radiusY})` (`rx ≠ ry`), and SVG zero-length dot dashing.
 
 ### Improvements
-- Added C11 SIMD `fastvector_image_spans_v2`, NEON 4-pixel exact Gaussian blur, `nativeBlendSubrectAlpha`, and exact sweep-line `winding_rasterizer` fallback when polygon boolean normalization exceeds split/coordinate budgets.
+- Added native C11 `fastvector_image_spans_v2` (with ARM NEON RGBA→BGRA swizzling in `fastvector_decode_image`), NEON 4-pixel exact Gaussian blur, `nativeBlendSubrectAlpha`, and exact sweep-line `winding_rasterizer` fallback when polygon boolean normalization exceeds split/coordinate budgets.
 - Fixed steep/discontinuous gradient stops on wide spans and enabled native stroke expansion by default in `SoftwareVectorBackend`.
 
 ## 0.1.0

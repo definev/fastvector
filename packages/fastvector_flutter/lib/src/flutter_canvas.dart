@@ -45,6 +45,16 @@ final class FlutterVectorCanvas
   /// GPU upload before it can be painted (so callers can schedule a repaint).
   final void Function(VectorImage image)? onImagePending;
   Float64List? _matrix;
+  bool _hadPendingImage = false;
+
+  /// Whether any draw call on this canvas missed the GPU image cache and
+  /// triggered an asynchronous upload (useful to avoid caching incomplete
+  /// recorded `ui.Picture`s or offscreen textures).
+  bool get hadPendingImage => _hadPendingImage;
+
+  void _markPendingImage() {
+    _hadPendingImage = true;
+  }
 
   @override
   VectorPathFactory get paths => const _FlutterPaths();
@@ -67,7 +77,7 @@ final class FlutterVectorCanvas
   @override
   void saveLayer(Rect2D? bounds, VectorPaint paint) => canvas.saveLayer(
     bounds == null ? null : _rect(bounds),
-    _paint(paint, imageCache, onImagePending),
+    _paint(paint, imageCache, onImagePending, _markPendingImage),
   );
 
   @override
@@ -90,8 +100,10 @@ final class FlutterVectorCanvas
   }
 
   @override
-  void drawRect(Rect2D rect, VectorPaint paint) =>
-      canvas.drawRect(_rect(rect), _paint(paint, imageCache, onImagePending));
+  void drawRect(Rect2D rect, VectorPaint paint) => canvas.drawRect(
+    _rect(rect),
+    _paint(paint, imageCache, onImagePending, _markPendingImage),
+  );
 
   @override
   void drawRoundedRect(
@@ -106,7 +118,7 @@ final class FlutterVectorCanvas
           ? ui.Radius.circular(radius)
           : ui.Radius.elliptical(radius, radiusY),
     ),
-    _paint(paint, imageCache, onImagePending),
+    _paint(paint, imageCache, onImagePending, _markPendingImage),
   );
 
   @override
@@ -114,12 +126,14 @@ final class FlutterVectorCanvas
       canvas.drawCircle(
         _offset(center),
         radius,
-        _paint(paint, imageCache, onImagePending),
+        _paint(paint, imageCache, onImagePending, _markPendingImage),
       );
 
   @override
-  void drawBezierPath(VectorPath path, VectorPaint paint) =>
-      canvas.drawPath(_path(path), _paint(paint, imageCache, onImagePending));
+  void drawBezierPath(VectorPath path, VectorPaint paint) => canvas.drawPath(
+    _path(path),
+    _paint(paint, imageCache, onImagePending, _markPendingImage),
+  );
 
   @override
   void drawImageRect(
@@ -131,13 +145,18 @@ final class FlutterVectorCanvas
     if (src.isEmpty || dst.isEmpty || image.width <= 0 || image.height <= 0) {
       return;
     }
-    final uiImage = _resolveUiImage(image, imageCache, onImagePending);
+    final uiImage = _resolveUiImage(
+      image,
+      imageCache,
+      onImagePending,
+      _markPendingImage,
+    );
     if (uiImage == null) return;
     canvas.drawImageRect(
       uiImage,
       _rect(src),
       _rect(dst),
-      _paint(paint, imageCache, onImagePending),
+      _paint(paint, imageCache, onImagePending, _markPendingImage),
     );
   }
 
@@ -170,7 +189,9 @@ final class FlutterVectorCanvas
     try {
       final uiImage = picture.toImageSync(width, height);
       final vecImg = FlutterVectorImage(uiImage);
-      if (cacheKey != null) {
+      if (offCanvas.hadPendingImage) {
+        _hadPendingImage = true;
+      } else if (cacheKey != null) {
         return effectiveCache.putByKey(cacheKey, vecImg).vectorImage;
       }
       try {
@@ -204,7 +225,7 @@ final class FlutterVectorCanvas
         up = lastUi!;
       } else {
         lastVp = vp;
-        up = lastUi = _paint(vp, imageCache, onImagePending);
+        up = lastUi = _paint(vp, imageCache, onImagePending, _markPendingImage);
       }
       c.drawPath((paths[i] as _FlutterPath).path, up);
     }
@@ -255,7 +276,10 @@ final class FlutterVectorCanvas
       }
       if (path.contourClosed[contour] != 0) target.close();
     }
-    canvas.drawPath(target, _paint(paint, imageCache, onImagePending));
+    canvas.drawPath(
+      target,
+      _paint(paint, imageCache, onImagePending, _markPendingImage),
+    );
   }
 }
 
@@ -450,6 +474,7 @@ ui.Image? _resolveUiImage(
   VectorImage image,
   FlutterVectorImageCache? cache,
   void Function(VectorImage image)? onImagePending,
+  void Function()? onCacheMiss,
 ) {
   if (image is FlutterVectorImage) {
     return image.isDisposed ? null : image.image;
@@ -458,6 +483,7 @@ ui.Image? _resolveUiImage(
     final effectiveCache = cache ?? FlutterVectorImageCache.instance;
     final hit = effectiveCache.lookupGpu(image);
     if (hit != null) return hit.image;
+    onCacheMiss?.call();
     effectiveCache.obtainGpu(
       image,
       onReady: (_) => onImagePending?.call(image),
@@ -478,6 +504,7 @@ ui.Image? _resolveUiImage(
     final effectiveCache = cache ?? FlutterVectorImageCache.instance;
     final hit = effectiveCache.lookupGpu(wrapped);
     if (hit != null) return hit.image;
+    onCacheMiss?.call();
     effectiveCache.obtainGpu(
       wrapped,
       onReady: (_) => onImagePending?.call(image),
@@ -490,13 +517,19 @@ ui.Image? _resolveUiImage(
 ui.Paint _paint(
   VectorPaint source,
   FlutterVectorImageCache? imageCache,
-  void Function(VectorImage image)? onImagePending,
-) {
+  void Function(VectorImage image)? onImagePending, [
+  void Function()? onCacheMiss,
+]) {
   final raw = source.backendCache;
   final _FlutterPaint cached;
   final sourceShader = source.shader;
   final resolvedShaderImage = sourceShader is VectorImageShader
-      ? _resolveUiImage(sourceShader.image, imageCache, onImagePending)
+      ? _resolveUiImage(
+          sourceShader.image,
+          imageCache,
+          onImagePending,
+          onCacheMiss,
+        )
       : null;
 
   if (raw is _FlutterPaint) {

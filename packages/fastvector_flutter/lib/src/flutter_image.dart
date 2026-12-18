@@ -97,12 +97,25 @@ final class FlutterPlatformImageDecoder implements VectorImageDecoder {
 
         final targetW = options.targetWidth;
         final targetH = options.targetHeight;
-        final effW = targetW != null && targetW > 0
-            ? (targetW < rawW ? targetW : rawW)
-            : rawW;
-        final effH = targetH != null && targetH > 0
-            ? (targetH < rawH ? targetH : rawH)
-            : rawH;
+        final hasTargetW = targetW != null && targetW > 0;
+        final hasTargetH = targetH != null && targetH > 0;
+        final int effW;
+        final int effH;
+        if (hasTargetW && hasTargetH) {
+          effW = targetW;
+          effH = targetH;
+        } else if (hasTargetW) {
+          effW = targetW;
+          final scaledH = (rawH * targetW / rawW).round();
+          effH = scaledH < 1 ? 1 : scaledH;
+        } else if (hasTargetH) {
+          effH = targetH;
+          final scaledW = (rawW * targetH / rawH).round();
+          effW = scaledW < 1 ? 1 : scaledW;
+        } else {
+          effW = rawW;
+          effH = rawH;
+        }
 
         if (effW > options.maxDimension ||
             effH > options.maxDimension ||
@@ -111,8 +124,8 @@ final class FlutterPlatformImageDecoder implements VectorImageDecoder {
         }
 
         final codec = await descriptor.instantiateCodec(
-          targetWidth: targetW,
-          targetHeight: targetH,
+          targetWidth: hasTargetW ? targetW : null,
+          targetHeight: hasTargetH ? targetH : null,
         );
         try {
           final frame = await codec.getNextFrame();

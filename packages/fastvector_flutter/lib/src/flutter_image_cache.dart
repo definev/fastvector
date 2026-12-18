@@ -92,8 +92,7 @@ final class FlutterVectorImageCache {
 
   // GPU textures keyed by either `int` (PixelVectorImage.imageId) or `_EncodedKey`.
   final _gpuEntries = <Object, FlutterVectorImageHandle>{};
-  final _pendingUploads =
-      <int, List<void Function(FlutterVectorImageHandle)>>{};
+  final _pendingUploads = <int, List<_UploadWaiter>>{};
   final _pendingGpuDecodes = <_EncodedKey, Future<FlutterVectorImageHandle?>>{};
   int _currentGpuBytes = 0;
 
@@ -101,6 +100,7 @@ final class FlutterVectorImageCache {
   final _pixelEntries = <_EncodedKey, PixelVectorImage>{};
   final _pendingPixelDecodes = <_EncodedKey, Future<PixelVectorImage?>>{};
   int _currentPixelBytes = 0;
+  int _epoch = 0;
 
   int get currentGpuBytes => _currentGpuBytes;
   int get currentPixelBytes => _currentPixelBytes;
@@ -148,23 +148,31 @@ final class FlutterVectorImageCache {
   }
 
   /// Returns a cached GPU handle synchronously if present, or triggers an
-  /// asynchronous upload and invokes [onReady] when the texture is ready.
+  /// asynchronous upload and invokes [onReady] when the texture is ready (or
+  /// [onError] if upload fails or the cache is cleared while in-flight).
   FlutterVectorImageHandle? obtainGpu(
     PixelVectorImage image, {
     required void Function(FlutterVectorImageHandle handle) onReady,
+    void Function(Object error, StackTrace stack)? onError,
   }) {
     final hit = lookupGpu(image);
     if (hit != null) return hit;
 
     final key = image.imageId;
+    final waiter = _UploadWaiter(onReady, onError);
     final waiters = _pendingUploads[key];
     if (waiters != null) {
-      waiters.add(onReady);
+      waiters.add(waiter);
       return null;
     }
-    _pendingUploads[key] = <void Function(FlutterVectorImageHandle)>[onReady];
+    final epoch = _epoch;
+    _pendingUploads[key] = <_UploadWaiter>[waiter];
     FlutterPixelBridge.fromPixelVectorImage(image).then(
       (uiImage) {
+        if (epoch != _epoch) {
+          uiImage.dispose();
+          return;
+        }
         final listeners = _pendingUploads.remove(key);
         if (listeners == null) {
           uiImage.dispose();
@@ -179,12 +187,17 @@ final class FlutterVectorImageCache {
           byteSize: image.byteSize,
         );
         _insertGpu(key, handle);
-        for (final cb in listeners) {
-          cb(handle);
+        for (final w in listeners) {
+          w.onReady(handle);
         }
       },
-      onError: (_) {
-        _pendingUploads.remove(key);
+      onError: (Object error, StackTrace stack) {
+        if (epoch != _epoch) return;
+        final listeners = _pendingUploads.remove(key);
+        if (listeners == null) return;
+        for (final w in listeners) {
+          w.onError?.call(error, stack);
+        }
       },
     );
     return null;
@@ -199,6 +212,9 @@ final class FlutterVectorImageCache {
       image,
       onReady: (handle) {
         if (!completer.isCompleted) completer.complete(handle);
+      },
+      onError: (error, stack) {
+        if (!completer.isCompleted) completer.completeError(error, stack);
       },
     );
     if (syncHit != null && !completer.isCompleted) {
@@ -218,6 +234,8 @@ final class FlutterVectorImageCache {
       bytes,
       options.targetWidth,
       options.targetHeight,
+      options.maxDimension,
+      options.maxPixels,
     );
     final hit = _gpuEntries[key];
     if (hit != null && !hit.isDisposed) {
@@ -230,7 +248,12 @@ final class FlutterVectorImageCache {
     final inflight = _pendingGpuDecodes[key];
     if (inflight != null) return inflight;
 
+    final epoch = _epoch;
     final future = _decoder.decode(bytes, options: options).then((decoded) {
+      if (epoch != _epoch) {
+        decoded?.dispose();
+        return null;
+      }
       _pendingGpuDecodes.remove(key);
       if (decoded == null) return null;
       final handle = FlutterVectorImageHandle._(
@@ -255,6 +278,8 @@ final class FlutterVectorImageCache {
       bytes,
       options.targetWidth,
       options.targetHeight,
+      options.maxDimension,
+      options.maxPixels,
     );
     final hit = _pixelEntries[key];
     if (hit != null) {
@@ -267,7 +292,9 @@ final class FlutterVectorImageCache {
     final inflight = _pendingPixelDecodes[key];
     if (inflight != null) return inflight;
 
+    final epoch = _epoch;
     final future = _decoder.decodeToPixels(bytes, options: options).then((px) {
+      if (epoch != _epoch) return null;
       _pendingPixelDecodes.remove(key);
       if (px == null) return null;
       _insertPixel(key, px);
@@ -339,11 +366,21 @@ final class FlutterVectorImageCache {
 
   /// Evicts all cached GPU textures and CPU pixel buffers.
   void clear() {
+    _epoch++;
     for (final handle in _gpuEntries.values) {
       handle._markEvicted();
     }
     _gpuEntries.clear();
-    _pendingUploads.clear();
+    if (_pendingUploads.isNotEmpty) {
+      final cancelled = _pendingUploads.values.toList(growable: false);
+      _pendingUploads.clear();
+      final err = StateError('FlutterVectorImageCache cleared');
+      for (final waiters in cancelled) {
+        for (final w in waiters) {
+          w.onError?.call(err, StackTrace.empty);
+        }
+      }
+    }
     _pendingGpuDecodes.clear();
     _currentGpuBytes = 0;
 
@@ -353,6 +390,13 @@ final class FlutterVectorImageCache {
   }
 }
 
+final class _UploadWaiter {
+  const _UploadWaiter(this.onReady, this.onError);
+
+  final void Function(FlutterVectorImageHandle handle) onReady;
+  final void Function(Object error, StackTrace stack)? onError;
+}
+
 final class _EncodedKey {
   const _EncodedKey(
     this.hashLo,
@@ -360,9 +404,17 @@ final class _EncodedKey {
     this.length,
     this.targetW,
     this.targetH,
+    this.maxDimension,
+    this.maxPixels,
   );
 
-  factory _EncodedKey.fromBytes(Uint8List bytes, int? targetW, int? targetH) {
+  factory _EncodedKey.fromBytes(
+    Uint8List bytes,
+    int? targetW,
+    int? targetH,
+    int maxDimension,
+    int maxPixels,
+  ) {
     // Dual 32-bit FNV-1a (JS-safe 64-bit fingerprint without BigInt/overflow).
     var h1 = 0x811c9dc5;
     var h2 = 0x9e3779b9;
@@ -372,7 +424,7 @@ final class _EncodedKey {
       h1 = ((h1 ^ b) * 0x01000193) & 0xFFFFFFFF;
       h2 = (((h2 ^ b) * 0x85ebca6b) ^ (h1 >>> 13)) & 0xFFFFFFFF;
     }
-    return _EncodedKey(h1, h2, len, targetW, targetH);
+    return _EncodedKey(h1, h2, len, targetW, targetH, maxDimension, maxPixels);
   }
 
   final int hashLo;
@@ -380,6 +432,8 @@ final class _EncodedKey {
   final int length;
   final int? targetW;
   final int? targetH;
+  final int maxDimension;
+  final int maxPixels;
 
   @override
   bool operator ==(Object other) =>
@@ -388,8 +442,18 @@ final class _EncodedKey {
       hashHi == other.hashHi &&
       length == other.length &&
       targetW == other.targetW &&
-      targetH == other.targetH;
+      targetH == other.targetH &&
+      maxDimension == other.maxDimension &&
+      maxPixels == other.maxPixels;
 
   @override
-  int get hashCode => Object.hash(hashLo, hashHi, length, targetW, targetH);
+  int get hashCode => Object.hash(
+    hashLo,
+    hashHi,
+    length,
+    targetW,
+    targetH,
+    maxDimension,
+    maxPixels,
+  );
 }

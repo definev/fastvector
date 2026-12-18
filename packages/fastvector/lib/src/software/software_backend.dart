@@ -137,7 +137,10 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
 
   final _emptyPath = PolyPath(initialVertices: 0, initialContours: 0);
   PolygonBooleanScratch? _booleanScratch;
-  final _filledOutlines = Expando<({PolyPath path, bool needsWinding})>();
+  final _filledOutlinesNonZero =
+      Expando<({PolyPath path, bool needsWinding})>();
+  final _filledOutlinesEvenOdd =
+      Expando<({PolyPath path, bool needsWinding})>();
 
   // Signed area is coverage only after resolving overlaps and crossings.
   // A rejected boolean operation must keep that obligation through the
@@ -148,8 +151,11 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
     bool cache = false,
   }) {
     if (path.vertexCount < 4) return (path: path, needsWinding: false);
+    final outlineCache = rule == FillRule2D.evenOdd
+        ? _filledOutlinesEvenOdd
+        : _filledOutlinesNonZero;
     if (cache) {
-      final hit = _filledOutlines[path];
+      final hit = outlineCache[path];
       if (hit != null) return hit;
     }
     var needsWinding = path.contourCount > 1 || !_isConvex(path);
@@ -173,7 +179,7 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
       }
     }
     final fill = (path: result, needsWinding: needsWinding);
-    if (cache) _filledOutlines[path] = fill;
+    if (cache) outlineCache[path] = fill;
     return fill;
   }
 
@@ -1083,6 +1089,18 @@ final class SoftwareVectorCanvas
       }
       return PixelVectorImage.fromSurface(surface);
     } finally {
+      while (_stack.length > savedStackLen) {
+        final state = _stack.removeLast();
+        if (!identical(_clip, state.clip)) _clip?.release();
+        _clip = state.clip;
+        final layer = state.layer;
+        if (layer != null) {
+          final source = _target;
+          _target = layer.parent;
+          _releaseLayer(source);
+        }
+      }
+      if (!identical(_clip, savedClip)) _clip?.release();
       _target = savedTarget;
       _transform = savedTransform;
       _clip = savedClip;
