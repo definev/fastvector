@@ -194,6 +194,7 @@ class FastSvgController extends ChangeNotifier {
     Map<String, Color32>? fallbackTokens,
     FastSvgPalette? fallbackPalette,
     double fallbackStrokeWidthScale = 1.0,
+    Map<int, VectorImage> resolvedImages = const {},
   }) {
     final effectiveTokens = fallbackTokens == null || fallbackTokens.isEmpty
         ? _tokens
@@ -210,6 +211,7 @@ class FastSvgController extends ChangeNotifier {
       strokeWidthScale: _strokeWidthScale != 1.0
           ? _strokeWidthScale
           : fallbackStrokeWidthScale,
+      resolvedImages: resolvedImages,
     );
   }
 }

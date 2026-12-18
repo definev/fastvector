@@ -753,8 +753,10 @@ class _FastSvgState extends State<FastSvg> {
   FastSvgDrawContext _buildDrawContext(
     Color32? currentColor32,
     Color32? tint32,
-    Map<String, Color32>? tokens32,
-  ) {
+    Map<String, Color32>? tokens32, {
+    Map<int, VectorImage>? resolvedImages,
+  }) {
+    final imgs = resolvedImages ?? const <int, VectorImage>{};
     final ctrl = widget.controller;
     if (ctrl != null) {
       return ctrl.toDrawContext(
@@ -763,6 +765,7 @@ class _FastSvgState extends State<FastSvg> {
         fallbackTokens: tokens32,
         fallbackPalette: widget.palette,
         fallbackStrokeWidthScale: widget.strokeWidthScale,
+        resolvedImages: imgs,
       );
     }
     return FastSvgDrawContext(
@@ -771,7 +774,21 @@ class _FastSvgState extends State<FastSvg> {
       tokens: tokens32 ?? const {},
       palette: widget.palette,
       strokeWidthScale: widget.strokeWidthScale,
+      resolvedImages: imgs,
     );
+  }
+
+  static _RenderFastSvg? _findRenderFastSvg(RenderObject? root) {
+    RenderObject? cur = root;
+    while (cur != null) {
+      if (cur is _RenderFastSvg) return cur;
+      if (cur is RenderObjectWithChildMixin<RenderObject>) {
+        cur = cur.child;
+      } else {
+        return null;
+      }
+    }
+    return null;
   }
 
   @override
@@ -872,10 +889,16 @@ class _FastSvgState extends State<FastSvg> {
               final hitX = flipHorizontal
                   ? dstRect.left + dstRect.right - local.dx
                   : local.dx;
+              final renderSvg = _findRenderFastSvg(box);
+              final resolvedImgs =
+                  renderSvg?._resolvedGpuImages.isNotEmpty == true
+                  ? renderSvg!._resolvedGpuImages
+                  : renderSvg?._resolvedPixelImages;
               final drawCtx = _buildDrawContext(
                 currentColor32,
                 tint32,
                 tokens32,
+                resolvedImages: resolvedImgs,
               );
               final hit = scene.hitTest(
                 Offset2D(hitX, local.dy),
