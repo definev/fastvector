@@ -1,6 +1,6 @@
 # Performance Benchmarks
 
-This document summarizes standardized software-renderer benchmarks, end-to-end on-screen display stress tests (`S1–S5`), and real-world Flutter app comparisons for **FastLottie** and **FastVector** (`2.1.0`, through PRs #75–#79).
+This document summarizes standardized software-renderer benchmarks, end-to-end on-screen display stress tests (`S1–S5`), and real-world Flutter app comparisons for **FastLottie** and **FastVector** (`2.1.1`, updated `2026-12-19` on Apple M5 and Google Pixel 7a; iPhone 16 data from `2.1.0`, PRs #78–#79).
 
 - Apple M5 software renderer report (16 fixtures): [`benchmark/results/report.md`](../benchmark/results/report.md)
 - Pixel 7a 6-engine software renderer report: [`benchmark/results/report_pixel7a.md`](../benchmark/results/report_pixel7a.md)
@@ -10,9 +10,9 @@ This document summarizes standardized software-renderer benchmarks, end-to-end o
 
 ---
 
-## 1. Software Renderer Head-to-Head (`FastLottie 2.1.0`, 16-Fixture Suite)
+## 1. Software Renderer Head-to-Head (`FastLottie 2.1.1`, 16-Fixture Suite)
 
-Standardized 1-thread uncached benchmark across 16 fixtures (6 core JSON + 10 Telegram TGS, 24 sample frames each, 3 warmup + 15 timed rounds, no partial/dirty-rect, premultiplied 32-bit `BGRA8888`/`ARGB8888`, 35.0–65.6 dB PSNR vs `ThorVG 1.2` / `rlottie`). Geometric mean median frame time in **µs/frame** (lower is faster).
+Standardized 1-thread uncached benchmark across 16 fixtures (6 core JSON + 10 Telegram TGS, 24 sample frames each, 3 warmup + 15 timed rounds, no partial/dirty-rect, premultiplied 32-bit `BGRA8888`/`ARGB8888`, 35.0–65.0 dB PSNR vs `ThorVG 1.2` / `rlottie`, 37.6–79.9 dB vs `tlottie`). Geometric mean median frame time in **µs/frame** (lower is faster).
 
 > To avoid inflating geomeans with the static `features` fixture, the summary tables below report the **15 dynamic fixtures** (and the **10 Telegram TGS** subset separately). Full `16/16` and per-fixture breakdowns are in [`report.md`](../benchmark/results/report.md) and [`report_pixel7a.md`](../benchmark/results/report_pixel7a.md).
 
@@ -20,32 +20,32 @@ Standardized 1-thread uncached benchmark across 16 fixtures (6 core JSON + 10 Te
 
 | Subset | Resolution | `FL FFI 1T` *(uncached)* | `FL Pure Dart` | `FL Retained` *(opt-in)* | `tlottie 1.0.7` *(Rust 1T)* | `ThorVG 1.2` *(C++ 1T)* | `ThorVG 4T Smart` | `rlottie` *(TG C++ 1T)* | `FL FFI 1T` vs `tlottie` / `ThorVG 1T` / `rlottie` |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
-| **15 dynamic** | **128×128** | **64.6** | 118.1 | 26.8 | 50.6 | 106.1 | 85.5 | 172.6 | 0.78× / **1.64×** / **2.67×** |
-| **15 dynamic** | **256×256** | **108.4** | 207.8 | 55.2 | 129.0 | 185.5 | 132.8 | 275.7 | **1.19×** / **1.71×** / **2.54×** |
-| **15 dynamic** | **512×512** | **224.8** | 432.8 | 169.1 | 316.0 | 368.0 | 253.0 | 535.2 | **1.41×** / **1.64×** / **2.38×** |
-| **10 TGS** | **128×128** | **146.9** | 272.7 | 55.6 | 122.2 | 254.6 | 144.7 | 426.9 | 0.83× / **1.73×** / **2.91×** |
-| **10 TGS** | **256×256** | **277.8** | 497.1 | 120.1 | 335.0 | 452.2 | 237.5 | 671.5 | **1.21×** / **1.63×** / **2.42×** |
-| **10 TGS** | **512×512** | **581.5** | 1038.0 | 433.8 | 806.2 | 893.7 | 464.4 | 1273.4 | **1.39×** / **1.54×** / **2.19×** |
+| **15 dynamic** | **128×128** | **63.5** | 117.0 | 24.7 | 54.3 | 105.6 | 80.2 | 183.9 | 0.86× / **1.66×** / **2.90×** |
+| **15 dynamic** | **256×256** | **110.8** | 207.8 | 53.6 | 134.2 | 176.1 | 125.0 | 276.0 | **1.21×** / **1.59×** / **2.49×** |
+| **15 dynamic** | **512×512** | **228.1** | 428.3 | 171.2 | 320.3 | 327.5 | 243.5 | 516.2 | **1.40×** / **1.44×** / **2.26×** |
+| **10 TGS** | **128×128** | **150.2** | 271.6 | 49.6 | 121.4 | 239.9 | 129.4 | 443.7 | 0.81× / **1.60×** / **2.95×** |
+| **10 TGS** | **256×256** | **283.3** | 500.0 | 116.0 | 325.6 | 410.1 | 214.0 | 674.9 | **1.15×** / **1.45×** / **2.38×** |
+| **10 TGS** | **512×512** | **584.5** | 1031.5 | 440.8 | 779.4 | 772.6 | 438.1 | 1286.3 | **1.33×** / **1.32×** / **2.20×** |
 
-- Single-threaded uncached `FL FFI 1T` outperforms even 4-thread `ThorVG 4T Smart` across the 15 dynamic fixtures (`64.6` vs `85.5`, `108.4` vs `132.8`, `224.8` vs `253.0 µs`).
-- **Pure Dart (no FFI/C)** stays faster than C++ `rlottie (TG)` at every resolution (`118.1` vs `172.6`, `207.8` vs `275.7`, `432.8` vs `535.2 µs`).
-- **UTF-8 parse & compile from RAM (16 fixtures):** `26.0 µs – 4.19 ms` total (`14.0 µs – 1.67 ms` compile-only).
+- Single-threaded uncached `FL FFI 1T` outperforms even 4-thread `ThorVG 4T Smart` across the 15 dynamic fixtures (`63.5` vs `80.2`, `110.8` vs `125.0`, `228.1` vs `243.5 µs`).
+- **Pure Dart (no FFI/C)** stays faster than C++ `rlottie (TG)` at every resolution (`117.0` vs `183.9`, `207.8` vs `276.0`, `428.3` vs `516.2 µs`).
+- **UTF-8 parse & compile from RAM (16 fixtures):** `18.0 µs – 4.40 ms` total (`10.0 µs – 1.68 ms` compile-only).
 
 ### 1.2 Mobile — Google Pixel 7a *(Tensor G2, Cortex-X1 `cpu6` @ 2.85 GHz pinned, Android 17, ART `-m speed`)*
 
-Strict uncached mode (`--temporal-tiles=0` for `FL FFI 1T`, `Thermal Status = 0`):
+Strict uncached mode (`--temporal-tiles=0` for `FL FFI 1T`, `Thermal Status = 1`, `36.5–37.0 °C` while USB-charged):
 
 | Subset | Resolution | `FL FFI 1T` *(strict)* | `FL Pure Dart` | `FL Retained` *(opt-in)* | `tlottie 1.0.7` *(Rust 1T)* | `ThorVG 1.2` *(1T)* | `dotLottie 0.18.1` *(1T)* | `rlottie` *(TG 1T)* | `lottie-android 6.7.1` |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **15 dynamic** | **128×128** | **152.2** | 301.6 | 61.4 | 135.4 | 254.9 | 300.9 | 394.5 | 434.9 |
-| **15 dynamic** | **256×256** | **256.4** | 509.5 | 124.4 | 320.7 | 422.9 | 513.2 | 603.1 | 682.5 |
-| **15 dynamic** | **512×512** | **524.9** | 1047.2 | 392.5 | 751.4 | 830.7 | 1054.0 | 1155.5 | 1164.9 |
-| **10 TGS** | **128×128** | **356.2** | 667.3 | 122.5 | 318.4 | 590.5 | 678.9 | 928.2 | 999.3 |
-| **10 TGS** | **256×256** | **620.0** | 1175.1 | 267.0 | 806.3 | 951.4 | 1198.3 | 1462.3 | 1647.3 |
-| **10 TGS** | **512×512** | **1255.0** | 2401.2 | 1004.0 | 1822.8 | 1787.9 | 2451.2 | 2790.4 | 2852.3 |
+| **15 dynamic** | **128×128** | **160.3** | 314.4 | 61.7 | 145.5 | 284.0 | 284.5 | 406.8 | 455.1 |
+| **15 dynamic** | **256×256** | **264.8** | 529.3 | 123.8 | 342.7 | 455.6 | 491.0 | 638.1 | 717.4 |
+| **15 dynamic** | **512×512** | **547.4** | 1071.7 | 401.5 | 803.1 | 881.5 | 1014.1 | 1230.3 | 1221.8 |
+| **10 TGS** | **128×128** | **365.1** | 699.9 | 123.6 | 346.7 | 636.6 | 665.3 | 1005.8 | 1039.2 |
+| **10 TGS** | **256×256** | **637.3** | 1218.8 | 266.9 | 872.6 | 1026.1 | 1172.8 | 1590.4 | 1712.7 |
+| **10 TGS** | **512×512** | **1302.3** | 2483.0 | 1023.2 | 1972.2 | 1933.2 | 2406.7 | 3025.2 | 2928.8 |
 
-- On `10 TGS` at `256×256` / `512×512`, `FL FFI 1T` is **1.30× / 1.45×** faster than `tlottie`, **1.53× / 1.42×** vs `ThorVG 1T`, **1.93× / 1.95×** vs `dotLottie 1T`, **2.36× / 2.22×** vs `rlottie`, and **2.66× / 2.27×** vs `lottie-android`.
-- **Parse & compile geomean (16 fixtures):** `2.72 ms` (`1.10 ms` compile-only) vs `dotLottie` `4.02 ms` and `lottie-android` `5.26 ms` (native C/Rust: `tlottie` `0.78 ms`, `ThorVG` `0.97 ms`, `rlottie` `0.99 ms`).
+- On `10 TGS` at `256×256` / `512×512`, `FL FFI 1T` is **1.37× / 1.51×** faster than `tlottie`, **1.61× / 1.48×** vs `ThorVG 1T`, **1.84× / 1.85×** vs `dotLottie 1T`, **2.50× / 2.32×** vs `rlottie`, and **2.69× / 2.25×** vs `lottie-android`.
+- **Parse & compile geomean (16 fixtures):** `2.70 ms` (`1.09 ms` compile-only) vs `dotLottie` `3.84 ms` and `lottie-android` `5.50 ms` (native C/Rust: `tlottie` `0.81 ms`, `rlottie` `1.01 ms`, `ThorVG` `1.09 ms`).
 
 ---
 
