@@ -99,6 +99,18 @@ static inline int fl_tile_isfinite(double v) {
   return v == v && (v - v) == 0.0;
 }
 
+static inline int fl_tile_validate_contours(const int32_t *start,
+                                            const int32_t *end,
+                                            int32_t contours,
+                                            int32_t vertices) {
+  for (int32_t k = 0; k < contours; ++k) {
+    const int32_t a = start[k];
+    const int32_t b = end[k];
+    if (a < 0 || b < a || b > vertices) return 0;
+  }
+  return 1;
+}
+
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
 #endif
@@ -474,6 +486,7 @@ FL_EXPORT int32_t fl_tile_push_poly_xform(
     uint64_t geom_id) {
   FLTileEngine *e = tile_state;
   if (!e || !x || !y || !start || !end || vertices < 2 || contours < 1 ||
+      !fl_tile_validate_contours(start, end, contours, vertices) ||
       !fl_tile_isfinite(ma) || !fl_tile_isfinite(mb) || !fl_tile_isfinite(mc) ||
       !fl_tile_isfinite(md) || !fl_tile_isfinite(mtx) || !fl_tile_isfinite(mty)) {
     return -2;
@@ -554,7 +567,10 @@ FL_EXPORT int32_t fl_tile_push_poly(
     const int32_t *start, const int32_t *end, int32_t vertices, int32_t contours,
     int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t odd, uint32_t color) {
   FLTileEngine *e = tile_state;
-  if (!e || !x || !y || !start || !end || vertices < 2 || contours < 1) return -2;
+  if (!e || !x || !y || !start || !end || vertices < 2 || contours < 1 ||
+      !fl_tile_validate_contours(start, end, contours, vertices)) {
+    return -2;
+  }
   if (!color || !fl_clip_bbox(e, &x0, &y0, &x1, &y1)) return 0;
 
   const int do_time = FL_TILE_UNLIKELY(e->prof != NULL) && (e->prof[FL_TPROF_FLAGS] & 1);
@@ -698,6 +714,7 @@ FL_EXPORT int32_t fl_tile_push_stroke(
   FLTileEngine *e = tile_state;
   if (!e || !sx || !sy || !starts || !ends || !closed ||
       vertices < 1 || vertices > 1024 || contours < 1 || contours > 128 ||
+      !fl_tile_validate_contours(starts, ends, contours, vertices) ||
       !fl_tile_isfinite(hw) || hw <= 0.0 ||
       !fl_tile_isfinite(miter) || !fl_tile_isfinite(flatness) ||
       !fl_tile_isfinite(ma) || !fl_tile_isfinite(mb) || !fl_tile_isfinite(mc) ||
@@ -845,6 +862,7 @@ FL_EXPORT int32_t fl_tile_push_gradient(
   FLTileEngine *e = tile_state;
   if (!e || !x || !y || !start || !end || !lut ||
       vertices < 2 || contours < 1 || opacity > 255 ||
+      !fl_tile_validate_contours(start, end, contours, vertices) ||
       !fl_tile_isfinite(ia) || !fl_tile_isfinite(ib) || !fl_tile_isfinite(ic) ||
       !fl_tile_isfinite(id) || !fl_tile_isfinite(itx) || !fl_tile_isfinite(ity) ||
       !fl_tile_isfinite(sx) || !fl_tile_isfinite(sy) ||
@@ -1202,6 +1220,7 @@ FL_EXPORT uint8_t *fl_tile_batch_ptr(void *state, uint32_t min_bytes) {
   FLTileEngine *e = state;
   if (!e) return NULL;
   if (min_bytes < 65536) min_bytes = 65536;
+  if (min_bytes > 0x80000000u) return NULL;
   if (min_bytes <= e->batch_cap) return e->batch_buf;
   uint32_t ncap = e->batch_cap ? e->batch_cap : 65536;
   while (ncap < min_bytes) ncap <<= 1;
@@ -1221,7 +1240,8 @@ FL_EXPORT int32_t fl_tile_register_static_geom(
     int32_t vertices, int32_t contours) {
   FLTileEngine *e = state;
   if (!e || geom_id == 0 || !x || !y || !start || !end ||
-      vertices < 2 || contours < 1) {
+      vertices < 2 || contours < 1 ||
+      !fl_tile_validate_contours(start, end, contours, vertices)) {
     return 0;
   }
   if (fl_static_geom_find(e, geom_id) != NULL) return 1;
@@ -1797,6 +1817,14 @@ static int32_t fl_tile_submit_batch_impl(void *tile_state, uint32_t bytes,
       const size_t total_bytes = (size_t)vertices * 8u + (size_t)contours * 9u;
       const size_t rec_bytes = 104u + ((total_bytes + 7u) & ~(size_t)7u);
       if (FL_TILE_UNLIKELY(p + rec_bytes > end)) return -2;
+      {
+        const int32_t *starts = (const int32_t *)(pay + (size_t)vertices * 8u);
+        const int32_t *ends = starts + contours;
+        if (FL_TILE_UNLIKELY(
+                !fl_tile_validate_contours(starts, ends, contours, vertices))) {
+          return -2;
+        }
+      }
       p += rec_bytes;
 
       if (!color || !fl_clip_bbox(e, &x0, &y0, &x1, &y1)) continue;
@@ -1864,6 +1892,14 @@ static int32_t fl_tile_submit_batch_impl(void *tile_state, uint32_t bytes,
       const size_t total_bytes = (size_t)vertices * 8u + (size_t)contours * 8u;
       const size_t rec_bytes = 32u + ((total_bytes + 7u) & ~(size_t)7u);
       if (FL_TILE_UNLIKELY(p + rec_bytes > end)) return -2;
+      {
+        const int32_t *starts = (const int32_t *)(pay + (size_t)vertices * 8u);
+        const int32_t *ends = starts + contours;
+        if (FL_TILE_UNLIKELY(
+                !fl_tile_validate_contours(starts, ends, contours, vertices))) {
+          return -2;
+        }
+      }
       p += rec_bytes;
 
       if (!color || !fl_clip_bbox(e, &x0, &y0, &x1, &y1)) continue;
@@ -1929,6 +1965,14 @@ static int32_t fl_tile_submit_batch_impl(void *tile_state, uint32_t bytes,
       const size_t total_bytes = (size_t)vertices * 8u + (size_t)contours * 8u;
       const size_t rec_bytes = 120u + ((total_bytes + 7u) & ~(size_t)7u);
       if (FL_TILE_UNLIKELY(p + rec_bytes > end)) return -2;
+      {
+        const int32_t *starts = (const int32_t *)(pay + (size_t)vertices * 8u);
+        const int32_t *ends = starts + contours;
+        if (FL_TILE_UNLIKELY(
+                !fl_tile_validate_contours(starts, ends, contours, vertices))) {
+          return -2;
+        }
+      }
       p += rec_bytes;
 
       const uint32_t opacity = color;

@@ -1199,7 +1199,7 @@ static int32_t fl_dense_run(FLDense *r, const float *x, const float *y,
   fl_dense_prepare_run(r, x0, y0, x1, y1, out, cap);
   for (int k = 0; k < contours; ++k) {
     int a = start[k], b = end[k];
-    if (b - a < 2)
+    if (a < 0 || b - a < 2)
       continue;
     int sx = fl_fixed((double)x[a]), sy = fl_fixed((double)y[a]), ax = sx, ay = sy;
     for (int i = a + 1; i < b; ++i) {
@@ -1231,7 +1231,7 @@ static void fl_dense_edges_only(FLDense *r, const float *x, const float *y,
   fl_dense_prepare_run(r, x0, y0, x1, y1, NULL, 0);
   for (int k = 0; k < contours; ++k) {
     int a = start[k], b = end[k];
-    if (b - a < 2)
+    if (a < 0 || b - a < 2)
       continue;
     int sx = fl_fixed((double)x[a]), sy = fl_fixed((double)y[a]), ax = sx, ay = sy;
     for (int i = a + 1; i < b; ++i) {
@@ -2600,7 +2600,7 @@ FL_EXPORT int32_t fl_dense_raster_solid_xform_unbounded(
     int32_t mny = 0x7fffffff, mxy = -0x7fffffff;
     for (int k = 0; k < contours; ++k) {
       const int a = start[k], b = end[k];
-      if (b - a < 2) continue;
+      if (a < 0 || b - a < 2) continue;
       fl_xform_contour_to_fixed(x, y, a, b, ma, mb, mc, md, mtx, mty,
                                 vx, vy, &mnx, &mxx, &mny, &mxy);
     }
@@ -2629,7 +2629,7 @@ FL_EXPORT int32_t fl_dense_raster_solid_xform_unbounded(
     fl_dense_prepare_run(r, x0, y0, x1, y1, NULL, 0);
     for (int k = 0; k < contours; ++k) {
       const int a = start[k], b = end[k];
-      if (b - a < 2) continue;
+      if (a < 0 || b - a < 2) continue;
       double lx = (double)x[a], ly = (double)y[a];
       float fx = (float)(ma * lx + mc * ly + mtx);
       float fy = (float)(mb * lx + md * ly + mty);
@@ -2955,6 +2955,7 @@ FL_EXPORT int32_t fl_dense_exec_poly_xform(
 
   int32_t max_end = 0;
   for (int k = 0; k < contours; ++k) {
+    if (start[k] < 0 || end[k] < start[k]) return -2;
     if (end[k] > max_end) max_end = end[k];
   }
   if (max_end <= 4096 && fl_dense_ensure_xform(r, max_end)) {
@@ -2965,7 +2966,7 @@ FL_EXPORT int32_t fl_dense_exec_poly_xform(
     int32_t mny = 0x7fffffff, mxy = -0x7fffffff;
     for (int k = 0; k < contours; ++k) {
       const int a = start[k], b = end[k];
-      if (b - a < 2) continue;
+      if (a < 0 || b - a < 2) continue;
       fl_xform_contour_to_fixed(x, y, a, b, ma, mb, mc, md, mtx, mty,
                                 vx, vy, &mnx, &mxx, &mny, &mxy);
     }
@@ -3024,7 +3025,7 @@ FL_EXPORT int32_t fl_dense_exec_poly_xform(
     fl_dense_prepare_run(r, x0, sy0, x1, sy1, NULL, 0);
     for (int k = 0; k < contours; ++k) {
       const int a = start[k], b = end[k];
-      if (b - a < 2) continue;
+      if (a < 0 || b - a < 2) continue;
       double lx = (double)x[a], ly = (double)y[a];
       float fx = (float)(ma * lx + mc * ly + mtx);
       float fy = (float)(mb * lx + md * ly + mty);
@@ -3067,6 +3068,9 @@ FL_EXPORT int32_t fl_dense_exec_poly(
   FLDense *r = dense_state;
   const int32_t w = x1 - x0;
   if (w <= 0 || y0 >= y1) return 0;
+  for (int k = 0; k < contours; ++k) {
+    if (start[k] < 0 || end[k] < start[k]) return -2;
+  }
   int32_t strip_h = (262144 / w) & ~7;
   if (strip_h < 8) strip_h = 8;
 

@@ -844,10 +844,16 @@ final class SoftwareVectorCanvas
     VectorColorFilter? colorFilter,
   }) {
     if (width <= 0 || height <= 0) return;
+    final cx0 = dstX.clamp(0, dst.width);
+    final cy0 = dstY.clamp(0, dst.height);
+    final cx1 = (dstX + width).clamp(0, dst.width);
+    final cy1 = (dstY + height).clamp(0, dst.height);
+    if (cx0 >= cx1 || cy0 >= cy1) return;
+    final clampedOpacity = opacity.clamp(0, 255);
     final savedTarget = _target;
     final savedClip = _clip;
     _target = dst;
-    _clip = _SoftwareClip.rect(dstX, dstY, dstX + width, dstY + height);
+    _clip = _SoftwareClip.rect(cx0, cy0, cx1, cy1);
     try {
       _compositeLayer(
         src,
@@ -857,7 +863,7 @@ final class SoftwareVectorCanvas
           dstY - srcY,
           VectorPaint()
             ..blendMode = mode
-            ..color = Color32.fromARGB(opacity, 0, 0, 0)
+            ..color = Color32.fromARGB(clampedOpacity, 0, 0, 0)
             ..colorFilter = colorFilter,
           null,
           false,
@@ -1132,7 +1138,8 @@ final class SoftwareVectorCanvas
       return;
     }
 
-    // Clamp src to valid image bounds.
+    // Clamp src to valid image bounds and adjust dst proportionally so out-of-bounds
+    // src edges are clipped rather than stretched across the full dst rect.
     final imgW = pixelImage.width.toDouble();
     final imgH = pixelImage.height.toDouble();
     final sL = src.left.clamp(0.0, imgW);
@@ -1142,6 +1149,23 @@ final class SoftwareVectorCanvas
     final sW = sR - sL;
     final sH = sB - sT;
     if (sW <= 0 || sH <= 0) return;
+    final Rect2D effDst;
+    if (sL != src.left ||
+        sT != src.top ||
+        sR != src.right ||
+        sB != src.bottom) {
+      final scaleX = dst.width / src.width;
+      final scaleY = dst.height / src.height;
+      effDst = Rect2D.fromLTRB(
+        dst.left + (sL - src.left) * scaleX,
+        dst.top + (sT - src.top) * scaleY,
+        dst.left + (sR - src.left) * scaleX,
+        dst.top + (sB - src.top) * scaleY,
+      );
+      if (effDst.isEmpty) return;
+    } else {
+      effDst = dst;
+    }
 
     final m = _transform;
     final rectClip = clip == null || clip.isOpaqueRect;
@@ -1151,10 +1175,10 @@ final class SoftwareVectorCanvas
     final ry1 = clip?.maxY ?? _target.height;
 
     if (rectClip && m.b == 0.0 && m.c == 0.0 && m.a > 0.0 && m.d > 0.0) {
-      final dL = m.a * dst.left + m.tx;
-      final dT = m.d * dst.top + m.ty;
-      final dW = m.a * dst.width;
-      final dH = m.d * dst.height;
+      final dL = m.a * effDst.left + m.tx;
+      final dT = m.d * effDst.top + m.ty;
+      final dW = m.a * effDst.width;
+      final dH = m.d * effDst.height;
       final alignedDst =
           dL == dL.roundToDouble() &&
           dT == dT.roundToDouble() &&
@@ -1315,15 +1339,15 @@ final class SoftwareVectorCanvas
       }
     }
 
-    final sx = dst.width / sW;
-    final sy = dst.height / sH;
+    final sx = effDst.width / sW;
+    final sy = effDst.height / sH;
     final srcToDst = Affine2D(
       sx,
       0.0,
       0.0,
       sy,
-      dst.left - subLeft * sx,
-      dst.top - subTop * sy,
+      effDst.left - subLeft * sx,
+      effDst.top - subTop * sy,
     );
     final imagePaint = VectorPaint()
       ..color = Color32.fromARGB(opacity, 255, 255, 255)
@@ -1338,7 +1362,7 @@ final class SoftwareVectorCanvas
         filterQuality: paint.filterQuality,
         transform: srcToDst,
       );
-    final outline = _backend._sink.rectangle(dst, _transform);
+    final outline = _backend._sink.rectangle(effDst, _transform);
     _backend._draw(
       _target,
       outline,
@@ -1658,8 +1682,10 @@ final class SoftwareVectorCanvas
 
   void _compositeLayer(PixelBufferSurface source, _SoftwareLayer layer) {
     if (layer.empty) return;
-    var x0 = layer.left, y0 = layer.top;
-    var x1 = x0 + source.width, y1 = y0 + source.height;
+    var x0 = math.max(0, layer.left);
+    var y0 = math.max(0, layer.top);
+    var x1 = math.min(_target.width, layer.left + source.width);
+    var y1 = math.min(_target.height, layer.top + source.height);
     if (layer.blur case (final x, final y)) {
       final area = blurSurface(
         source,
@@ -1675,8 +1701,8 @@ final class SoftwareVectorCanvas
       y0 = math.max(0, layer.top + area.$2);
       x1 = math.min(_target.width, layer.left + area.$3);
       y1 = math.min(_target.height, layer.top + area.$4);
-      if (x0 >= x1 || y0 >= y1) return;
     }
+    if (x0 >= x1 || y0 >= y1) return;
     final src = source.buffer.typedList;
     final dst = _target.buffer.typedList;
     final mode = layer.paint.blendMode;

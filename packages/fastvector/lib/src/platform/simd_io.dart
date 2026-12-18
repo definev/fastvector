@@ -2622,7 +2622,17 @@ final class NativeTileEngine {
   int _batchPos = 0;
   final Set<int> _registeredGeoms = <int>{};
 
+  bool _validContours(Int32List s, Int32List e, int nc, int nv) {
+    for (var k = 0; k < nc; k++) {
+      final a = s[k];
+      final b = e[k];
+      if (a < 0 || b < a || b > nv) return false;
+    }
+    return true;
+  }
+
   bool _ensureBatchSpace(int need) {
+    if (need > 0x40000000) return false;
     if (_batchPos + need <= _batchCap && _batchU8 != null) return true;
     if (_batchPos > 0) {
       final res = _tileSubmitBatch(_state, _batchPos);
@@ -2730,7 +2740,8 @@ final class NativeTileEngine {
         nv > vx.length ||
         nv > vy.length ||
         nc > s.length ||
-        nc > e.length) {
+        nc > e.length ||
+        !_validContours(s, e, nc, nv)) {
       return -2;
     }
     if (geomId != 0) {
@@ -2825,7 +2836,8 @@ final class NativeTileEngine {
         nv > vx.length ||
         nv > vy.length ||
         nc > s.length ||
-        nc > e.length) {
+        nc > e.length ||
+        !_validContours(s, e, nc, nv)) {
       return -2;
     }
     final payloadBytes = nv * 8 + nc * 8;
@@ -2997,7 +3009,8 @@ final class NativeTileEngine {
         contourCapacity <= 0 ||
         contourCapacity > 256 ||
         contourCapacity > outStarts.length ||
-        contourCapacity > outEnds.length) {
+        contourCapacity > outEnds.length ||
+        !_validContours(starts, ends, contours, vertices)) {
       return -2;
     }
     final payloadBytes = vertices * 8 + contours * 9;
@@ -3165,7 +3178,8 @@ final class NativeTileEngine {
         nv > vy.length ||
         nc > s.length ||
         nc > e.length ||
-        lut.typedList.length < 1024) {
+        lut.typedList.length < 1024 ||
+        !_validContours(s, e, nc, nv)) {
       return -2;
     }
     if (lutIsStatic) {
