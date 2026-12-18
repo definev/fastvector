@@ -133,7 +133,7 @@ Không dùng con số đó làm sai số giữa Flutter và librsvg. Từ
 
 ## Bộ mẫu chuẩn PR 08 & Benchmark đối đầu
 
-- Sinh 32 fixture chuẩn (20 P0, 6 P1 gồm `doc/logo.svg`, 6 lỗi/bảo mật) + golden PNG (`rsvg-convert`):
+- Sinh 35 fixture chuẩn (20 P0, 6 P1 gồm `doc/logo.svg`, 3 P2 `<image>`/`<pattern>`, 6 lỗi/bảo mật) + golden PNG (`rsvg-convert`):
   `python3 benchmark/fastsvg/generate_goldens.py`
 - Chạy pixel-diff với golden PNG:
   `python3 benchmark/fastsvg/diff_runner.py --actual-dir <dir> --tier all`

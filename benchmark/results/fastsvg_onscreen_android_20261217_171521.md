@@ -8,7 +8,7 @@
 
 ## S1: Animated 100-Icon Wall
 
-| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | RSS (MB) |
+| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | PSS (MB) |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | FastSVG (raster/default) | **90.6** | 2.23 / 4.33 | 1.50 / 2.76 | 5.34 / 8.19 | 0.4% / 0.0% | 68.5% | 269.0 |
 | FastSVG (picture) | **52.4** | 8.33 / 10.45 | 19.55 / 20.85 | 34.40 / 40.89 | 100.0% / 100.0% | 161.2% | 264.1 |
@@ -16,7 +16,7 @@
 
 ## S2: Infinite Scroll Feed (240 icons, 700 dp/s)
 
-| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | RSS (MB) |
+| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | PSS (MB) |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | FastSVG (raster/default) | **91.0** | 1.16 / 2.02 | 2.29 / 3.37 | 5.18 / 7.48 | 0.8% / 0.0% | 71.5% | 288.0 |
 | FastSVG (picture) | **91.1** | 1.20 / 1.87 | 7.98 / 10.20 | 10.60 / 13.15 | 36.4% / 0.7% | 122.6% | 293.5 |
@@ -24,7 +24,7 @@
 
 ## S3: Dynamic currentColor / Theme Switch (2,180+ shapes)
 
-| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | RSS (MB) |
+| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | PSS (MB) |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | FastSVG (raster/default) | **70.7** | 0.91 / 42.19 | 1.24 / 2.09 | 3.93 / 71.08 | 11.3% / 11.0% | 90.3% | 293.8 |
 | FastSVG (vector) | **91.1** | 6.44 / 7.30 | 7.75 / 8.34 | 15.01 / 16.41 | 99.7% / 0.0% | 152.8% | 227.3 |
@@ -32,7 +32,7 @@
 
 ## S4: Complex Stress Pan & Zoom (5 stress SVGs)
 
-| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | RSS (MB) |
+| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | PSS (MB) |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | FastSVG (raster/default) | **88.1** | 0.67 / 1.32 | 1.12 / 1.70 | 3.56 / 5.44 | 1.0% / 0.7% | 65.7% | 274.7 |
 | FastSVG (picture) | **72.2** | 1.25 / 3.56 | 8.10 / 30.75 | 12.61 / 56.49 | 68.3% / 24.0% | 144.5% | 567.6 |
@@ -40,7 +40,7 @@
 
 ## S5: Heavy Real-World Showcase (5 wikimedia/app SVGs)
 
-| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | RSS (MB) |
+| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | PSS (MB) |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | FastSVG (raster/default) | **89.4** | 0.79 / 1.29 | 1.19 / 1.72 | 3.92 / 5.68 | 0.8% / 0.6% | 66.6% | 243.5 |
 | FastSVG (picture) | **78.3** | 1.13 / 5.32 | 5.72 / 25.57 | 8.23 / 48.69 | 16.6% / 11.3% | 100.3% | 280.8 |

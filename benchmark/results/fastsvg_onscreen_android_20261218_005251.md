@@ -8,7 +8,7 @@
 
 ## S4: Complex Stress Pan & Zoom (6 stress SVGs)
 
-| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | RSS (MB) |
+| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | PSS (MB) |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | FastSVG (raster/default) | **91.0** | 0.66 / 1.11 | 0.87 / 1.50 | 2.96 / 4.63 | 0.0% / 0.0% | 60.1% | 291.7 |
 | FastSVG (vector) | **73.2** | 0.94 / 2.20 | 7.76 / 27.99 | 10.96 / 53.57 | 48.1% / 23.0% | 133.0% | 385.0 |
@@ -22,7 +22,7 @@
 
 ## S7: Pattern & Image Stress Pan & Zoom (patterns, Figma fills, nested SVG)
 
-| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | RSS (MB) |
+| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | PSS (MB) |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | FastSVG (raster/default) | **91.0** | 0.85 / 1.35 | 1.40 / 1.84 | 4.08 / 5.48 | 0.2% / 0.0% | 68.4% | 216.4 |
 | FastSVG (vector) | **91.0** | 0.30 / 1.03 | 0.62 / 2.51 | 1.73 / 5.24 | 0.0% / 0.0% | 46.4% | 206.1 |

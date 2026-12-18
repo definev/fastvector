@@ -26,7 +26,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 STRESS_DIR = ROOT / "benchmark/fastsvg/stress"
-PUB_HOSTED = Path.home() / ".pub-cache/hosted/pub.dev"
+PUB_CACHE = Path(os.environ.get("PUB_CACHE") or (Path.home() / ".pub-cache"))
+PUB_HOSTED = PUB_CACHE / "hosted/pub.dev"
 
 
 def find_pub_pkg(prefix: str) -> Path | None:
@@ -37,6 +38,14 @@ def find_pub_pkg(prefix: str) -> Path | None:
         reverse=True,
     )
     return matches[0] if matches else None
+
+
+def resolve_pub_asset(prefix: str, rel_path: str) -> Path | None:
+    pkg = find_pub_pkg(prefix)
+    if pkg is None:
+        return None
+    p = pkg / rel_path
+    return p if p.exists() else None
 
 
 def run_cmd(cmd: list[str], cwd: Path, check: bool = True) -> subprocess.CompletedProcess:
@@ -55,18 +64,21 @@ def read_raw_rgba(path: Path) -> tuple[int, int, bytes]:
 
 
 def render_rsvg_and_time(svg_path: Path, w: int, h: int, out_png: Path, runs: int = 5) -> float:
+    # Preserve aspect ratio (-a) so rsvg-convert matches SVG preserveAspectRatio="xMidYMid meet".
+    cmd = ["rsvg-convert", "-a", "-w", str(w), "-h", str(h), str(svg_path), "-o", str(out_png)]
     # Warmup
-    run_cmd(["rsvg-convert", "-w", str(w), "-h", str(h), str(svg_path), "-o", str(out_png)], ROOT)
+    run_cmd(cmd, ROOT)
     times = []
     for _ in range(runs):
         t0 = time.perf_counter()
-        run_cmd(["rsvg-convert", "-w", str(w), "-h", str(h), str(svg_path), "-o", str(out_png)], ROOT)
+        run_cmd(cmd, ROOT)
         times.append((time.perf_counter() - t0) * 1e6)
     return statistics.median(times)
 
 
 def diff_raw_vs_png(raw_path: Path, png_path: Path) -> dict[str, float]:
-    # Decode PNG via ffmpeg to raw rgba for zero-dependency comparison
+    # Decode PNG via ffmpeg to raw rgba, centered on a transparent w×h canvas when
+    # rsvg-convert -a outputs a tighter aspect-preserving bounding box.
     w, h, got = read_raw_rgba(raw_path)
     proc = subprocess.run(
         [
@@ -75,6 +87,8 @@ def diff_raw_vs_png(raw_path: Path, png_path: Path) -> dict[str, float]:
             "error",
             "-i",
             str(png_path),
+            "-vf",
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x00000000",
             "-f",
             "rawvideo",
             "-pix_fmt",
@@ -205,6 +219,21 @@ void main() {{
   test('real-world and stress flutter gpu benchmark', () async {{
     const root = '{ROOT}';
     const pubHosted = '{PUB_HOSTED}';
+    String? findPkg(String prefix) {{
+      final dir = Directory(pubHosted);
+      if (!dir.existsSync()) return null;
+      final matches = dir
+          .listSync()
+          .whereType<Directory>()
+          .where((d) => d.path.split(Platform.pathSeparator).last.startsWith(prefix))
+          .toList()
+        ..sort((a, b) => b.path.compareTo(a.path));
+      return matches.isEmpty ? null : matches.first.path;
+    }}
+    final fsvgPkg = findPkg('flutter_svg-');
+    final mapPkg = findPkg('map_launcher-');
+    final flagPkg = findPkg('country_flags-');
+    final jovPkg = findPkg('jovial_svg-');
     final specs = <({{String id, String path, int w, int h}})>[
       (id: 'stress_dense_map_512', path: '$root/benchmark/fastsvg/stress/stress_dense_map_512.svg', w: 512, h: 512),
       (id: 'stress_glass_ui_filters_512', path: '$root/benchmark/fastsvg/stress/stress_glass_ui_filters_512.svg', w: 512, h: 512),
@@ -212,11 +241,11 @@ void main() {{
       (id: 'stress_nested_clips_masks_512', path: '$root/benchmark/fastsvg/stress/stress_nested_clips_masks_512.svg', w: 512, h: 512),
       (id: 'stress_hero_illustration_512', path: '$root/benchmark/fastsvg/stress/stress_hero_illustration_512.svg', w: 512, h: 512),
       (id: 'stress_patterns_and_images_512', path: '$root/benchmark/fastsvg/stress/stress_patterns_and_images_512.svg', w: 512, h: 512),
-      (id: 'real_ghostscript_tiger', path: '$pubHosted/flutter_svg-2.3.2/example/assets/wikimedia/Ghostscript_Tiger.svg', w: 512, h: 512),
-      (id: 'real_firefox_logo', path: '$pubHosted/flutter_svg-2.3.2/example/assets/wikimedia/Firefox_Logo_2017.svg', w: 512, h: 512),
-      (id: 'real_blend_devil', path: '$pubHosted/flutter_svg-2.3.2/example/assets/simple/blend_mode_devil.svg', w: 512, h: 512),
-      (id: 'real_app_copilot', path: '$pubHosted/map_launcher-4.6.0/assets/icons/copilot.svg', w: 512, h: 512),
-      (id: 'real_jovial_ornamental', path: '$pubHosted/jovial_svg-1.1.29/demo/assets/svg/ornamental.svg', w: 512, h: 512),
+      if (fsvgPkg != null) (id: 'real_ghostscript_tiger', path: '$fsvgPkg/example/assets/wikimedia/Ghostscript_Tiger.svg', w: 512, h: 512),
+      if (fsvgPkg != null) (id: 'real_firefox_logo', path: '$fsvgPkg/example/assets/wikimedia/Firefox_Logo_2017.svg', w: 512, h: 512),
+      if (fsvgPkg != null) (id: 'real_blend_devil', path: '$fsvgPkg/example/assets/simple/blend_mode_devil.svg', w: 512, h: 512),
+      if (mapPkg != null) (id: 'real_app_copilot', path: '$mapPkg/assets/icons/copilot.svg', w: 512, h: 512),
+      if (jovPkg != null) (id: 'real_jovial_ornamental', path: '$jovPkg/demo/assets/svg/ornamental.svg', w: 512, h: 512),
     ].where((s) => File(s.path).existsSync()).toList();
 
     final caseOut = <String, Object>{{}};
@@ -403,24 +432,28 @@ void main() {{
 
     // 100-icon real-world UI grid drawn onto a single 512x512 frame (10x10 @ 48px)
     final iconSources = <String>[];
-    final flagDir = Directory('$pubHosted/country_flags-4.1.2/res/svg');
-    if (flagDir.existsSync()) {{
-      final files = flagDir.listSync().whereType<File>().where((f) => f.path.endsWith('.svg')).toList()
-        ..sort((a, b) => a.path.compareTo(b.path));
-      for (final f in files) {{
-        if (iconSources.length >= 75) break;
-        final txt = f.readAsStringSync();
-        if (!txt.contains('<!DOCTYPE') && !txt.contains('<!ENTITY')) iconSources.add(txt);
+    if (flagPkg != null) {{
+      final flagDir = Directory('$flagPkg/res/svg');
+      if (flagDir.existsSync()) {{
+        final files = flagDir.listSync().whereType<File>().where((f) => f.path.endsWith('.svg')).toList()
+          ..sort((a, b) => a.path.compareTo(b.path));
+        for (final f in files) {{
+          if (iconSources.length >= 75) break;
+          final txt = f.readAsStringSync();
+          if (!txt.contains('<!DOCTYPE') && !txt.contains('<!ENTITY')) iconSources.add(txt);
+        }}
       }}
     }}
-    final mapDir = Directory('$pubHosted/map_launcher-4.6.0/assets/icons');
-    if (mapDir.existsSync()) {{
-      final files = mapDir.listSync().whereType<File>().where((f) => f.path.endsWith('.svg')).toList()
-        ..sort((a, b) => a.path.compareTo(b.path));
-      for (final f in files) {{
-        if (iconSources.length >= 100) break;
-        final txt = f.readAsStringSync();
-        if (!txt.contains('<!DOCTYPE') && !txt.contains('<!ENTITY')) iconSources.add(txt);
+    if (mapPkg != null) {{
+      final mapDir = Directory('$mapPkg/assets/icons');
+      if (mapDir.existsSync()) {{
+        final files = mapDir.listSync().whereType<File>().where((f) => f.path.endsWith('.svg')).toList()
+          ..sort((a, b) => a.path.compareTo(b.path));
+        for (final f in files) {{
+          if (iconSources.length >= 100) break;
+          final txt = f.readAsStringSync();
+          if (!txt.contains('<!DOCTYPE') && !txt.contains('<!ENTITY')) iconSources.add(txt);
+        }}
       }}
     }}
 
@@ -547,18 +580,19 @@ def main() -> None:
             ("stress_nested_clips_masks_512", STRESS_DIR / "stress_nested_clips_masks_512.svg", 512, 512),
             ("stress_hero_illustration_512", STRESS_DIR / "stress_hero_illustration_512.svg", 512, 512),
             ("stress_patterns_and_images_512", STRESS_DIR / "stress_patterns_and_images_512.svg", 512, 512),
-            ("real_ghostscript_tiger", PUB_HOSTED / "flutter_svg-2.3.2/example/assets/wikimedia/Ghostscript_Tiger.svg", 512, 512),
-            ("real_firefox_logo", PUB_HOSTED / "flutter_svg-2.3.2/example/assets/wikimedia/Firefox_Logo_2017.svg", 512, 512),
-            ("real_blend_devil", PUB_HOSTED / "flutter_svg-2.3.2/example/assets/simple/blend_mode_devil.svg", 512, 512),
-            ("real_app_copilot", PUB_HOSTED / "map_launcher-4.6.0/assets/icons/copilot.svg", 512, 512),
-            ("real_flag_serbia", PUB_HOSTED / "country_flags-4.1.2/res/svg/rs.svg", 512, 342),
-            ("real_jovial_ornamental", PUB_HOSTED / "jovial_svg-1.1.29/demo/assets/svg/ornamental.svg", 512, 512),
-            ("real_jovial_mask2", PUB_HOSTED / "jovial_svg-1.1.29/demo/assets/svg/mask2.svg", 512, 512),
-            ("real_jovial_swiss_xvii", PUB_HOSTED / "jovial_svg-1.1.29/demo/assets/svg/swiss-xvii.svg", 512, 512),
+            ("real_ghostscript_tiger", resolve_pub_asset("flutter_svg-", "example/assets/wikimedia/Ghostscript_Tiger.svg"), 512, 512),
+            ("real_firefox_logo", resolve_pub_asset("flutter_svg-", "example/assets/wikimedia/Firefox_Logo_2017.svg"), 512, 512),
+            ("real_blend_devil", resolve_pub_asset("flutter_svg-", "example/assets/simple/blend_mode_devil.svg"), 512, 512),
+            ("real_app_copilot", resolve_pub_asset("map_launcher-", "assets/icons/copilot.svg"), 512, 512),
+            # rs.svg has viewBox="0 0 640 480" (4:3) -> 512x384 preserves aspect ratio.
+            ("real_flag_serbia", resolve_pub_asset("country_flags-", "res/svg/rs.svg"), 512, 384),
+            ("real_jovial_ornamental", resolve_pub_asset("jovial_svg-", "demo/assets/svg/ornamental.svg"), 512, 512),
+            ("real_jovial_mask2", resolve_pub_asset("jovial_svg-", "demo/assets/svg/mask2.svg"), 512, 512),
+            ("real_jovial_swiss_xvii", resolve_pub_asset("jovial_svg-", "demo/assets/svg/swiss-xvii.svg"), 512, 512),
         ]
         rsvg_results = {}
         for cid, svg_path, w, h in rsvg_targets:
-            if not svg_path.exists():
+            if svg_path is None or not svg_path.exists():
                 continue
             png_path = rsvg_dir / f"{cid}.png"
             t_us = render_rsvg_and_time(svg_path, w, h, png_path, runs=3)

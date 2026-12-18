@@ -102,7 +102,29 @@ void main(List<String> args) {
 
   final root = Directory.current.path;
   final home = Platform.environment['HOME'] ?? '';
-  final pubHosted = '$home/.pub-cache/hosted/pub.dev';
+  final pubCache = Platform.environment['PUB_CACHE'] ?? '$home/.pub-cache';
+  final pubHosted = '$pubCache/hosted/pub.dev';
+
+  String? findPubPkg(String prefix) {
+    final dir = Directory(pubHosted);
+    if (!dir.existsSync()) return null;
+    final matches =
+        dir
+            .listSync()
+            .whereType<Directory>()
+            .where(
+              (d) =>
+                  d.path.split(Platform.pathSeparator).last.startsWith(prefix),
+            )
+            .toList()
+          ..sort((a, b) => b.path.compareTo(a.path));
+    return matches.isEmpty ? null : matches.first.path;
+  }
+
+  final fsvgPkg = findPubPkg('flutter_svg-');
+  final mapPkg = findPubPkg('map_launcher-');
+  final flagPkg = findPubPkg('country_flags-');
+  final jovPkg = findPubPkg('jovial_svg-');
 
   final candidates = <_BenchCase>[
     // Synthetic complex stress SVGs (always present in repo)
@@ -161,81 +183,86 @@ void main(List<String> args) {
       renderRuns: 10,
     ),
     // Real-world heavyweight production SVGs
-    _BenchCase(
-      id: 'real_ghostscript_tiger',
-      category: 'real_world',
-      path:
-          '$pubHosted/flutter_svg-2.3.2/example/assets/wikimedia/Ghostscript_Tiger.svg',
-      width: 512,
-      height: 512,
-      parseRuns: 20,
-      renderRuns: 10,
-    ),
-    _BenchCase(
-      id: 'real_firefox_logo',
-      category: 'real_world',
-      path:
-          '$pubHosted/flutter_svg-2.3.2/example/assets/wikimedia/Firefox_Logo_2017.svg',
-      width: 512,
-      height: 512,
-      parseRuns: 30,
-      renderRuns: 10,
-    ),
-    _BenchCase(
-      id: 'real_blend_devil',
-      category: 'real_world',
-      path:
-          '$pubHosted/flutter_svg-2.3.2/example/assets/simple/blend_mode_devil.svg',
-      width: 512,
-      height: 512,
-      parseRuns: 30,
-      renderRuns: 10,
-    ),
-    _BenchCase(
-      id: 'real_app_copilot',
-      category: 'real_world',
-      path: '$pubHosted/map_launcher-4.6.0/assets/icons/copilot.svg',
-      width: 512,
-      height: 512,
-      parseRuns: 12,
-      renderRuns: 8,
-    ),
-    _BenchCase(
-      id: 'real_flag_serbia',
-      category: 'real_world',
-      path: '$pubHosted/country_flags-4.1.2/res/svg/rs.svg',
-      width: 512,
-      height: 342,
-      parseRuns: 10,
-      renderRuns: 8,
-    ),
-    _BenchCase(
-      id: 'real_jovial_ornamental',
-      category: 'real_world',
-      path: '$pubHosted/jovial_svg-1.1.29/demo/assets/svg/ornamental.svg',
-      width: 512,
-      height: 512,
-      parseRuns: 10,
-      renderRuns: 8,
-    ),
-    _BenchCase(
-      id: 'real_jovial_mask2',
-      category: 'real_world',
-      path: '$pubHosted/jovial_svg-1.1.29/demo/assets/svg/mask2.svg',
-      width: 512,
-      height: 512,
-      parseRuns: 8,
-      renderRuns: 6,
-    ),
-    _BenchCase(
-      id: 'real_jovial_swiss_xvii',
-      category: 'real_world',
-      path: '$pubHosted/jovial_svg-1.1.29/demo/assets/svg/swiss-xvii.svg',
-      width: 512,
-      height: 512,
-      parseRuns: 6,
-      renderRuns: 5,
-    ),
+    if (fsvgPkg != null)
+      _BenchCase(
+        id: 'real_ghostscript_tiger',
+        category: 'real_world',
+        path: '$fsvgPkg/example/assets/wikimedia/Ghostscript_Tiger.svg',
+        width: 512,
+        height: 512,
+        parseRuns: 20,
+        renderRuns: 10,
+      ),
+    if (fsvgPkg != null)
+      _BenchCase(
+        id: 'real_firefox_logo',
+        category: 'real_world',
+        path: '$fsvgPkg/example/assets/wikimedia/Firefox_Logo_2017.svg',
+        width: 512,
+        height: 512,
+        parseRuns: 30,
+        renderRuns: 10,
+      ),
+    if (fsvgPkg != null)
+      _BenchCase(
+        id: 'real_blend_devil',
+        category: 'real_world',
+        path: '$fsvgPkg/example/assets/simple/blend_mode_devil.svg',
+        width: 512,
+        height: 512,
+        parseRuns: 30,
+        renderRuns: 10,
+      ),
+    if (mapPkg != null)
+      _BenchCase(
+        id: 'real_app_copilot',
+        category: 'real_world',
+        path: '$mapPkg/assets/icons/copilot.svg',
+        width: 512,
+        height: 512,
+        parseRuns: 12,
+        renderRuns: 8,
+      ),
+    if (flagPkg != null)
+      _BenchCase(
+        id: 'real_flag_serbia',
+        category: 'real_world',
+        path: '$flagPkg/res/svg/rs.svg',
+        width: 512,
+        height: 384,
+        parseRuns: 10,
+        renderRuns: 8,
+      ),
+    if (jovPkg != null)
+      _BenchCase(
+        id: 'real_jovial_ornamental',
+        category: 'real_world',
+        path: '$jovPkg/demo/assets/svg/ornamental.svg',
+        width: 512,
+        height: 512,
+        parseRuns: 10,
+        renderRuns: 8,
+      ),
+    if (jovPkg != null)
+      _BenchCase(
+        id: 'real_jovial_mask2',
+        category: 'real_world',
+        path: '$jovPkg/demo/assets/svg/mask2.svg',
+        width: 512,
+        height: 512,
+        parseRuns: 8,
+        renderRuns: 6,
+      ),
+    if (jovPkg != null)
+      _BenchCase(
+        id: 'real_jovial_swiss_xvii',
+        category: 'real_world',
+        path: '$jovPkg/demo/assets/svg/swiss-xvii.svg',
+        width: 512,
+        height: 512,
+        parseRuns: 6,
+        renderRuns: 5,
+      ),
   ];
 
   final active = candidates.where((c) => File(c.path).existsSync()).toList();
@@ -304,37 +331,41 @@ void main(List<String> args) {
 
     // Real-world 100-icon UI grid workload (75 flags + 25 map_launcher icons)
     final iconSources = <String>[];
-    final flagDir = Directory('$pubHosted/country_flags-4.1.2/res/svg');
-    if (flagDir.existsSync()) {
-      final files =
-          flagDir
-              .listSync()
-              .whereType<File>()
-              .where((f) => f.path.endsWith('.svg'))
-              .toList()
-            ..sort((a, b) => a.path.compareTo(b.path));
-      for (final f in files) {
-        if (iconSources.length >= 75) break;
-        final txt = f.readAsStringSync();
-        if (!txt.contains('<!DOCTYPE') && !txt.contains('<!ENTITY')) {
-          iconSources.add(txt);
+    if (flagPkg != null) {
+      final flagDir = Directory('$flagPkg/res/svg');
+      if (flagDir.existsSync()) {
+        final files =
+            flagDir
+                .listSync()
+                .whereType<File>()
+                .where((f) => f.path.endsWith('.svg'))
+                .toList()
+              ..sort((a, b) => a.path.compareTo(b.path));
+        for (final f in files) {
+          if (iconSources.length >= 75) break;
+          final txt = f.readAsStringSync();
+          if (!txt.contains('<!DOCTYPE') && !txt.contains('<!ENTITY')) {
+            iconSources.add(txt);
+          }
         }
       }
     }
-    final mapDir = Directory('$pubHosted/map_launcher-4.6.0/assets/icons');
-    if (mapDir.existsSync()) {
-      final files =
-          mapDir
-              .listSync()
-              .whereType<File>()
-              .where((f) => f.path.endsWith('.svg'))
-              .toList()
-            ..sort((a, b) => a.path.compareTo(b.path));
-      for (final f in files) {
-        if (iconSources.length >= 100) break;
-        final txt = f.readAsStringSync();
-        if (!txt.contains('<!DOCTYPE') && !txt.contains('<!ENTITY')) {
-          iconSources.add(txt);
+    if (mapPkg != null) {
+      final mapDir = Directory('$mapPkg/assets/icons');
+      if (mapDir.existsSync()) {
+        final files =
+            mapDir
+                .listSync()
+                .whereType<File>()
+                .where((f) => f.path.endsWith('.svg'))
+                .toList()
+              ..sort((a, b) => a.path.compareTo(b.path));
+        for (final f in files) {
+          if (iconSources.length >= 100) break;
+          final txt = f.readAsStringSync();
+          if (!txt.contains('<!DOCTYPE') && !txt.contains('<!ENTITY')) {
+            iconSources.add(txt);
+          }
         }
       }
     }

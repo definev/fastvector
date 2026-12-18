@@ -161,14 +161,17 @@ def format_markdown_report(report: dict[str, Any]) -> str:
                 and sc_data[e]["surfaceflinger"].get("sf_fps", 0) > 0
                 for e in engines
             )
+            mem_label = (
+                "PSS (MB)" if meta.get("platform") == "android" else "RSS (MB)"
+            )
             if has_sf:
                 lines.append(
-                    "| Engine | FPS | SF FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | PSS (MB) |"
+                    f"| Engine | FPS | SF FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | {mem_label} |"
                 )
                 lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
             else:
                 lines.append(
-                    "| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | RSS (MB) |"
+                    f"| Engine | FPS | UI p50 / p95 (ms) | Raster p50 / p95 (ms) | Total p50 / p95 (ms) | Jank >1× / >2× (%) | CPU % | {mem_label} |"
                 )
                 lines.append("|---|---:|---:|---:|---:|---:|---:|---:|")
 
