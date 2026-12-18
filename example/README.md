@@ -1,28 +1,34 @@
-# FastLottie Examples
+# FastLottie Gallery
 
-A runnable four-tab showcase workbench and practical copy-paste recipes for loading, controlling, sharing, and optimizing 2D Lottie (`.json`), dotLottie (`.lottie`) and Telegram sticker (`.tgs`) animations with `fastlottie`.
-
-## Running the Showcase App
-
-This directory includes a standalone Flutter showcase (`example/lib/main.dart`) bundling a dotLottie v2 demo and 230 gallery animations (200 Google Animated Noto Emoji `.tgs` stickers, 24 `useAnimations` UI icons, `AndroidWave`, and 5 stress fixtures) across four interactive tabs:
-
-1. **Sticker & UI Grid:** 230 bundled animations plus a 24-tile deduplication pack mode, `resolutionScale`, `maximumFrameRate`, `FastLottieRenderMode.poster`, and shared `FastLottieRasterCache` controls.
-2. **Render Tiers & Timeline Scrubber:** Compare **Tier B (Shared Raster Mini-Strip)**, **Tier C (Direct Vector + `FastLottiePictureCache`)**, and **Tier A (`FastLottiePlayer.prepareRaster` + `FastLottieView`)** side-by-side, scrub frames manually, and test `UnsupportedLottieException` path diagnostics with retry recovery.
-3. **Playback Scope Feed:** Scrollable feed driven by `FastLottiePlaybackScope` (`active`, `prewarm`, `hidden`) over pre-compiled shared compositions.
-4. **[dotLottie](lib/tabs/dotlottie_tab.dart)** — Switch between Orbit, Rocket and Star in [cosmos.lottie](assets/showcase/cosmos.lottie). Try Coral, Lagoon and the animated Aurora theme. Pause or drag the slider to compare themes at the same frame. Changing animations starts the new timeline at frame zero and keeps the selected theme when compatible.
-
-The dotLottie tab loads the bundle once and compiles each animation on first selection. Watch **Compiles** while switching themes or changing Body, Light, Shade and Ice. Use **Scale** to multiply the animated layer scale, or **Reset scale** to restore it. The count stays fixed because the demo calls `composition.withStyle`. Overrides persist across themes. Tap a selected swatch to restore that slot or **Reset colors** to restore all theme colors. The sample works offline.
+Run the Flutter app from this directory. All demos use local artwork unless you submit an HTTPS URL in Source lab.
 
 ```sh
-cd example
 flutter pub get
-flutter test          # Runs example/test/widget_test.dart
-
-# Open the dotLottie tab directly, or omit the flag to start on the grid.
-flutter run --dart-define=DOTLOTTIE_DEMO=true
+flutter run
+flutter test
 ```
 
-See [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) (and the in-app **Credits** sheet) for full upstream author credits and open-source licenses.
+Use `flutter run --dart-define=DOTLOTTIE_DEMO=true` to open the bundle editor directly.
+
+## Explore
+
+Choose an animated poster in **Gallery** or find its API in **Labs**. The pause button stops the previews. **Stickers** and **Icons** have their own playback controls.
+
+| Demo | Try it |
+| --- | --- |
+| [Funky Chick](lib/labs/remix.dart) | Drag the dancer, recolor the feathers and glasses, or tap the sparkles for RGB keyframes. Expand Colors & transforms for named paths. |
+| [Stickers](lib/labs/stickers.dart) | Search 200 TGS stickers. Hold or right-click to save for this session. Tap to open the timeline. |
+| [Motion icons](lib/labs/icons.dart) | Try 24 UI icons with live color and stroke controls. Switch to Fill or Line for 24 weather icons. Choose Tap, Loop or Wave and open the large preview in Timeline. |
+| [dotLottie](lib/tabs/dotlottie_tab.dart) | Swipe between Octopus, Crab and Whale in [reef.lottie](assets/showcase/reef.lottie). Tap to pause, try Aurora or override a color slot. The layers counter shows how many animations have compiled. |
+| [Timeline](lib/labs/player.dart) | Scrub five LottieFiles illustrations. Step, reverse, zoom or drag the split between raster and vector. Baked prepares a full loop in a 16 MiB pixel budget. Try the morph, dash and static fixtures from the picker. |
+| [Shape mixer](lib/labs/operators.dart) | Recolor a daisy with gradient stops, then change the petal count, corners, trim and merge operations. |
+| [Layers](lib/labs/operators.dart) | Change the water below the frog with 17 blend modes, masks and normal or inverted alpha and luma mattes. |
+| [Canvas trail](lib/labs/trail.dart) | Draw a path for a single player sampled at different times with `draw`. |
+| [Shared cache](lib/labs/cache.dart) | Share one composition across up to 144 views. Change resolution and FPS, switch to poster or picture caching and inspect live counters. |
+| [Playback scope](lib/labs/scope.dart) | Swipe the deck. Auto activates the center and prewarms its neighbors. The map shows the playback policy for all 36 positions. |
+| [Source lab](lib/labs/source.dart) | Edit JSON, try [expressions, time remapping and effects](lib/labs/presets.dart), or load an HTTPS URL. Add an extra field and compare strict errors with lenient warnings. Browser requests require CORS. |
+
+[Artwork credits and licenses](assets/ATTRIBUTION.md) are also available from the info button.
 
 ## Setup (In Your Own App)
 
@@ -32,13 +38,13 @@ Add `fastlottie` to your `pubspec.yaml` and declare any local animations you wan
 dependencies:
   flutter:
     sdk: flutter
-  fastlottie: ^2.0.0
+  fastlottie: ^2.1.1
 
 flutter:
   assets:
     - assets/animation.json
     - assets/sticker.tgs
-    - assets/cosmos.lottie
+    - assets/reef.lottie
 ```
 
 ---

@@ -48,33 +48,35 @@ void main() {
     }
   });
 
-  test(
-    'cosmos.lottie has three distinct animations and three themes',
-    () async {
-      TestWidgetsFlutterBinding.ensureInitialized();
-      final bytes = Uint8List.sublistView(
-        await rootBundle.load(DotLottieTab.asset),
-      );
-      final manifest = DotLottieManifest.fromBytes(bytes);
-      expect(manifest.animationIds, ['Orbit', 'Rocket', 'Star']);
-      final keys = <String>{};
-      for (final id in manifest.animationIds) {
-        final themes = manifest.themeIdsFor(id);
-        expect(themes, ['Coral', 'Lagoon', 'Aurora']);
-        for (final theme in themes) {
-          final comp = FastLottieComposition.fromBytes(
-            bytes,
-            options: FastLottieOptions(
-              animationId: id,
-              style: FastLottieStyle(themeId: theme),
-            ),
-          );
-          expect(comp.isStatic, isFalse);
-          expect(keys.add(comp.contentKey), isTrue, reason: '$id / $theme');
-        }
+  test('reef.lottie has three distinct animations and three themes', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final bytes = Uint8List.sublistView(
+      await rootBundle.load(DotLottieTab.asset),
+    );
+    final manifest = DotLottieManifest.fromBytes(bytes);
+    expect(manifest.animationIds, ['Octopus', 'Crab', 'Whale']);
+    final keys = <String>{};
+    for (final id in manifest.animationIds) {
+      final themes = manifest.themeIdsFor(id);
+      expect(themes, ['Coral', 'Lagoon', 'Aurora']);
+      for (final theme in themes) {
+        final comp = FastLottieComposition.fromBytes(
+          bytes,
+          options: FastLottieOptions(
+            animationId: id,
+            indexProperties: true,
+            style: FastLottieStyle(themeId: theme),
+          ),
+        );
+        expect(comp.isStatic, isFalse);
+        expect(
+          comp.bindings.map((b) => b.slot),
+          containsAll(['body', 'light', 'shade', 'accent']),
+        );
+        expect(keys.add(comp.contentKey), isTrue, reason: '$id / $theme');
       }
-    },
-  );
+    }
+  });
 
   testWidgets('dotLottie keeps the paused frame across theme changes', (
     tester,
@@ -99,166 +101,286 @@ void main() {
       for (final v in w.composition.options.style.values)
         v.target.names.single: v.samples.single,
     };
-    final orbit = await selected('Orbit', 'Coral');
+    final octopus = await selected('Octopus', 'Coral');
     await tester.pump(const Duration(milliseconds: 200));
     await tester.tap(find.byTooltip('Pause'));
     await tester.pump();
-    final frame = orbit.controller!.value;
+    final frame = octopus.controller!.value;
     expect(frame, greaterThan(0));
     await tester.tap(find.text('Lagoon'));
-    final lagoon = await selected('Orbit', 'Lagoon');
+    final lagoon = await selected('Octopus', 'Lagoon');
     expect(lagoon.controller!.value, frame);
-    expect(lagoon.composition.contentKey, isNot(orbit.composition.contentKey));
-    expect(lagoon.composition.sharesAnimationWith(orbit.composition), isTrue);
-    expect(find.text('Compiles: 1'), findsOneWidget);
+    expect(
+      lagoon.composition.contentKey,
+      isNot(octopus.composition.contentKey),
+    );
+    expect(lagoon.composition.sharesAnimationWith(octopus.composition), isTrue);
+    expect(find.byTooltip('Compiles: 1'), findsOneWidget);
     await tester.tap(find.byTooltip('Body · Blue'));
     await tester.pump();
-    final blue = await selected('Orbit', 'Lagoon');
+    final blue = await selected('Octopus', 'Lagoon');
     expect(colors(blue), {'body': 0x529aff});
     expect(blue.composition.contentKey, isNot(lagoon.composition.contentKey));
     expect(blue.controller!.value, frame);
+    await tester.tap(find.text('Light'));
+    await tester.pump();
     await tester.tap(find.byTooltip('Light · Mint'));
     await tester.pump();
     await tester.tap(find.text('Aurora'));
     await tester.pump();
-    final custom = await selected('Orbit', 'Aurora');
+    final custom = await selected('Octopus', 'Aurora');
     expect(colors(custom), {'body': 0x529aff, 'light': 0x49ebaf});
-    expect(custom.composition.sharesAnimationWith(orbit.composition), isTrue);
+    expect(custom.composition.sharesAnimationWith(octopus.composition), isTrue);
+    await tester.tap(find.text('Body'));
+    await tester.pump();
     await tester.tap(find.byTooltip('Body · Blue'));
     await tester.pump();
-    expect(colors((await selected('Orbit', 'Aurora'))), {'light': 0x49ebaf});
-    await tester.tap(find.text('Reset colors'));
+    expect(colors((await selected('Octopus', 'Aurora'))), {'light': 0x49ebaf});
+    await tester.ensureVisible(find.byTooltip('Reset colors'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Reset colors'));
     await tester.pump();
     await tester.tap(find.text('Lagoon'));
     await tester.pump();
-    final reset = await selected('Orbit', 'Lagoon');
+    final reset = await selected('Octopus', 'Lagoon');
     expect(reset.composition.contentKey, lagoon.composition.contentKey);
     expect(reset.controller!.value, frame);
-    expect(find.text('Compiles: 1'), findsOneWidget);
+    expect(find.byTooltip('Compiles: 1'), findsOneWidget);
     final scale = tester.widget<Slider>(
       find.byKey(const Key('dotlottie-scale')),
     );
     scale.onChanged!(.75);
     await tester.pump();
-    final scaled = await selected('Orbit', 'Lagoon');
+    final scaled = await selected('Octopus', 'Lagoon');
     expect(scaled.composition.contentKey, isNot(reset.composition.contentKey));
-    expect(scaled.composition.sharesAnimationWith(orbit.composition), isTrue);
+    expect(scaled.composition.sharesAnimationWith(octopus.composition), isTrue);
     expect(scaled.controller!.value, frame);
-    expect(find.text('Compiles: 1'), findsOneWidget);
+    expect(find.byTooltip('Compiles: 1'), findsOneWidget);
     scale.onChanged!(1);
     await tester.pump();
-    await tester.tap(find.text('Rocket'));
+    await tester.drag(
+      find.byKey(const Key('reef-player')),
+      const Offset(-145, 0),
+    );
     await tester.pump();
-    await tester.tap(find.text('Star'));
-    final star = await selected('Star', 'Lagoon');
-    expect(star.controller!.value, 0);
+    await selected('Crab', 'Lagoon');
+    await tester.tap(find.text('Whale'));
+    final whale = await selected('Whale', 'Lagoon');
+    expect(whale.controller!.value, 0);
     await tester.tap(find.text('Aurora'));
-    await selected('Star', 'Aurora');
+    await selected('Whale', 'Aurora');
     await tester.tap(find.byTooltip('Play'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
-    expect(star.controller!.value, greaterThan(0));
+    expect(whale.controller!.value, greaterThan(0));
     await tester.tap(find.byKey(const Key('dotlottie-progress')));
     await tester.pump();
-    expect(star.controller!.value, closeTo(.5, .05));
+    expect(whale.controller!.value, closeTo(.5, .05));
     expect(find.byTooltip('Play'), findsOneWidget);
-    await tester.tap(find.text('Orbit'));
+    await tester.tap(find.text('Octopus'));
     await tester.pump();
-    final cached = await selected('Orbit', 'Aurora');
-    expect(cached.composition.sharesAnimationWith(orbit.composition), isTrue);
-    expect(find.text('Compiles: 3'), findsOneWidget);
+    final cached = await selected('Octopus', 'Aurora');
+    expect(cached.composition.sharesAnimationWith(octopus.composition), isTrue);
+    expect(find.byTooltip('Compiles: 3'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets(
-    'showcase tabs, credits, pipeline modes, and error diagnostics work cleanly',
-    (tester) async {
-      await tester.pumpWidget(const FastLottieExampleApp());
-      await _pumpUntilFound(tester, find.text('Grinning Face'));
+  testWidgets('Browse, save and inspect a sticker on a phone', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(375, 812));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const FastLottieExampleApp());
+    await tester.tap(find.byTooltip('Pause previews'));
+    await tester.pump();
+    expect(find.byTooltip('Play previews'), findsOneWidget);
+    await tester.tap(find.byTooltip('Credits'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Google Noto Emoji'), findsOneWidget);
+    expect(find.text('Meteocons'), findsOneWidget);
+    expect(find.text('Generative Icons'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.tap(find.text('Stickers').last);
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'Fox');
+    await tester.pump();
+    final fox = find.byKey(const ValueKey('emoji_1f98a'));
+    await tester.longPress(fox);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Favorites'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Poster'));
+    await tester.pump();
+    expect(find.byTooltip('Animate'), findsOneWidget);
+    await tester.tap(fox);
+    await _pumpUntilFound(tester, find.text('Split'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Split'));
+    await tester.pump();
+    expect(find.text('Raster'), findsNWidgets(2));
+    await tester.tap(find.byTooltip('Next frame'));
+    await tester.pump();
+    expect(find.byTooltip('Play'), findsOneWidget);
+    await tester.tap(find.byTooltip('Reverse playback'));
+    await tester.pump();
+    await tester.tap(find.text('Baked'));
+    await tester.pump();
+    await _pumpUntilFound(tester, find.byType(FastLottieView));
+    expect(
+      tester
+          .widget<FastLottieView>(find.byType(FastLottieView))
+          .player
+          .rasterBytes,
+      inInclusiveRange(1, 16 << 20),
+    );
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
 
-      // Tab 1: Sticker & UI Grid renders controls, filters, and author credits.
-      expect(find.text('Showing 235 of 235 bundled assets.'), findsOneWidget);
-      expect(find.text('Credits'), findsOneWidget);
+  testWidgets('Icons support tap, wave, loop and style edits', (tester) async {
+    await tester.pumpWidget(const FastLottieExampleApp());
+    await tester.tap(find.text('Icons'));
+    await tester.pump();
+    await _pumpUntilFound(tester, find.byType(FastLottie));
+    await tester.tap(find.text('Wave'));
+    await tester.pump();
+    await tester.tap(find.text('Fill'));
+    await tester.pump();
+    await tester.tap(find.text('Line'));
+    await tester.pump();
+    expect(find.text('Rainbow'), findsOneWidget);
+    await tester.tap(find.text('UI'));
+    await tester.pump();
+    await _pumpUntilFound(
+      tester,
+      find.byWidgetPredicate(
+        (w) => w is FastLottie && w.composition.width == 32,
+      ),
+    );
+    final gift = find.byKey(const ValueKey('ui-gift'));
+    await _pumpUntilFound(
+      tester,
+      find.descendant(of: gift, matching: find.byType(FastLottie)),
+    );
+    await tester.tap(gift);
+    await tester.pump();
+    expect(find.text('Gift'), findsOneWidget);
+    await tester.tap(find.byTooltip('Pine'));
+    await tester.pump();
+    await tester.tap(find.text('Loop'));
+    await tester.pump();
+    await tester.tap(find.text('Tap'));
+    await tester.pump();
+    tester.widget<Slider>(find.byKey(const Key('icon-stroke'))).onChanged!(
+      2.75,
+    );
+    await tester.pump();
+    final icon = tester.widget<FastLottie>(
+      find.descendant(of: gift, matching: find.byType(FastLottie)),
+    );
+    expect(icon.composition.options.style.values.last.samples.single, 2.75);
+    await tester.tap(gift);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(icon.controller!.value, greaterThan(0));
+    expect(
+      icon.composition.options.style.values.first.samples.single,
+      0x006b50,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
 
-      await tester.tap(find.text('Poster'));
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.tap(find.text('0.5×'));
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.tap(find.text('Clear Cache'));
-      await tester.pump(const Duration(milliseconds: 50));
+  testWidgets('Labs expose shared rendering and visibility policies', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const FastLottieExampleApp());
+    await tester.tap(find.text('Labs'));
+    await tester.pump();
+    await tester.scrollUntilVisible(
+      find.text('Shared cache'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+    await tester.tap(find.text('Shared cache'));
+    await _pumpUntilFound(tester, find.text('Vector'));
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.tap(find.text('Vector'));
+    await tester.pump();
+    await tester.tap(find.text('64'));
+    await _pumpUntilFound(tester, find.byType(FastLottie));
+    await tester.pump();
+    final players = tester.widgetList<FastLottie>(find.byType(FastLottie));
+    expect(players, hasLength(64));
+    expect(players.map((p) => p.composition).toSet(), hasLength(1));
+    await tester.tap(find.text('Clear cache'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pump();
+    await tester.scrollUntilVisible(
+      find.text('Playback scope'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+    await tester.tap(find.text('Playback scope'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.tap(find.byTooltip('Next'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('2 / 36'), findsOneWidget);
+    await tester.tap(find.text('Hide all'));
+    await tester.pump();
+    expect(find.text('36'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
-      // Open Author Credits sheet and check upstream authors & licenses.
-      await tester.tap(find.text('Credits'));
-      for (var i = 0; i < 8; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-      expect(find.text('Asset Credits & Open-Source Licenses'), findsOneWidget);
-      expect(find.textContaining('Google LLC'), findsOneWidget);
-      expect(find.textContaining('useAnimations'), findsWidgets);
-      expect(find.textContaining('Airbnb'), findsWidgets);
-      await tester.tap(find.text('Close'));
-      for (var i = 0; i < 8; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-
-      // Tab 2: Render Tiers, Frame Scrubber, and UnsupportedLottieException demo.
-      await tester.tap(
-        find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Render Tiers'),
-        ),
-      );
-      await _pumpUntilFound(tester, find.text('Play Once'));
-      expect(find.text('Tier B · Shared Raster'), findsOneWidget);
-
-      await tester.ensureVisible(find.text('Tier C · Direct Vector'));
-      await tester.tap(find.text('Tier C · Direct Vector'));
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(find.textContaining('Vector PictureCache'), findsOneWidget);
-
-      await tester.ensureVisible(find.text('Test Unsupported Feature'));
-      await tester.pump();
-      await tester.tap(find.text('Test Unsupported Feature'));
-      await _pumpUntilFound(
-        tester,
-        find.textContaining(r'$.layers[0].shapes[1].ty'),
-      );
-      await tester.ensureVisible(find.text('Recover & Retry'));
-      await tester.pump();
-      expect(find.textContaining(r'$.layers[0].shapes[1].ty'), findsOneWidget);
-      await tester.tap(find.text('Recover & Retry'));
-      for (var i = 0; i < 8; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 25)),
-        );
-        await tester.pump(const Duration(milliseconds: 25));
-      }
-      expect(find.text('Recover & Retry'), findsNothing);
-
-      // Tab 3: Playback Scope lifecycle feed.
-      await tester.tap(
-        find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Playback Scope'),
-        ),
-      );
-      await _pumpUntilFound(tester, find.text('#1 · Grinning Face'));
-      expect(find.text('All Hidden'), findsOneWidget);
-      await tester.tap(find.text('All Hidden'));
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(find.text('Hidden: 36'), findsOneWidget);
-
-      await tester.tap(find.text('dotLottie'));
-      await _pumpUntilFound(
-        tester,
-        find.byKey(const Key('dotlottie-progress')),
-      );
-      expect(find.text('cosmos.lottie'), findsOneWidget);
-      expect(find.byType(FastLottie), findsOneWidget);
-
-      // Dispose cleanly so workers and repeating timers tear down cleanly.
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-    },
-  );
+  testWidgets('Source errors recover and lenient mode surfaces warnings', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const FastLottieExampleApp());
+    await tester.tap(find.text('Labs'));
+    await tester.pump();
+    await tester.scrollUntilVisible(
+      find.text('Source lab'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+    await tester.tap(find.text('Source lab'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    await _pumpUntilFound(tester, find.textContaining('frames ·'));
+    await tester.tap(find.text('Extra field'));
+    await _pumpUntilFound(tester, find.text('Retry'));
+    expect(find.textContaining(r'$.extra', findRichText: true), findsWidgets);
+    await tester.tap(find.text('Lenient'));
+    await _pumpUntilFound(
+      tester,
+      find.textContaining('Ignored extra metadata', findRichText: true),
+    );
+    expect(
+      find.textContaining('Ignored extra metadata', findRichText: true),
+      findsWidgets,
+    );
+    await tester.tap(find.text('Reset'));
+    await tester.pump();
+    await _pumpUntilFound(tester, find.textContaining('frames ·'));
+    expect(find.textContaining(r'$.extra', findRichText: true), findsNothing);
+    await tester.tap(find.text('URL'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'bad-link');
+    await tester.tap(find.text('Run'));
+    await tester.pump();
+    expect(
+      find.textContaining('Enter an HTTPS URL', findRichText: true),
+      findsWidgets,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
 }
