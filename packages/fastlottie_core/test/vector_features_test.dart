@@ -760,4 +760,85 @@ void main() {
       );
     }
   });
+
+  test('RasterWorkerPool routes surfaceJob errors to onSurfaceError instead of onStripError', () async {
+    final scene = load(bytes(doc([rect(), fill()])));
+    final listener = _RecordingWorkerListener();
+    Object? surfaceError;
+    final pool = RasterWorkerPool<String>(
+      listener: listener,
+      maximumCompressedMemoryBytes: 1024 * 1024,
+      maximumDiskBytes: 0,
+      workerCount: 1,
+      onSurfaceError: (ctx, error, {required interrupted}) {
+        surfaceError = error;
+      },
+    );
+    addTearDown(pool.dispose);
+    pool.debugFailContentKey = 'fail-surface';
+    pool.dispatchSurfaceFrame(
+      context: 'entry-1',
+      shard: 0,
+      dispatchedGen: 1,
+      scene: scene,
+      sourceBytes: null,
+      contentKey: 'fail-surface',
+      entryKey: 'entry-1',
+      frameIndex: 0,
+      startFrame: 0,
+      frameStep: 1,
+      width: 32,
+      height: 32,
+      totalFrames: 1,
+      poster: true,
+      surfaceHandle: 1,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(surfaceError, isA<StateError>());
+    expect(listener.stripErrors, 0);
+  });
+}
+
+final class _RecordingWorkerListener implements RasterWorkerListener<String> {
+  int stripErrors = 0;
+
+  @override
+  void onStripCancelled(String context, int dispatchedGen) {}
+
+  @override
+  void onStripError(String context, Object error) {
+    stripErrors++;
+  }
+
+  @override
+  void onStripReady(
+    String context,
+    int dispatchedGen, {
+    required String entryKey,
+    required int stripStart,
+    required int stripCount,
+    required int stripWidth,
+    required int stripHeight,
+    required Uint8List bgraBytes,
+    required bool vectorRendered,
+    required int vectorCount,
+    required bool compressedHit,
+    required int compressedCount,
+    required int entryDiskBytes,
+    required int renderMicros,
+    required int kernelCalls,
+    required int geometryCopyBytes,
+    required int transferBytes,
+    required int fpHi,
+    required int fpLo,
+    required int cropX,
+    required int cropY,
+    required int cropW,
+    required int cropH,
+    required int uniqueCount,
+    required Uint8List? slotMap,
+  }) {}
+
+  @override
+  void onWorkerInterrupted(String context, Object error) {}
 }

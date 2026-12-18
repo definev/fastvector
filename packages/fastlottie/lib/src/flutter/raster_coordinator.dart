@@ -16,6 +16,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
       deduplicateImageUploads: cache.deduplicateImageUploads,
       diskCacheDirectory: diskCacheDirectory,
       onSurfaceReady: _onSurfaceReady,
+      onSurfaceError: _onSurfaceError,
     );
   }
 
@@ -509,9 +510,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
         cacheOnlyPrewarm: true,
       );
     } catch (error) {
-      entry.surfaceInFlight = false;
-      entry.surfaceInFlightIsPrewarm = false;
-      onStripError(entry, error);
+      _onSurfaceError(entry, error, interrupted: false);
     }
   }
 
@@ -559,9 +558,40 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
         surfaceHandle: entry.surfaceHandle,
       );
     } catch (error) {
-      entry.surfaceInFlight = false;
-      entry.surfaceInFlightIsPrewarm = false;
-      onStripError(entry, error);
+      _onSurfaceError(entry, error, interrupted: false);
+    }
+  }
+
+  void _onSurfaceError(
+    _RasterEntry entry,
+    Object error, {
+    required bool interrupted,
+  }) {
+    final wasPrewarm = entry.surfaceInFlightIsPrewarm;
+    entry.surfaceInFlight = false;
+    entry.surfaceInFlightIsPrewarm = false;
+    entry.pendingSurfaceFrame = -1;
+    if (_disposed || entry.retired) return;
+    if (wasPrewarm) return;
+    if (interrupted &&
+        !entry.retriedWorkerFailure &&
+        entry.surfaceHandle != 0 &&
+        entry.desiredFrameIndex >= 0 &&
+        cache._enabled &&
+        entry.users.isNotEmpty) {
+      entry.retriedWorkerFailure = true;
+      _requestSurfaceFrame(entry, entry.desiredFrameIndex);
+      return;
+    }
+    cache._lastError = error;
+    disposeEntrySurface(entry, immediate: true);
+    entry.surfaceFailed = true;
+    if (entry.users.isNotEmpty) {
+      scheduleMicrotask(() {
+        if (!_disposed && !entry.retired && entry.users.isNotEmpty) {
+          _notifyUsers(entry);
+        }
+      });
     }
   }
 
@@ -1187,6 +1217,7 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
   @override
   void onWorkerInterrupted(_RasterEntry entry, Object error) {
     entry.surfaceInFlight = false;
+    entry.surfaceInFlightIsPrewarm = false;
     if (entry.retriedWorkerFailure) {
       onStripError(entry, error);
       return;
@@ -1195,14 +1226,23 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
     if (entry.pendingStripStart < 0) {
       final desired = entry.desiredFrameIndex;
       final front = entry.rendering;
+      final fallbackIdx = entry.inFlightStripStart >= 0
+          ? entry.inFlightStripStart
+          : desired;
       final start =
           desired >= 0 &&
               (front == null ||
                   !_stripContains(front.start, front.count, desired))
           ? _stripStartFor(entry, desired)
-          : _stripStartFor(entry, entry.inFlightStripStart);
-      entry.pendingStripStart = start;
-      entry.pendingStripCount = _stripCountFor(entry, start, entry.totalFrames);
+          : (fallbackIdx >= 0 ? _stripStartFor(entry, fallbackIdx) : -1);
+      if (start >= 0) {
+        entry.pendingStripStart = start;
+        entry.pendingStripCount = _stripCountFor(
+          entry,
+          start,
+          entry.totalFrames,
+        );
+      }
     }
     _finishJob(entry, scheduleFollowup: true);
   }
@@ -1403,10 +1443,13 @@ final class _RasterCoordinator implements RasterWorkerListener<_RasterEntry> {
   void _finishJob(_RasterEntry entry, {required bool scheduleFollowup}) {
     if (fastlottieTelemetryEnabled) _decodeStarts!.remove(entry);
     final activeShard = _inFlightShards.remove(entry);
-    if (!_disposed && !_awaitingImages.remove(entry)) {
-      _releaseWorker(activeShard ?? _workerShard(entry));
+    final wasAwaiting = _awaitingImages.remove(entry);
+    if (!_disposed && !wasAwaiting && activeShard != null) {
+      _releaseWorker(activeShard);
     }
-    if (_activeJobs > 0) _activeJobs--;
+    if ((activeShard != null || wasAwaiting) && _activeJobs > 0) {
+      _activeJobs--;
+    }
     entry.inFlightStripStart = -1;
     entry.inFlightStripCount = 0;
     if (entry.users.isEmpty) {

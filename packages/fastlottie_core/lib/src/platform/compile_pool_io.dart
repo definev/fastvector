@@ -84,6 +84,7 @@ final class _CompileWorker {
     } catch (error, stack) {
       _activeJob = null;
       job.completer.completeError(error, stack);
+      if (!_closed) pool._pump();
     }
   }
 
