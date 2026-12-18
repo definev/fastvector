@@ -1,11 +1,11 @@
 {
-    "name": "fastlottie_example",
-    "short_name": "fastlottie_example",
+    "name": "FastLottie",
+    "short_name": "FastLottie",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#FAF9F5",
+    "theme_color": "#FAF9F5",
+    "description": "An interactive Lottie gallery.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -4,11 +4,14 @@ import 'package:fastlottie/fastlottie.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../gallery/reef.dart';
+import '../gallery/ui.dart';
+
 /// Plays different animations and color themes from one local v2 bundle.
 class DotLottieTab extends StatefulWidget {
   const DotLottieTab({super.key});
 
-  static const asset = 'assets/showcase/cosmos.lottie';
+  static const asset = 'assets/showcase/reef.lottie';
 
   @override
   State<DotLottieTab> createState() => _DotLottieTabState();
@@ -29,7 +32,7 @@ class _DotLottieTabState extends State<DotLottieTab>
   int _compileCount = 0;
   final _animations = <String, Future<FastLottieComposition>>{};
   final _colors = <String, Color>{};
-  double _scale = 1;
+  double _scale = 1, _drag = 0;
   FastLottieStyle get _style => FastLottieStyle(
     themeId: _theme,
     values: [
@@ -121,42 +124,27 @@ class _DotLottieTabState extends State<DotLottieTab>
     });
   }
 
-  Widget _colorRow(String slot, String label) {
-    final selected = _colors[slot];
-    return Row(
-      children: [
-        Expanded(child: Text(label)),
-        for (final entry in _palette.entries)
-          IconButton(
-            tooltip: '$label · ${entry.key}',
-            visualDensity: VisualDensity.compact,
-            isSelected: selected == entry.value,
-            onPressed: () => _updateStyle(() {
-              if (selected == entry.value) {
-                _colors.remove(slot);
-              } else {
-                _colors[slot] = entry.value;
-              }
-            }),
-            icon: DecoratedBox(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: entry.value,
-              ),
-              child: SizedBox.square(
-                dimension: 24,
-                child: selected == entry.value
-                    ? const Icon(
-                        Icons.check,
-                        size: 17,
-                        color: Color(0xff0b1129),
-                      )
-                    : null,
-              ),
-            ),
-          ),
-      ],
-    );
+  String _slot = 'body';
+  static const _slots = ['body', 'light', 'shade', 'accent'];
+  // Match the slot order and initial colors of the theme files in reef.lottie.
+  static const _swatches = {
+    'Coral': [0xffff674e, 0xffffb271, 0xffa7354d, 0xfffff1c4],
+    'Lagoon': [0xff2eddbe, 0xffaaffdb, 0xff196faf, 0xffe4ffff],
+    'Aurora': [0xffae8aff, 0xffffabef, 0xff6130ac, 0xffffeaef],
+  };
+
+  void _choose(String id) {
+    if (id == _animation) return;
+    final manifest = _manifest!;
+    final theme = manifest.themeIdsFor(id).contains(_theme)
+        ? _theme
+        : manifest.initialThemes[id];
+    unawaited(_select(id, theme));
+  }
+
+  void _move(int delta) {
+    final ids = _manifest!.animationIds;
+    _choose(ids[(ids.indexOf(_animation) + delta) % ids.length]);
   }
 
   void _togglePlayback() {
@@ -168,205 +156,233 @@ class _DotLottieTabState extends State<DotLottieTab>
     setState(() => _playing = !_playing);
   }
 
+  Widget _themeButton(String id) {
+    final selected = _theme == id;
+    return Expanded(
+      child: TextButton(
+        onPressed: () => _updateStyle(() => _theme = id),
+        style: TextButton.styleFrom(
+          foregroundColor: selected ? Colors.white : ink,
+          backgroundColor: selected ? ink : paper,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
+        ),
+        child: Column(
+          spacing: 5,
+          children: [
+            FittedBox(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 2,
+                children: [
+                  for (final c in _swatches[id]!)
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Color(c),
+                      ),
+                      child: const SizedBox.square(dimension: 14),
+                    ),
+                ],
+              ),
+            ),
+            Text(id, style: label),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final manifest = _manifest;
-    if (manifest == null && _error == null) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    final typography = Theme.of(context).textTheme;
     final comp = _composition;
-    final stage = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          height: (MediaQuery.sizeOf(context).height * .34).clamp(180.0, 340.0),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(22),
-            gradient: const RadialGradient(
-              radius: .85,
-              colors: [Color(0xff202e58), Color(0xff0b1129)],
-            ),
-          ),
-          child: _error != null
-              ? Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '$_error',
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          if (manifest == null) {
-                            setState(() => _error = null);
-                            unawaited(_load());
-                          } else {
-                            unawaited(_select(_animation, _theme));
-                          }
-                        },
-                        child: const Text('Retry'),
-                      ),
-                    ],
-                  ),
-                )
-              : comp == null
-              ? const CircularProgressIndicator()
-              : FastLottie(
+    if (_error != null) {
+      return failed(context, _error!, () {
+        if (manifest == null) {
+          setState(() => _error = null);
+          unawaited(_load());
+        } else {
+          unawaited(_select(_animation, _theme));
+        }
+      });
+    }
+    if (comp == null || manifest == null) return loading(context);
+    final current = comp.options.animationId == _animation;
+    final slotName = _slot[0].toUpperCase() + _slot.substring(1);
+    return Studio(
+      stage: GestureDetector(
+        key: const Key('reef-player'),
+        behavior: HitTestBehavior.opaque,
+        onTap: _togglePlayback,
+        onHorizontalDragStart: (_) => _drag = 0,
+        onHorizontalDragUpdate: (event) => _drag += event.delta.dx,
+        onHorizontalDragEnd: (event) {
+          final v = event.primaryVelocity ?? 0;
+          if (_drag.abs() > 34 || v.abs() > 350) {
+            _move((_drag.abs() > 34 ? _drag : v) < 0 ? 1 : -1);
+          }
+        },
+        child: CustomPaint(
+          painter: Reef(_theme),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              FractionallySizedBox(
+                widthFactor: .72,
+                heightFactor: .72,
+                child: FastLottie(
                   composition: comp,
+                  repaintBoundary: true,
                   controller: _progress,
-                  mode: const FastLottieRenderMode.vector(),
+                  mode: vector,
                   semanticLabel: comp.options.animationId,
                 ),
-        ),
-        if (comp != null && _error == null)
-          Row(
-            children: [
-              IconButton.filled(
-                tooltip: _playing ? 'Pause' : 'Play',
-                onPressed: _togglePlayback,
-                icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
               ),
-              Expanded(
-                child: AnimatedBuilder(
-                  animation: _progress,
-                  builder: (context, _) => Slider(
-                    key: const Key('dotlottie-progress'),
-                    value: _progress.value,
-                    onChanged: (value) {
-                      if (_playing) _togglePlayback();
-                      _progress.value = value;
-                    },
+              if (!current)
+                const Align(
+                  alignment: Alignment.bottomCenter,
+                  child: LinearProgressIndicator(minHeight: 3),
+                ),
+              for (final direction in [-1, 1])
+                Align(
+                  alignment: Alignment(.97 * direction, 0),
+                  child: IconButton(
+                    tooltip: direction < 0 ? 'Previous' : 'Next',
+                    onPressed: () => _move(direction),
+                    color: Colors.white,
+                    iconSize: 30,
+                    icon: Icon(
+                      direction < 0
+                          ? Icons.chevron_left_rounded
+                          : Icons.chevron_right_rounded,
+                    ),
                   ),
                 ),
-              ),
-              Text(
-                '${comp.frameRate.round()} fps',
-                style: typography.labelMedium,
-              ),
             ],
-          ),
-      ],
-    );
-    final controls = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Wrap(
-          spacing: 12,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text('cosmos.lottie', style: typography.titleLarge),
-            Text('Compiles: $_compileCount', style: typography.labelMedium),
-          ],
-        ),
-        if (manifest != null) ...[
-          const SizedBox(height: 8),
-          Text('Animation', style: typography.titleSmall),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final id in manifest.animationIds)
-                ChoiceChip(
-                  label: Text(id),
-                  selected: _animation == id,
-                  onSelected: (selected) {
-                    if (!selected) return;
-                    final theme = manifest.themeIdsFor(id).contains(_theme)
-                        ? _theme
-                        : manifest.initialThemes[id];
-                    unawaited(_select(id, theme));
-                  },
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text('Theme', style: typography.titleSmall),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final id in manifest.themeIdsFor(_animation))
-                ChoiceChip(
-                  label: Text(id),
-                  selected: _theme == id,
-                  onSelected: (selected) {
-                    if (selected) _updateStyle(() => _theme = id);
-                  },
-                ),
-            ],
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: Text('Color overrides', style: typography.titleSmall),
-              ),
-              TextButton(
-                onPressed: _colors.isEmpty
-                    ? null
-                    : () => _updateStyle(_colors.clear),
-                child: const Text('Reset colors'),
-              ),
-            ],
-          ),
-          _colorRow('body', 'Body'),
-          _colorRow('light', 'Light'),
-          _colorRow('shade', 'Shade'),
-          _colorRow('ice', 'Ice'),
-          Row(
-            children: [
-              Text('Scale ${(_scale * 100).round()}%'),
-              Expanded(
-                child: Slider(
-                  key: const Key('dotlottie-scale'),
-                  min: 0.5,
-                  max: 1.5,
-                  value: _scale,
-                  onChanged: (v) => _updateStyle(() => _scale = v),
-                ),
-              ),
-              TextButton(
-                onPressed: _scale == 1
-                    ? null
-                    : () => _updateStyle(() => _scale = 1),
-                child: const Text('Reset scale'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Aurora animates Body. Tap a selected color again to restore the theme color.',
-            style: typography.bodySmall,
-          ),
-        ],
-      ],
-    );
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
-          child: LayoutBuilder(
-            builder: (context, bounds) => bounds.maxWidth >= 700
-                ? Row(
-                    children: [
-                      Expanded(child: stage),
-                      const SizedBox(width: 32),
-                      Expanded(child: controls),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [stage, const SizedBox(height: 12), controls],
-                  ),
           ),
         ),
       ),
+      bar: Timeline(
+        _progress,
+        _togglePlayback,
+        sliderKey: const Key('dotlottie-progress'),
+        trailing: Tooltip(
+          message: 'Compiles: $_compileCount',
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 4,
+            children: [
+              const Icon(Icons.layers_outlined, size: 17, color: muted),
+              Text(
+                '$_compileCount / ${manifest.animationIds.length}',
+                style: note,
+              ),
+            ],
+          ),
+        ),
+      ),
+      controls: [
+        Options(
+          {for (final id in manifest.animationIds) id: id},
+          _animation,
+          _choose,
+        ),
+        Row(
+          spacing: 6,
+          children: [
+            for (final id in manifest.themeIdsFor(_animation)) _themeButton(id),
+          ],
+        ),
+        Row(
+          children: [
+            for (final (i, id) in _slots.indexed)
+              Expanded(
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    foregroundColor: ink,
+                    backgroundColor: _slot == id
+                        ? const Color(0xffefedf7)
+                        : null,
+                  ),
+                  onPressed: () => setState(() => _slot = id),
+                  child: FittedBox(
+                    child: Row(
+                      spacing: 4,
+                      children: [
+                        Container(
+                          width: 11,
+                          height: 11,
+                          decoration: BoxDecoration(
+                            color: _colors[id] ?? Color(_swatches[_theme]![i]),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.black12),
+                          ),
+                        ),
+                        Text(
+                          id[0].toUpperCase() + id.substring(1),
+                          style: label,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        Row(
+          children: [
+            for (final entry in _palette.entries)
+              Expanded(
+                child: IconButton(
+                  tooltip: '$slotName · ${entry.key}',
+                  onPressed: () => _updateStyle(() {
+                    if (_colors[_slot] == entry.value) {
+                      _colors.remove(_slot);
+                    } else {
+                      _colors[_slot] = entry.value;
+                    }
+                  }),
+                  icon: CircleAvatar(
+                    radius: 15,
+                    backgroundColor: entry.value,
+                    child: _colors[_slot] == entry.value
+                        ? const Icon(Icons.check_rounded, size: 18, color: ink)
+                        : null,
+                  ),
+                ),
+              ),
+            IconButton(
+              tooltip: 'Reset colors',
+              icon: const Icon(Icons.restart_alt_rounded),
+              onPressed: _colors.isEmpty
+                  ? null
+                  : () => _updateStyle(_colors.clear),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            const Icon(Icons.zoom_out_rounded),
+            Expanded(
+              child: Slider(
+                key: const Key('dotlottie-scale'),
+                min: .5,
+                max: 1.5,
+                value: _scale,
+                onChanged: (v) => _updateStyle(() => _scale = v),
+              ),
+            ),
+            TextButton(
+              onPressed: () => _updateStyle(() => _scale = 1),
+              child: Text('${(_scale * 100).round()}%'),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

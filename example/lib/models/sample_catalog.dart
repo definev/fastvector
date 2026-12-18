@@ -2035,23 +2035,6 @@ final List<SampleAnimation> timelineSamples = [
     sampleAnimations.firstWhere((item) => item.id == id),
 ];
 
-/// Curated subset used across the Render Tiers workbench selector.
-final List<SampleAnimation> workbenchSamples = [
-  for (final id in const [
-    'airbnb_android_wave',
-    'emoji_1f680',
-    'emoji_1f98a',
-    'emoji_1f389',
-    'fastlottie_morph',
-    'fastlottie_many_shapes',
-    'fastlottie_features',
-    'ua_loading2',
-    'ua_download',
-    'fastlottie_static',
-  ])
-    sampleAnimations.firstWhere((item) => item.id == id),
-];
-
 String formatBytes(int bytes) {
   if (bytes < 1024) return '$bytes B';
   if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KiB';

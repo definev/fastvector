@@ -50,7 +50,7 @@ For full API guides, code examples, and visual demonstrations, open the individu
 | [**`fastsvg_core`**](packages/fastsvg_core/README.md) | `0.1.0` | Pure Dart *(Native + Web)* | Dependency-free SVG XML/CSS parser, Secure Static Mode sandbox, immutable scene compiler, runtime styling, and vector hit-testing. |
 | [**`fastsvg`**](packages/fastsvg/README.md) | `0.1.0` | Flutter *(Native + Web)* | `FastSvg` widgets, `FastSvgController`, shared off-UI SIMD raster cache, and direct vector rendering. |
 
-- Interactive Flutter showcases: FastLottie workbench ([`example/`](example/README.md)) · FastSVG gallery ([`packages/fastsvg/example/`](packages/fastsvg/example/README.md))
+- Interactive Flutter showcases: FastLottie gallery ([`example/`](example/README.md)) · FastSVG gallery ([`packages/fastsvg/example/`](packages/fastsvg/example/README.md))
 - Head-to-head software & Flutter release benchmarks: **[`doc/benchmarks.md`](doc/benchmarks.md)** (FastLottie) · **[`doc/fastsvg.md`](doc/fastsvg.md#6-ma-trận-tương-thích-tính-năng--benchmark-image--pattern)** (FastSVG)
 
 ---
