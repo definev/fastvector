@@ -796,5 +796,185 @@ void main() {
       nativeBackend.drawPolyPath(sNative, poly, paint);
       expect(sNative.buffer.typedList, orderedEquals(sDart.buffer.typedList));
     });
+
+    test('NativeTileEngine rejects out-of-bounds contour indices safely', () {
+      final cov = NativeCoverageWorkspace.tryCreate();
+      if (cov == null) return;
+      final tile = NativeTileEngine.tryCreate(cov);
+      if (tile == null) {
+        cov.dispose();
+        return;
+      }
+      addTearDown(() {
+        tile.dispose();
+        cov.dispose();
+      });
+
+      final vx = Float32List.fromList([0, 8, 8, 0]);
+      final vy = Float32List.fromList([0, 0, 8, 8]);
+      final badStarts = [
+        Int32List.fromList([-1]),
+        Int32List.fromList([2]),
+        Int32List.fromList([0]),
+      ];
+      final badEnds = [
+        Int32List.fromList([4]),
+        Int32List.fromList([1]),
+        Int32List.fromList([99]),
+      ];
+      final closed = Uint8List.fromList([1]);
+      final scratch = Float64List(32);
+      final outX = Float32List(64);
+      final outY = Float32List(64);
+      final outS = Int32List(16);
+      final outE = Int32List(16);
+      final lut = NativePixelBuffer(1024);
+      addTearDown(lut.dispose);
+      lut.typedList.fillRange(0, 1024, 0xFFFF0000);
+
+      tile.beginFrame(16, 16, temporalMode: false, dstHasPrev: false);
+      for (var i = 0; i < badStarts.length; i++) {
+        final s = badStarts[i];
+        final e = badEnds[i];
+        expect(
+          tile.pushPoly(vx, vy, s, e, 4, 1, 0, 0, 16, 16, false, 0xFFFF0000),
+          -2,
+        );
+        expect(
+          tile.pushPolyXform(
+            vx,
+            vy,
+            s,
+            e,
+            4,
+            1,
+            1,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            16,
+            16,
+            false,
+            0xFFFF0000,
+            0,
+          ),
+          -2,
+        );
+        expect(
+          tile.pushStroke(
+            vx,
+            vy,
+            4,
+            s,
+            e,
+            closed,
+            1,
+            1.0,
+            0,
+            0,
+            4.0,
+            0.25,
+            scratch,
+            outX,
+            outY,
+            64,
+            outS,
+            outE,
+            16,
+            1,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            16,
+            16,
+            0xFFFF0000,
+          ),
+          -2,
+        );
+        expect(
+          tile.pushGradient(
+            vx,
+            vy,
+            s,
+            e,
+            4,
+            1,
+            0,
+            0,
+            16,
+            16,
+            false,
+            lut,
+            true,
+            255,
+            false,
+            1,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            16,
+            0,
+          ),
+          -2,
+        );
+      }
+    });
+
+    test('SoftwareVectorCanvas clamps out-of-bounds compositeSurfaces, compositeScratchSurface, and drawImageRect src', () {
+      for (final preferNative in [false, true]) {
+        final backend = SoftwareVectorBackend(preferNative: preferNative);
+        final dst = PixelBufferSurface(10, 10);
+        final src = PixelBufferSurface(6, 6);
+        addTearDown(() {
+          backend.dispose();
+          dst.dispose();
+          src.dispose();
+        });
+        src.buffer.typedList.fillRange(
+          0,
+          src.buffer.typedList.length,
+          0xFF00FF00,
+        );
+        final canvas = backend.openCanvas(dst);
+        addTearDown(canvas.dispose);
+
+        // Must not throw RangeError on negative or overflowing destination origins.
+        canvas.compositeScratchSurface(src, -3, -2);
+        expect(dst.buffer.typedList[0], 0xFF00FF00);
+        expect(dst.buffer.typedList[3 * 10 + 2], 0xFF00FF00);
+        expect(dst.buffer.typedList[4 * 10 + 3], 0);
+
+        dst.buffer.typedList.fillRange(0, dst.buffer.typedList.length, 0);
+        canvas.compositeSurfaces(dst, 7, 8, src, 0, 0, 6, 6, opacity: 300);
+        expect(dst.buffer.typedList[8 * 10 + 7], 0xFF00FF00);
+        expect(dst.buffer.typedList[9 * 10 + 9], 0xFF00FF00);
+
+        // Out-of-bounds src (-10..10 on 10x10 image) must map the valid [0..10]
+        // slice only to the right half of dst [5..10), not stretch across [0..10).
+        dst.buffer.typedList.fillRange(0, dst.buffer.typedList.length, 0);
+        final imgPx = Uint32List(10 * 10)..fillRange(0, 100, 0xFFFF0000);
+        final img = PixelVectorImage.fromPremultipliedBgra(10, 10, imgPx);
+        canvas.drawImageRect(
+          img,
+          const Rect2D.fromLTRB(-10, 0, 10, 10),
+          const Rect2D.fromLTRB(0, 0, 10, 10),
+          VectorPaint(),
+        );
+        expect(dst.buffer.typedList[5 * 10 + 2], 0);
+        expect(dst.buffer.typedList[5 * 10 + 7], 0xFFFF0000);
+      }
+    });
   });
 }
