@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <radialGradient id="base-stops">
+      <stop offset="0%" stop-color="#FFF176"/>
+      <stop offset="55%" stop-color="#FB8C00"/>
+      <stop offset="100%" stop-color="#B71C1C"/>
+    </radialGradient>
+    <radialGradient id="rad-xf" href="#base-stops" cx="0.5" cy="0.5" r="0.5" fx="0.32" fy="0.32"
+      gradientTransform="translate(0.5 0.5) rotate(25) scale(1.2 0.7) translate(-0.5 -0.5)"/>
+  </defs>
+  <rect x="10" y="10" width="108" height="108" rx="18" fill="url(#rad-xf)"/>
+</svg>

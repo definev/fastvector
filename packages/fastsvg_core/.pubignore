@@ -1,0 +1,18 @@
+# Local files and generated output
+*.class
+*.log
+*.pyc
+*.swp
+*.iml
+.DS_Store
+.idea/
+.vscode/
+.dart_tool/
+.flutter-plugins-dependencies
+/pubspec.lock
+/build/
+/coverage/
+/doc/api/
+
+# Workspace-level shared test fixtures live outside this package
+/test/

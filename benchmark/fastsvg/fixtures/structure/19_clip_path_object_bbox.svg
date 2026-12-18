@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <clipPath id="bbox-clip" clipPathUnits="objectBoundingBox">
+      <circle cx="0.5" cy="0.5" r="0.45"/>
+    </clipPath>
+  </defs>
+  <rect x="8" y="28" width="112" height="72" fill="#FB8C00" clip-path="url(#bbox-clip)"/>
+</svg>

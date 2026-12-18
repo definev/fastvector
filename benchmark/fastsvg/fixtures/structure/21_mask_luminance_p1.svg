@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <mask id="rgb-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="128" height="128">
+      <rect x="8" y="8" width="32" height="112" fill="#FF0000"/>
+      <rect x="48" y="8" width="32" height="112" fill="#00FF00"/>
+      <rect x="88" y="8" width="32" height="112" fill="#0000FF"/>
+    </mask>
+  </defs>
+  <rect x="0" y="0" width="128" height="128" fill="#111111" mask="url(#rgb-mask)"/>
+</svg>
