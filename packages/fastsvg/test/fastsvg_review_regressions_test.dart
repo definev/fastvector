@@ -275,4 +275,45 @@ void main() {
       expect(ready, isTrue);
     },
   );
+
+  testWidgets('onTapNode hit-tests unsized <image> once resolved', (
+    tester,
+  ) async {
+    final scene = FastSvgDocument.parse(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">'
+      '<image id="pic" x="0" y="0" href="https://example.com/pic.png"/>'
+      '</svg>',
+      options: const SvgCompileOptions(allowExternalImageRefs: true),
+    );
+    final px = PixelVectorImage.fromPremultipliedBgra(
+      16,
+      16,
+      Uint32List(16 * 16)..fillRange(0, 256, 0xFF00FF00),
+    );
+    String? tappedId;
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: FastSvg.scene(
+            scene,
+            width: 20,
+            height: 20,
+            renderMode: FastSvgRenderMode.vector,
+            imageResolver: (_) => px,
+            onTapNode: (hit) => tappedId = hit.nodeId,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+    await tester.pump();
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pump();
+    expect(tappedId, 'pic');
+  });
 }
