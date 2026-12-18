@@ -69,9 +69,9 @@ Thứ tự dưới đây là đề xuất. Nếu đo đạc cho thấy một t�
 - [ ] **05 · FastLottie** — Mở rộng bộ mẫu tương thích và lưu ảnh tham chiếu cho các lỗi đã xác nhận.
 - [ ] **06 · FastLottie** — Xác định khi biên dịch thuộc tính nào bất biến, thuộc tính nào thay đổi theo frame.
 - [ ] **07 · FastLottie** — Đánh giá frame theo nhóm layer, so với đường render đầy đủ khi phát, tua và lặp.
-- [ ] **08 · FastSVG** — Chọn bộ SVG đại diện, tạo ảnh chuẩn và ghi rõ tính năng chưa hỗ trợ.
-- [ ] **09 · FastSVG** — Đọc XML và toàn bộ lệnh path, kiểm tra cú pháp lỗi, giới hạn tài nguyên và tham chiếu vòng.
-- [ ] **10 · FastSVG** — Biên dịch một lần, dùng lại scene để vẽ trên Dart và Flutter ở nhiều kích thước.
+- [x] **08 · FastSVG** — Chọn bộ SVG đại diện ([29 mẫu + manifest + golden PNG](../benchmark/fastsvg/manifest.json)), tạo ảnh chuẩn (`rsvg-convert`) và runner so pixel ([diff_runner.py](../benchmark/fastsvg/diff_runner.py)).
+- [x] **09 · FastSVG** — Đọc XML không phụ thuộc ngoài và toàn bộ lệnh path (`packages/fastsvg_core`), kiểm tra cú pháp lỗi, chặn DTD/script/external IO, giới hạn tài nguyên và tham chiếu vòng.
+- [x] **10 · FastSVG** — Biên dịch một lần ra `FastSvgScene` bất biến, dùng lại scene vẽ 20/20 mẫu P0 đạt chuẩn trên cả Dart CPU và Flutter (`packages/fastsvg`) với 0 lần dựng lại `ui.Path` sau lần vẽ đầu.
 
 ## 3. FastLottie
 
@@ -104,6 +104,8 @@ So sánh chi phí cập nhật tile với vẽ lại toàn bộ trên cả cản
 Kiểm chứng việc chia sẻ composition, bỏ qua frame trùng, dừng vẽ ngoài màn hình, prewarm theo hướng cuộn và điều chỉnh cache theo DPR hoặc áp lực bộ nhớ. Xem [playback](playback-experiments.md) và [ngân sách cache](lod-cache.md).
 
 ## 4. FastSVG
+
+Xem [kế hoạch phát triển FastSVG](fastsvg.md) để đối chiếu renderer, các phần FastVector còn thiếu, API tùy biến lúc chạy và điều kiện qua từng mốc. [Khảo sát SVG ban đầu](../benchmark/fastsvg/README.md) ghi lại bộ mẫu và cách lặp lại các phép thử.
 
 Tập trung vào icon, illustration và asset của design system trong ứng dụng Flutter. Mức P0 xác định phạm vi bản thử nghiệm đầu tiên. Mỗi tính năng chưa hỗ trợ cần có chẩn đoán chỉ rõ phần tử hoặc thuộc tính liên quan.
 

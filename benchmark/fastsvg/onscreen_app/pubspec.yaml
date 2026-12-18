@@ -1,0 +1,40 @@
+name: fastsvg_onscreen_bench
+description: Standalone on-screen AOT Flutter benchmark harness comparing FastSVG vs flutter_svg (SVG & .vec) vs jovial_svg on macOS and Android.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  fastsvg:
+    path: ../../../packages/fastsvg
+  fastsvg_core:
+    path: ../../../packages/fastsvg_core
+  fastvector:
+    path: ../../../packages/fastvector
+  fastvector_flutter:
+    path: ../../../packages/fastvector_flutter
+  flutter_svg: ^2.3.2
+  vector_graphics: ^1.1.0
+  vector_graphics_compiler: ^1.1.0
+  jovial_svg: ^1.1.29
+
+dependency_overrides:
+  fastsvg:
+    path: ../../../packages/fastsvg
+  fastsvg_core:
+    path: ../../../packages/fastsvg_core
+  fastvector:
+    path: ../../../packages/fastvector
+  fastvector_flutter:
+    path: ../../../packages/fastvector_flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

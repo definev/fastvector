@@ -1,0 +1,112 @@
+{
+  "meta": {
+    "platform": "macos",
+    "platform_label": "macOS (Impeller/Metal)",
+    "device": "Apple M5 (macOS 27.2.1)",
+    "target_refresh_hz": 120.0,
+    "warmup_sec": 2,
+    "measure_sec": 6,
+    "cold_repeats": 3,
+    "timestamp": "2026-12-18T00:57:41.356319"
+  },
+  "results": {
+    "S7": {
+      "fastsvg_raster": {
+        "engine": "fastsvg_raster",
+        "scenario": "S7",
+        "prepare_ms": 6.474,
+        "measure_sec": 6.002,
+        "target_refresh_hz": 120.0,
+        "frame_budget_ms": 8.333,
+        "frame_count": 726,
+        "effective_fps": 120.951,
+        "jank_1x_count": 0,
+        "jank_2x_count": 0,
+        "jank_1x_pct": 0.0,
+        "jank_2x_pct": 0.0,
+        "ui_build_ms": {
+          "p50": 0.129,
+          "p90": 0.152,
+          "p95": 0.169,
+          "p99": 0.206,
+          "max": 0.494,
+          "mean": 0.131
+        },
+        "raster_gpu_ms": {
+          "p50": 0.275,
+          "p90": 0.347,
+          "p95": 0.378,
+          "p99": 0.501,
+          "max": 2.516,
+          "mean": 0.286
+        },
+        "total_frame_ms": {
+          "p50": 0.515,
+          "p90": 0.619,
+          "p95": 0.674,
+          "p99": 0.845,
+          "max": 3.092,
+          "mean": 0.53
+        },
+        "device_pixel_ratio": 2.0,
+        "physical_size": [
+          2048.0,
+          1536.0
+        ],
+        "process_rss_mb": 118.234,
+        "max_rss_mb": 155.969,
+        "os_cpu_pct_mean": 10.3,
+        "os_cpu_pct_peak": 11.2,
+        "os_mem_mb": 150.7
+      },
+      "fastsvg_vector": {
+        "engine": "fastsvg_vector",
+        "scenario": "S7",
+        "prepare_ms": 2.766,
+        "measure_sec": 6.002,
+        "target_refresh_hz": 120.0,
+        "frame_budget_ms": 8.333,
+        "frame_count": 726,
+        "effective_fps": 120.952,
+        "jank_1x_count": 0,
+        "jank_2x_count": 0,
+        "jank_1x_pct": 0.0,
+        "jank_2x_pct": 0.0,
+        "ui_build_ms": {
+          "p50": 0.135,
+          "p90": 0.157,
+          "p95": 0.167,
+          "p99": 0.196,
+          "max": 0.445,
+          "mean": 0.133
+        },
+        "raster_gpu_ms": {
+          "p50": 2.379,
+          "p90": 3.015,
+          "p95": 3.198,
+          "p99": 3.514,
+          "max": 7.062,
+          "mean": 2.296
+        },
+        "total_frame_ms": {
+          "p50": 2.652,
+          "p90": 3.325,
+          "p95": 3.499,
+          "p99": 3.826,
+          "max": 7.331,
+          "mean": 2.574
+        },
+        "device_pixel_ratio": 2.0,
+        "physical_size": [
+          2048.0,
+          1536.0
+        ],
+        "process_rss_mb": 119.75,
+        "max_rss_mb": 149.734,
+        "os_cpu_pct_mean": 35.0,
+        "os_cpu_pct_peak": 45.0,
+        "os_mem_mb": 149.0
+      }
+    }
+  }
+}
