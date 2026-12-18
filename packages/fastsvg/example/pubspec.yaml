@@ -1,0 +1,35 @@
+name: fastsvg_example
+description: Interactive SVG gallery and playground for package:fastsvg.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+resolution: workspace
+
+dependencies:
+  fastsvg: ^0.1.0
+  fastvector: ^0.2.0
+  fastvector_flutter: ^0.2.0
+  flutter:
+    sdk: flutter
+  http: ^1.6.0
+  material_ui: ^1.14.0
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: Outfit
+      fonts:
+        - asset: assets/fonts/Outfit-Variable.ttf
+  assets:
+    - assets/fonts/OFL.txt
+    - assets/svg/
+    - assets/svg/classic/

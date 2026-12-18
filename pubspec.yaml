@@ -12,6 +12,7 @@ workspace:
   - packages/fastlottie
   - packages/fastsvg_core
   - packages/fastsvg
+  - packages/fastsvg/example
   - example
 
 dev_dependencies:
