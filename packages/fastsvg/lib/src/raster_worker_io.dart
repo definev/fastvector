@@ -25,6 +25,7 @@ final class FastSvgRasterWorkerPool {
   final List<_WorkerSlot> _workers = <_WorkerSlot>[];
   final Map<int, Completer<Uint8List>> _inflight =
       <int, Completer<Uint8List>>{};
+  final Map<int, (int sceneId, int workerIdx)> _jobMeta = <int, (int, int)>{};
   ReceivePort? _replyPort;
   Future<void>? _starting;
   Timer? _idleTimer;
@@ -144,12 +145,18 @@ final class FastSvgRasterWorkerPool {
     required int? currentColorArgb,
     Map<int, PixelVectorImage>? resolvedImages,
   }) {
-    final slot = _workers[sceneId % _workers.length];
+    final workerIdx = sceneId % _workers.length;
+    final slot = _workers[workerIdx];
     final needsScene = slot.knownSceneIds.add(sceneId);
+    if (!needsScene && slot.knownSceneIds.length > 1) {
+      slot.knownSceneIds.remove(sceneId);
+      slot.knownSceneIds.add(sceneId);
+    }
     if (slot.knownSceneIds.length > 160) {
       final oldest = slot.knownSceneIds.first;
       slot.knownSceneIds.remove(oldest);
     }
+    _jobMeta[jobId] = (sceneId, workerIdx);
     try {
       slot.sendPort.send(<Object?>[
         jobId,
@@ -162,6 +169,7 @@ final class FastSvgRasterWorkerPool {
       ]);
       _resetIdleTimer();
     } catch (e, st) {
+      _jobMeta.remove(jobId);
       slot.knownSceneIds.remove(sceneId);
       final c = _inflight.remove(jobId);
       if (c != null && !c.isCompleted) {
@@ -173,12 +181,21 @@ final class FastSvgRasterWorkerPool {
   void _onWorkerMessage(dynamic message) {
     if (message is! List) return;
     final jobId = message[0] as int;
+    final meta = _jobMeta.remove(jobId);
     final completer = _inflight.remove(jobId);
     if (completer == null || completer.isCompleted) return;
     final payload = message[1];
     if (payload is TransferableTypedData) {
       completer.complete(payload.materialize().asUint8List());
     } else {
+      if (payload is String &&
+          payload.startsWith('missing scene ') &&
+          meta != null) {
+        final (sceneId, workerIdx) = meta;
+        if (workerIdx < _workers.length) {
+          _workers[workerIdx].knownSceneIds.remove(sceneId);
+        }
+      }
       completer.completeError(
         StateError('FastSvg raster worker error: $payload'),
       );
@@ -210,6 +227,7 @@ final class FastSvgRasterWorkerPool {
       }
     }
     _inflight.clear();
+    _jobMeta.clear();
   }
 }
 
@@ -251,10 +269,14 @@ void _workerEntry(List<Object> init) {
 
     try {
       if (incomingScene != null) {
+        scenes.remove(sceneId);
         scenes[sceneId] = incomingScene;
         if (scenes.length > 160) {
           scenes.remove(scenes.keys.first);
         }
+      } else if (scenes.length > 1) {
+        final hit = scenes.remove(sceneId);
+        if (hit != null) scenes[sceneId] = hit;
       }
       final scene = scenes[sceneId];
       if (scene == null) {
