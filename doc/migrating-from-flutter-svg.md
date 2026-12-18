@@ -14,7 +14,7 @@ Step-by-step guide for migrating existing Flutter apps from
 | `SvgPicture.string(xml)` | `FastSvg.string(xml)` | Compiles synchronously; for repeated widgets reuse a `FastSvgScene` via `FastSvg.scene`. |
 | `SvgPicture.memory(bytes)` | `FastSvg.memory(bytes)` | Compiles UTF-8 bytes; enforces `SvgLimits` by default. |
 | `SvgPicture.network(url, headers: h)` | `FastSvg.network(url, headers: h)` | Coalesces concurrent fetches, cancels on dispose, enforces byte caps, and supports optional bounded LRU disk caching (`sourceCacheDirectory`) or custom `networkLoader`. |
-| `SvgPicture.file(file)` | `FastSvg.file(file)` | Pre-checks `stat()` (size & `mtime`) before reading, auto-reloads on disk edits, and compiles cleanly on Web (reports `UnsupportedError` to `errorBuilder`). |
+| `SvgPicture.file(file)` | `FastSvg.file(file)` | Pre-checks `stat()` (size & `mtime`) before reading so subsequent loads invalidate stale cache entries after disk edits, and compiles cleanly on Web (reports `UnsupportedError` to `errorBuilder`). |
 | `SvgPicture(AssetBytesLoader('icon.svg.vec'))` | `FastSvg.asset('icon.svg')` or `FastSvg.scene(scene)` | No build-time `.vec` step needed; call `FastSvg.precacheAsset(...)` for frame-0 rendering. |
 | `colorFilter: ColorFilter.mode(c, BlendMode.srcIn)` | `tint: c` | Post-compositing `srcIn` tint without reparsing the SVG. |
 | `theme: SvgTheme(currentColor: c)` | `currentColor: c` | Zero-reparse runtime color; auto-inherits `IconTheme.of(context).color` when the SVG uses `currentColor`. |
@@ -188,7 +188,7 @@ FastSvg.asset('assets/icons/star.svg', width: 24, height: 24);
 
 | Mode | How it renders | Best for |
 | :--- | :--- | :--- |
-| `FastSvgRenderMode.raster` *(default)* | Rasterizes off the UI thread with FastVector's C11/NEON SIMD engine into a bounded LRU `ui.Image` cache (`FastSvgRasterCache.instance`) and draws one textured quad per frame. | Icon grids, scrollable lists, filter/mask/pattern-heavy illustrations, 90–120 Hz steady scrolling with low GPU memory. |
+| `FastSvgRenderMode.raster` *(default)* | Rasterizes off the UI thread with FastVector's C11/NEON SIMD engine into a bounded LRU `ui.Image` cache (`FastSvgRasterCache.instance`) and draws one textured quad per frame. | Icon grids, scrollable lists, filter/mask/pattern-heavy illustrations, 90–120 Hz steady scrolling and pan/zoom. |
 | `FastSvgRenderMode.vector` | Draws directly to Flutter's `Canvas` (Impeller/Skia) with backend-cached `ui.Path` objects. | Pinch-to-zoom viewports (`InteractiveViewer`), continuously animated sizes, or per-frame `FastSvgController` mutations. |
 
 ---
@@ -219,13 +219,14 @@ FastSvg.asset('assets/icons/star.svg', width: 24, height: 24);
    fills, nested `data:image/svg+xml` `<image>` elements, `<marker>`,
    `vector-effect="non-scaling-stroke"`, `paint-order`, richer `<filter>` DAGs
    (`feDropShadow`, `feFlood`, `feComposite`, `feColorMatrix`, `feBlend`), and
-   accurate vector hit-testing via `FastSvg(onTapNode: ...)`.
+   accurate vector hit-testing via `onTapNode` on `FastSvg.*` widgets.
 4. **Vector-graphics `.vec` binaries are not compatible:**
    `fastsvg` parses standard `.svg` XML directly (no `vector_graphics_compiler`
    build step required). Replace `AssetBytesLoader('foo.svg.vec')` with
    `FastSvg.asset('foo.svg')` or precompiled `FastSvgScene` instances.
-5. **Custom cache & controller disposal:**
+5. **Custom cache & controller cleanup:**
    Default shared caches (`FastSvgSceneCache.instance`,
    `FastSvgRasterCache.instance`, `FlutterVectorImageCache.instance`) are
-   managed automatically. Whenever you instantiate your own `FastSvgController`
-   or scoped `FastSvgRasterCache`, call `dispose()` in your `State.dispose()`.
+   managed automatically. Whenever you instantiate your own `FastSvgController`,
+   call `dispose()` in your `State.dispose()`; for a custom
+   `FastSvgRasterCache`, call `clear()`.
