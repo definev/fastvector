@@ -7,11 +7,56 @@ import 'package:fastvector/src/platform/simd_stub.dart'
     if (dart.library.js_interop) 'package:fastvector/src/platform/simd_wasm.dart';
 import 'package:test/test.dart';
 
+import '../../../test/mask_fixtures.dart';
 import '../../../test/path_fixtures.dart'
     show animated, constant, line, scene, stroke, trim;
 
 void main() {
   for (final preferNative in [false, true]) {
+    test(
+      'nested mask spans survive scratch reuse and trim (native=$preferNative)',
+      () {
+        final document = solidSceneWithMask(
+          masks: [maskObject(pt: constant(maskPathRect(64, 0, 128, 256)))],
+        );
+        document['assets'] = [
+          {'id': 'masked', 'layers': document['layers']},
+        ];
+        document['layers'] = [
+          {
+            'ty': 0,
+            'refId': 'masked',
+            'ind': 1,
+            'ip': 0,
+            'op': 60,
+            'w': 256,
+            'h': 256,
+            'ks': <String, dynamic>{},
+            'hasMask': true,
+            'masksProperties': [
+              maskObject(pt: constant(maskPathRect(0, 64, 256, 128))),
+            ],
+          },
+        ];
+        final scene = RasterScene.compile(document, const FastLottieOptions());
+        final workspace = RasterWorkspace(
+          preferNative: preferNative,
+          retainCoverage: false,
+          temporalTiles: false,
+        );
+        final pixels = NativePixelBuffer(32 * 32);
+        addTearDown(scene.dispose);
+        addTearDown(workspace.dispose);
+        addTearDown(pixels.dispose);
+        for (final aggressive in [false, true, false]) {
+          renderSceneSoftware(scene, 0, pixels, 32, 32, workspace);
+          expect(pixels.typedList[16 * 32 + 16], 0xffff0000);
+          expect(pixels.typedList.where((p) => p != 0).length, 16 * 16);
+          workspace.trimScratch(aggressive: aggressive);
+        }
+      },
+    );
+
     for (final precomp in [false, true]) {
       test('scene caches: native=$preferNative precomp=$precomp', () {
         final document = scene([

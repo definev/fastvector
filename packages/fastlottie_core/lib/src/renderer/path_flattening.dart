@@ -30,9 +30,9 @@ void _appendSourceLocal(
       gtx = m[4];
       gty = m[5];
     }
-    for (var i = src.sources.length - 1; i >= 0; i--) {
+    for (var i = src.sourceCount - 1; i >= 0; i--) {
       _appendSourceLocal(
-        src.sources[i],
+        src.sourceAt(i),
         frame,
         ga,
         gb,
@@ -177,7 +177,13 @@ void _flattenBezier(
   double frame,
   double flatnessSq,
   PolyPath out, {
-  (double, double, double, double, double, double)? transform,
+  bool hasTransform = false,
+  double ma = 1.0,
+  double mb = 0.0,
+  double mc = 0.0,
+  double md = 1.0,
+  double mtx = 0.0,
+  double mty = 0.0,
 }) {
   final pts = src.track.at(frame);
   final count = pts.length ~/ 6;
@@ -195,7 +201,7 @@ void _flattenBezier(
       closingCurve = startClosed && endClosed;
     }
   }
-  flattenBezierContour(
+  flattenBezierContourScalar(
     pts,
     count,
     closed,
@@ -204,7 +210,13 @@ void _flattenBezier(
     flatnessSq,
     out,
     useNativeBezier: _useNativeBezier,
-    transform: transform,
+    hasTransform: hasTransform,
+    ma: ma,
+    mb: mb,
+    mc: mc,
+    md: md,
+    mtx: mtx,
+    mty: mty,
   );
 }
 
@@ -275,6 +287,30 @@ void _appendMergeBoolean(
   }
 }
 
+// Keep the callbacks local to stars. Taking a tear-off of addVertex
+// forces the Dart AOT compiler to box both coordinates at other call sites.
+void _flattenStar(
+  _PolyStarGeometry src,
+  double frame,
+  double flatnessSq,
+  PolyPath out,
+) {
+  out.beginContour(true);
+  void vertex(double x, double y) => out.addVertex(x, y);
+  src._generatePolyStar(frame, vertex, vertex, (
+    x1,
+    y1,
+    x2,
+    y2,
+    x3,
+    y3,
+    prevX,
+    prevY,
+  ) {
+    out.addCubic(prevX, prevY, x1, y1, x2, y2, x3, y3, flatnessSq);
+  }, out.endContour);
+}
+
 void _flattenLeaf(
   _PathSource src,
   double frame,
@@ -290,19 +326,7 @@ void _flattenLeaf(
     return;
   }
   if (src is _PolyStarGeometry) {
-    out.beginContour(true);
-    src._generatePolyStar(frame, out.addVertex, out.addVertex, (
-      x1,
-      y1,
-      x2,
-      y2,
-      x3,
-      y3,
-      prevX,
-      prevY,
-    ) {
-      out.addCubic(prevX, prevY, x1, y1, x2, y2, x3, y3, flatnessSq);
-    }, out.endContour);
+    _flattenStar(src, frame, flatnessSq, out);
     return;
   }
   if (src is _Primitive) {

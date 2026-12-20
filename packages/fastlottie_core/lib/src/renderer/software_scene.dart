@@ -277,7 +277,6 @@ void _renderCompilerInto(
       ? ws._pushMatSlab(comp.layers.length)
       : null;
 
-  final opcodes = flat.opcodes;
   final args = flat.args;
   final layerIp = flat.layerIp;
   final layerOp = flat.layerOp;
@@ -292,7 +291,6 @@ void _renderCompilerInto(
   final pcFrameStack = ws._precompFrameStack;
   final pcAlphaStack = ws._precompAlphaStack;
   final pcClipStack = ws._precompClipStack;
-  final tmp6 = ws._flatTmp6;
 
   // Walk visible ranges directly so the interpreter does not capture the
   // render arguments and scratch tables in a closure on every frame.
@@ -313,16 +311,16 @@ void _renderCompilerInto(
       var pc = pcStart;
 
       while (pc < pcEnd) {
-        final op = opcodes[pc];
         final aBase = pc * 4;
-        switch (op) {
+        final header = args[aBase + 3];
+        switch (header & 7) {
           case _opLayerSimple:
             final metaIdx = args[aBase];
             if (curFrame < layerIp[metaIdx] || curFrame >= layerOp[metaIdx]) {
               pc = args[aBase + 1];
               continue;
             }
-            final flags = args[aBase + 3];
+            final flags = header >>> 3;
             if ((flags & _layerFlagDynamicOpacity) != 0) {
               final pct = _clampOpacityPercent(
                 layerOpacityTracks[metaIdx]!.scalar(curFrame),
@@ -384,7 +382,6 @@ void _renderCompilerInto(
                   mtx,
                   mty,
                   flatSlab!,
-                  tmp6,
                 );
                 final mats = flatSlab.mats;
                 sa = mats[base];
@@ -396,7 +393,7 @@ void _renderCompilerInto(
               }
               final styleStable =
                   stableTransform &&
-                  (args[aBase + 3] & _styleFlagStableTransform) != 0;
+                  ((header >>> 3) & _styleFlagStableTransform) != 0;
               _renderStyleInto(
                 styles[args[aBase]],
                 curFrame,
@@ -432,7 +429,7 @@ void _renderCompilerInto(
               pc = args[aBase + 1];
               continue;
             }
-            final packed = args[aBase + 3];
+            final packed = header >>> 3;
             final hasDyn = (packed & 1) != 0;
             final pDepth = (packed >>> 1) & 0x7F;
             final staticAlpha = packed >>> 8;
@@ -471,7 +468,6 @@ void _renderCompilerInto(
                 mtx,
                 mty,
                 flatSlab!,
-                tmp6,
               );
               final mats = flatSlab.mats;
               pa = mats[base];
@@ -534,7 +530,6 @@ void _renderCompilerInto(
                 mtx,
                 mty,
                 flatSlab!,
-                tmp6,
               );
               final mats = flatSlab.mats;
               ws._activeParentMats = null;
@@ -560,7 +555,7 @@ void _renderCompilerInto(
                 clipMask,
                 ws,
                 depth + 1,
-                stableTransform && (flat.xfFlags[pXf] & _xfStaticChain) != 0,
+                stableTransform && (flat.xfInfo[pXf] & _xfStaticChain) != 0,
                 useNative,
               );
             } else {
@@ -679,28 +674,28 @@ void _renderComplexLayerInto(
         useNative,
       );
     } else {
-      final bounds = layer.worldBounds(frame);
-      if (bounds != null) {
+      final bounds = ws._bounds4;
+      if (layer.writeWorldBounds(frame, bounds, ws._tmpBounds4)) {
         final bx0 = _clampFloor(
-          _transformedMinX(bounds, ma, mc, mtx),
+          _transformedMinX4(bounds, ma, mc, mtx),
           clipX0,
           clipX1,
           -1,
         );
         final by0 = _clampFloor(
-          _transformedMinY(bounds, mb, md, mty),
+          _transformedMinY4(bounds, mb, md, mty),
           clipY0,
           clipY1,
           -1,
         );
         final bx1 = _clampCeil(
-          _transformedMaxX(bounds, ma, mc, mtx),
+          _transformedMaxX4(bounds, ma, mc, mtx),
           clipX0,
           clipX1,
           1,
         );
         final by1 = _clampCeil(
-          _transformedMaxY(bounds, mb, md, mty),
+          _transformedMaxY4(bounds, mb, md, mty),
           clipY0,
           clipY1,
           1,
@@ -751,7 +746,7 @@ void _renderComplexLayerInto(
               fastlottieProfileEnabled && prof != null && prof.measureTiming
               ? prof.nowTicks()
               : 0;
-          final layerBufPlane = ws._acquireScratch(depth * 3 + 2, bw * bh);
+          final layerBufPlane = ws._acquireScratch(depth * 2, bw * bh);
           if (useNative) {
             simdClearPixels(layerBufPlane, bw * bh);
           } else {
@@ -843,41 +838,50 @@ void _renderComplexLayerInto(
   final isLuma = layer.matteType == 3 || layer.matteType == 4;
 
   // Tight world-to-device pixel box for target layer (+ 1px padding for AA).
-  final targetBounds = layer.worldBounds(frame);
-  if (targetBounds == null) return;
+  final targetBounds = ws._bounds4;
+  if (!layer.writeWorldBounds(frame, targetBounds, ws._tmpBounds4)) return;
   final tx0 = _clampFloor(
-    _transformedMinX(targetBounds, ma, mc, mtx),
+    _transformedMinX4(targetBounds, ma, mc, mtx),
     clipX0,
     clipX1,
     -1,
   );
   final ty0 = _clampFloor(
-    _transformedMinY(targetBounds, mb, md, mty),
+    _transformedMinY4(targetBounds, mb, md, mty),
     clipY0,
     clipY1,
     -1,
   );
   final tx1 = _clampCeil(
-    _transformedMaxX(targetBounds, ma, mc, mtx),
+    _transformedMaxX4(targetBounds, ma, mc, mtx),
     clipX0,
     clipX1,
     1,
   );
   final ty1 = _clampCeil(
-    _transformedMaxY(targetBounds, mb, md, mty),
+    _transformedMaxY4(targetBounds, mb, md, mty),
     clipY0,
     clipY1,
     1,
   );
   if (tx0 >= tx1 || ty0 >= ty1) return;
 
-  final matteBounds = matte.worldBounds(frame);
   var mx0 = clipX0, my0 = clipY0, mx1 = clipX0, my1 = clipY0;
-  if (matteBounds != null) {
-    mx0 = _clampFloor(_transformedMinX(matteBounds, ma, mc, mtx), tx0, tx1, -1);
-    my0 = _clampFloor(_transformedMinY(matteBounds, mb, md, mty), ty0, ty1, -1);
-    mx1 = _clampCeil(_transformedMaxX(matteBounds, ma, mc, mtx), tx0, tx1, 1);
-    my1 = _clampCeil(_transformedMaxY(matteBounds, mb, md, mty), ty0, ty1, 1);
+  if (matte.writeWorldBounds(frame, targetBounds, ws._tmpBounds4)) {
+    mx0 = _clampFloor(
+      _transformedMinX4(targetBounds, ma, mc, mtx),
+      tx0,
+      tx1,
+      -1,
+    );
+    my0 = _clampFloor(
+      _transformedMinY4(targetBounds, mb, md, mty),
+      ty0,
+      ty1,
+      -1,
+    );
+    mx1 = _clampCeil(_transformedMaxX4(targetBounds, ma, mc, mtx), tx0, tx1, 1);
+    my1 = _clampCeil(_transformedMaxY4(targetBounds, mb, md, mty), ty0, ty1, 1);
   }
   final overlap = mx0 < mx1 && my0 < my1;
   if (!isDstOut && !overlap) return;
@@ -926,7 +930,7 @@ void _renderComplexLayerInto(
       fastlottieProfileEnabled && prof != null && prof.measureTiming
       ? prof.nowTicks()
       : 0;
-  final layerBufPlane = ws._acquireScratch(depth * 3, boxPixels);
+  final layerBufPlane = ws._acquireScratch(depth * 2, boxPixels);
   if (useNative) {
     simdClearPixels(layerBufPlane, boxPixels);
   } else {
@@ -967,7 +971,7 @@ void _renderComplexLayerInto(
       fastlottieProfileEnabled && prof != null && prof.measureTiming
       ? prof.nowTicks()
       : 0;
-  final matteBufPlane = ws._acquireScratch(depth * 3 + 1, boxPixels);
+  final matteBufPlane = ws._acquireScratch(depth * 2 + 1, boxPixels);
   if (useNative) {
     simdClearPixels(matteBufPlane, boxPixels);
   } else {
@@ -1080,23 +1084,6 @@ void _renderComplexLayerInto(
   }
 }
 
-double _transformedMinX(Rect2D r, double ma, double mc, double mtx) =>
-    (ma * (ma >= 0 ? r.left : r.right)) +
-    (mc * (mc >= 0 ? r.top : r.bottom)) +
-    mtx;
-double _transformedMaxX(Rect2D r, double ma, double mc, double mtx) =>
-    (ma * (ma >= 0 ? r.right : r.left)) +
-    (mc * (mc >= 0 ? r.bottom : r.top)) +
-    mtx;
-double _transformedMinY(Rect2D r, double mb, double md, double mty) =>
-    (mb * (mb >= 0 ? r.left : r.right)) +
-    (md * (md >= 0 ? r.top : r.bottom)) +
-    mty;
-double _transformedMaxY(Rect2D r, double mb, double md, double mty) =>
-    (mb * (mb >= 0 ? r.right : r.left)) +
-    (md * (md >= 0 ? r.bottom : r.top)) +
-    mty;
-
 @pragma('vm:prefer-inline')
 double _transformedMinX4(Float64List b, double ma, double mc, double mtx) =>
     (ma * (ma >= 0 ? b[0] : b[2])) + (mc * (mc >= 0 ? b[1] : b[3])) + mtx;
@@ -1138,92 +1125,94 @@ void _composeAffine(
   double pd,
   double ptx,
   double pty,
-  Float64List out,
-) {
+  Float64List out, [
+  int base = 0,
+]) {
   if (t.isSpatialIdentity) {
-    out[0] = pa;
-    out[1] = pb;
-    out[2] = pc;
-    out[3] = pd;
-    out[4] = ptx;
-    out[5] = pty;
+    out[base] = pa;
+    out[base + 1] = pb;
+    out[base + 2] = pc;
+    out[base + 3] = pd;
+    out[base + 4] = ptx;
+    out[base + 5] = pty;
     return;
   }
   if (t.isTranslationOnly) {
     t._evalTranslation(frame);
     final dx = t._dx, dy = t._dy;
-    out[0] = pa;
-    out[1] = pb;
-    out[2] = pc;
-    out[3] = pd;
-    out[4] = ptx + pa * dx + pc * dy;
-    out[5] = pty + pb * dx + pd * dy;
+    out[base] = pa;
+    out[base + 1] = pb;
+    out[base + 2] = pc;
+    out[base + 3] = pd;
+    out[base + 4] = ptx + pa * dx + pc * dy;
+    out[base + 5] = pty + pb * dx + pd * dy;
     return;
   }
   final m = t.matrix(frame);
-  final la = m[0], lb = m[1], lc = m[4], ld = m[5], ltx = m[12], lty = m[13];
-  out[0] = pa * la + pc * lb;
-  out[1] = pb * la + pd * lb;
-  out[2] = pa * lc + pc * ld;
-  out[3] = pb * lc + pd * ld;
-  out[4] = pa * ltx + pc * lty + ptx;
-  out[5] = pb * ltx + pd * lty + pty;
+  final la = m[0], lb = m[1], lc = m[2], ld = m[3], ltx = m[4], lty = m[5];
+  out[base] = pa * la + pc * lb;
+  out[base + 1] = pb * la + pd * lb;
+  out[base + 2] = pa * lc + pc * ld;
+  out[base + 3] = pb * lc + pd * ld;
+  out[base + 4] = pa * ltx + pc * lty + ptx;
+  out[base + 5] = pb * ltx + pd * lty + pty;
 }
 
-int _ensureParentMatrixOffset(
-  _Layer p,
+// Evaluate an uncached parent prefix in reverse traversal order. Shared
+// parents stop the walk at their first live matrix in this generation.
+void _composeLayerChain(
+  _Layer layer,
   double frame,
-  double ra,
-  double rb,
-  double rc,
-  double rd,
-  double rtx,
-  double rty,
-  _MatCacheSlab slab,
-  Float64List tmp6,
+  double a,
+  double b,
+  double c,
+  double d,
+  double tx,
+  double ty,
+  RasterWorkspace ws,
+  Float64List out,
 ) {
-  final idx = p.index;
-  final base = idx * 6;
-  if (slab.stamp[idx] == slab.gen) return base;
-  final mats = slab.mats;
-  final double pa, pb, pc, pd, ptx, pty;
-  final grand = p.parent;
-  if (grand == null) {
-    pa = ra;
-    pb = rb;
-    pc = rc;
-    pd = rd;
-    ptx = rtx;
-    pty = rty;
-  } else {
-    final pBase = _ensureParentMatrixOffset(
-      grand,
-      frame,
-      ra,
-      rb,
-      rc,
-      rd,
-      rtx,
-      rty,
-      slab,
-      tmp6,
-    );
-    pa = mats[pBase];
-    pb = mats[pBase + 1];
-    pc = mats[pBase + 2];
-    pd = mats[pBase + 3];
-    ptx = mats[pBase + 4];
-    pty = mats[pBase + 5];
+  final slab = ws._activeParentMats;
+  final chain = ws._layerChain;
+  var n = 0;
+  for (var p = layer.parent; p != null; p = p.parent) {
+    if (slab != null && slab.stamp[p.index] == slab.gen) {
+      final base = p.index * 6;
+      final mats = slab.mats;
+      a = mats[base];
+      b = mats[base + 1];
+      c = mats[base + 2];
+      d = mats[base + 3];
+      tx = mats[base + 4];
+      ty = mats[base + 5];
+      break;
+    }
+    if (n == chain.length) chain.add(null);
+    chain[n++] = p;
   }
-  _composeAffine(p.transform, frame, pa, pb, pc, pd, ptx, pty, tmp6);
-  mats[base] = tmp6[0];
-  mats[base + 1] = tmp6[1];
-  mats[base + 2] = tmp6[2];
-  mats[base + 3] = tmp6[3];
-  mats[base + 4] = tmp6[4];
-  mats[base + 5] = tmp6[5];
-  slab.stamp[idx] = slab.gen;
-  return base;
+  while (n > 0) {
+    final p = chain[--n]!;
+    chain[n] = null;
+    _composeAffine(p.transform, frame, a, b, c, d, tx, ty, out);
+    a = out[0];
+    b = out[1];
+    c = out[2];
+    d = out[3];
+    tx = out[4];
+    ty = out[5];
+    if (slab != null) {
+      final base = p.index * 6;
+      final mats = slab.mats;
+      mats[base] = a;
+      mats[base + 1] = b;
+      mats[base + 2] = c;
+      mats[base + 3] = d;
+      mats[base + 4] = tx;
+      mats[base + 5] = ty;
+      slab.stamp[p.index] = slab.gen;
+    }
+  }
+  _composeAffine(layer.transform, frame, a, b, c, d, tx, ty, out);
 }
 
 void _renderLayerInto(
@@ -1266,29 +1255,29 @@ void _renderLayerInto(
       ? null
       : layer.innerShadow;
   if (shadow != null) {
-    final bounds = layer.worldBounds(frame);
-    if (bounds == null) return;
+    final bounds = ws._bounds4;
+    if (!layer.writeWorldBounds(frame, bounds, ws._tmpBounds4)) return;
     const shadowBoundPad = 65537;
     final left = _clampFloor(
-      _transformedMinX(bounds, ma, mc, mtx),
+      _transformedMinX4(bounds, ma, mc, mtx),
       clipX0 - shadowBoundPad,
       clipX1 + shadowBoundPad,
       -1,
     );
     final top = _clampFloor(
-      _transformedMinY(bounds, mb, md, mty),
+      _transformedMinY4(bounds, mb, md, mty),
       clipY0 - shadowBoundPad,
       clipY1 + shadowBoundPad,
       -1,
     );
     final right = _clampCeil(
-      _transformedMaxX(bounds, ma, mc, mtx),
+      _transformedMaxX4(bounds, ma, mc, mtx),
       clipX0 - shadowBoundPad,
       clipX1 + shadowBoundPad,
       1,
     );
     final bottom = _clampCeil(
-      _transformedMaxY(bounds, mb, md, mty),
+      _transformedMaxY4(bounds, mb, md, mty),
       clipY0 - shadowBoundPad,
       clipY1 + shadowBoundPad,
       1,
@@ -1360,7 +1349,7 @@ void _renderLayerInto(
         rawSx1 == x1 &&
         rawSy1 == y1;
     final w = renderSx1 - renderSx0, h = renderSy1 - renderSy0;
-    final plane = reuse ? dst : ws._acquireScratch(depth * 3 + 2, w * h);
+    final plane = reuse ? dst : ws._acquireScratch(depth * 2, w * h);
     final renderOx = reuse ? dstOriginX : renderSx0;
     final renderOy = reuse ? dstOriginY : renderSy0;
     final srcOx = reuse ? dstOriginX : rawSx0;
@@ -1474,35 +1463,35 @@ void _renderLayerInto(
         ? maskAlpha
         : SwarBlender.div255((argb >>> 24) * maskAlpha);
     if (opacity == 0) return;
-    final bounds = layer.worldBounds(frame);
-    if (bounds == null) return;
+    final bounds = ws._bounds4;
+    if (!layer.writeWorldBounds(frame, bounds, ws._tmpBounds4)) return;
     final x0 = _clampFloor(
-      _transformedMinX(bounds, ma, mc, mtx),
+      _transformedMinX4(bounds, ma, mc, mtx),
       clipX0,
       clipX1,
       -1,
     );
     final y0 = _clampFloor(
-      _transformedMinY(bounds, mb, md, mty),
+      _transformedMinY4(bounds, mb, md, mty),
       clipY0,
       clipY1,
       -1,
     );
     final x1 = _clampCeil(
-      _transformedMaxX(bounds, ma, mc, mtx),
+      _transformedMaxX4(bounds, ma, mc, mtx),
       clipX0,
       clipX1,
       1,
     );
     final y1 = _clampCeil(
-      _transformedMaxY(bounds, mb, md, mty),
+      _transformedMaxY4(bounds, mb, md, mty),
       clipY0,
       clipY1,
       1,
     );
     final w = x1 - x0, h = y1 - y0;
     if (w <= 0 || h <= 0) return;
-    final plane = ws._acquireScratch(depth * 3 + 2, w * h);
+    final plane = ws._acquireScratch(depth * 2, w * h);
     if (useNative) {
       simdClearPixels(plane, w * h);
     } else {
@@ -1567,54 +1556,8 @@ void _renderLayerInto(
     final m = ws._stackMatrix(depth);
     if (parent == null) {
       _composeAffine(layer.transform, frame, ca, cb, cc, cd, ctx, cty, m);
-    } else if (ws._activeParentMats case final slab?) {
-      final pBase = _ensureParentMatrixOffset(
-        parent,
-        frame,
-        ca,
-        cb,
-        cc,
-        cd,
-        ctx,
-        cty,
-        slab,
-        m,
-      );
-      final mats = slab.mats;
-      _composeAffine(
-        layer.transform,
-        frame,
-        mats[pBase],
-        mats[pBase + 1],
-        mats[pBase + 2],
-        mats[pBase + 3],
-        mats[pBase + 4],
-        mats[pBase + 5],
-        m,
-      );
     } else {
-      var chainLen = 1;
-      for (_Layer? p = parent; p != null; p = p.parent) {
-        chainLen++;
-      }
-      final chain = ws._layerChain;
-      while (chain.length < chainLen) {
-        chain.add(null);
-      }
-      var k = chainLen - 1;
-      for (_Layer? p = layer; p != null; p = p.parent) {
-        chain[k--] = p;
-      }
-      for (var i = 0; i < chainLen; i++) {
-        _composeAffine(chain[i]!.transform, frame, ca, cb, cc, cd, ctx, cty, m);
-        chain[i] = null;
-        ca = m[0];
-        cb = m[1];
-        cc = m[2];
-        cd = m[3];
-        ctx = m[4];
-        cty = m[5];
-      }
+      _composeLayerChain(layer, frame, ca, cb, cc, cd, ctx, cty, ws, m);
     }
     ca = m[0];
     cb = m[1];
@@ -1653,7 +1596,7 @@ void _renderLayerInto(
         : null;
     RleSpans layerMaskSpans;
     if (retained == null) {
-      layerMaskSpans = ws._acquireMaskSpans(depth)..clear();
+      layerMaskSpans = ws._acquireMaskSpans(depth);
       _rasterLayerMask(
         masks,
         frame,
@@ -1669,7 +1612,6 @@ void _renderLayerInto(
         clipY1,
         layerMaskSpans,
         ws,
-        depth,
       );
       if (retainMask) {
         ws._retain(
@@ -1692,7 +1634,7 @@ void _renderLayerInto(
     }
     if (layerMaskSpans.spanCount == 0) return;
     if (clipMask != null) {
-      final intersected = ws._acquireIntersectMaskSpans(depth);
+      final intersected = ws._acquireMaskSpans(depth, intersect: true);
       RleSpans.intersect(layerMaskSpans, clipMask, intersected);
       if (intersected.spanCount == 0) return;
       effectiveClipMask = intersected;
@@ -1725,7 +1667,7 @@ void _renderLayerInto(
   if (isolateComplexMask) {
     final w = effClipX1 - effClipX0;
     final h = effClipY1 - effClipY0;
-    renderDst = ws._acquireScratch(depth * 3 + 2, w * h);
+    renderDst = ws._acquireScratch(depth * 2, w * h);
     if (useNative) {
       simdClearPixels(renderDst, w * h);
     } else {
@@ -1782,31 +1724,43 @@ void _renderLayerInto(
     final isolateChildBlend = child.hasNonNormalBlend;
     // Axis-aligned clip rect when no rotation/skew (cb == 0 && cc == 0), else precomp scratch.
     if (cb.abs() < 1e-9 && cc.abs() < 1e-9) {
-      final childBounds = isolateChildBlend
-          ? child.worldBounds(childFrame)
-          : child.boundsRect;
-      if (childBounds != null) {
+      final childBounds = ws._bounds4;
+      final bool hasChildBounds;
+      if (isolateChildBlend) {
+        hasChildBounds = child.writeWorldBounds(
+          childFrame,
+          childBounds,
+          ws._tmpBounds4,
+        );
+      } else {
+        childBounds[0] = 0.0;
+        childBounds[1] = 0.0;
+        childBounds[2] = cw;
+        childBounds[3] = ch;
+        hasChildBounds = true;
+      }
+      if (hasChildBounds) {
         final pad = isolateChildBlend ? 1 : 0;
         final nx0 = _clampFloor(
-          _transformedMinX(childBounds, ca, cc, ctx),
+          _transformedMinX4(childBounds, ca, cc, ctx),
           effClipX0,
           effClipX1,
           -pad,
         );
         final nx1 = _clampCeil(
-          _transformedMaxX(childBounds, ca, cc, ctx),
+          _transformedMaxX4(childBounds, ca, cc, ctx),
           effClipX0,
           effClipX1,
           pad,
         );
         final ny0 = _clampFloor(
-          _transformedMinY(childBounds, cb, cd, cty),
+          _transformedMinY4(childBounds, cb, cd, cty),
           effClipY0,
           effClipY1,
           -pad,
         );
         final ny1 = _clampCeil(
-          _transformedMaxY(childBounds, cb, cd, cty),
+          _transformedMaxY4(childBounds, cb, cd, cty),
           effClipY0,
           effClipY1,
           pad,
@@ -1840,7 +1794,7 @@ void _renderLayerInto(
           } else {
             final bw = nx1 - nx0, bh = ny1 - ny0;
             final preDepth = isolateComplexMask ? depth + 1 : depth;
-            final preBufPlane = ws._acquireScratch(preDepth * 3 + 2, bw * bh);
+            final preBufPlane = ws._acquireScratch(preDepth * 2, bw * bh);
             if (useNative) {
               simdClearPixels(preBufPlane, bw * bh);
             } else {
@@ -1932,28 +1886,28 @@ void _renderLayerInto(
       }
     } else {
       // Rotated/skewed precomp clip quad via bounded scratch buffer masked by clip quad RLE.
-      final childBounds = child.worldBounds(childFrame);
-      if (childBounds != null) {
+      final childBounds = ws._bounds4;
+      if (child.writeWorldBounds(childFrame, childBounds, ws._tmpBounds4)) {
         final rx0 = _clampFloor(
-          _transformedMinX(childBounds, ca, cc, ctx),
+          _transformedMinX4(childBounds, ca, cc, ctx),
           effClipX0,
           effClipX1,
           -1,
         );
         final ry0 = _clampFloor(
-          _transformedMinY(childBounds, cb, cd, cty),
+          _transformedMinY4(childBounds, cb, cd, cty),
           effClipY0,
           effClipY1,
           -1,
         );
         final rx1 = _clampCeil(
-          _transformedMaxX(childBounds, ca, cc, ctx),
+          _transformedMaxX4(childBounds, ca, cc, ctx),
           effClipX0,
           effClipX1,
           1,
         );
         final ry1 = _clampCeil(
-          _transformedMaxY(childBounds, cb, cd, cty),
+          _transformedMaxY4(childBounds, cb, cd, cty),
           effClipY0,
           effClipY1,
           1,
@@ -1961,7 +1915,7 @@ void _renderLayerInto(
         if (rx0 < rx1 && ry0 < ry1) {
           final bw = rx1 - rx0, bh = ry1 - ry0;
           final preDepth = isolateComplexMask ? depth + 1 : depth;
-          final preBufPlane = ws._acquireScratch(preDepth * 3 + 2, bw * bh);
+          final preBufPlane = ws._acquireScratch(preDepth * 2, bw * bh);
           if (useNative) {
             simdClearPixels(preBufPlane, bw * bh);
           } else {
@@ -2081,6 +2035,14 @@ void _renderLayerInto(
   }
 }
 
+@pragma('vm:prefer-inline')
+double _localFlatness(double maxScale) {
+  if (maxScale <= 1e-6) return 0.25;
+  final tolerance = 0.25 / maxScale;
+  if (tolerance < 0.005) return 0.005;
+  return tolerance < 1.5 ? tolerance : 1.5;
+}
+
 void _rasterLayerMask(
   List<_Mask> masks,
   double frame,
@@ -2096,17 +2058,16 @@ void _rasterLayerMask(
   int y1,
   RleSpans out,
   RasterWorkspace ws,
-  int depth,
 ) {
-  final maskPoly = ws._acquireMaskPoly(depth);
+  // Only the resulting spans survive descent into a child layer. Finish
+  // all geometry work here, before any nested masks reuse these paths.
+  final maskPoly = ws._maskPoly ??= PolyPath();
   final scaleX = math.sqrt(ca * ca + cb * cb);
   final scaleY = math.sqrt(cc * cc + cd * cd);
   final maxScale = math.max(scaleX, scaleY);
-  final localFlatness = maxScale <= 1e-6
-      ? 0.25
-      : (0.25 / maxScale).clamp(0.005, 1.5);
+  final localFlatness = _localFlatness(maxScale);
   final flatnessSq = localFlatness * localFlatness;
-  final localPoly = ws._acquireMaskLocalPoly(depth);
+  final localPoly = ws._maskLocalPoly ??= PolyPath();
 
   void rasterMask(_Mask mask, RleSpans target) {
     localPoly.clear();
@@ -2432,18 +2393,47 @@ void _renderStyleInto(
           fastlottieProfileEnabled && prof != null && prof.measureTiming
           ? prof.nowTicks()
           : 0;
-      _rasterBooleanSources(
-        style.sources,
-        0,
-        style.sources.length,
-        frame,
-        (ma, mb, mc, md, mtx, mty),
-        (bx0, by0, bx1, by1),
-        style.evenOdd,
-        spans,
-        ws,
-        0,
-      );
+      if (style.sourceCount == 1) {
+        _rasterBooleanSource(
+          style.sourceAt(0),
+          frame,
+          ma,
+          mb,
+          mc,
+          md,
+          mtx,
+          mty,
+          bx0,
+          by0,
+          bx1,
+          by1,
+          style.evenOdd,
+          spans,
+          ws,
+          0,
+        );
+      } else {
+        _rasterBooleanSources(
+          style.sources,
+          0,
+          style.sourceCount,
+          frame,
+          ma,
+          mb,
+          mc,
+          md,
+          mtx,
+          mty,
+          bx0,
+          by0,
+          bx1,
+          by1,
+          style.evenOdd,
+          spans,
+          ws,
+          0,
+        );
+      }
       if (fastlottieProfileEnabled && prof != null && prof.measureTiming) {
         prof.geoPrepTicks += prof.nowTicks() - tBool0;
       }
@@ -2761,9 +2751,7 @@ void _renderStyleInto(
         final scaleX = math.sqrt(ma * ma + mb * mb);
         final scaleY = math.sqrt(mc * mc + md * md);
         final maxScale = math.max(scaleX, scaleY);
-        final localFlatness = maxScale <= 1e-6
-            ? 0.25
-            : (0.25 / maxScale).clamp(0.005, 1.5);
+        final localFlatness = _localFlatness(maxScale);
         final bezStroke = style.bezierStrokeLeaf;
         // The tile command carries a single closed flag for both the
         // contour and the final cubic. A morph can need a straight close.
@@ -3437,22 +3425,50 @@ void _renderStyleInto(
       final focus = grad.focalOffset(frame, fx, fy);
       if (focus != null) {
         isFocal = true;
-        fillFocalGradientSpans(
-          dst.typedList,
-          dstOriginX,
-          dstOriginY,
-          dstStride,
-          spans,
-          lut.typedList,
-          a,
-          blendMode,
-          (ia, ib, ic, id, itx, ity),
-          s[0],
-          s[1],
-          math.max(.001, _hypot(fx, fy)),
-          focus,
-        );
-        handled = true;
+        final radius = math.max(.001, _hypot(fx, fy));
+        if (blendMode == 0 &&
+            nativeDst != null &&
+            isNativeGradientSupported &&
+            nativeFocalGradientSpans(
+              nativeDst,
+              dstOriginX,
+              dstOriginY,
+              dstStride,
+              spans.buffer,
+              spans.spanCount,
+              lut,
+              a,
+              ia,
+              ib,
+              ic,
+              id,
+              itx,
+              ity,
+              s[0],
+              s[1],
+              radius,
+              s[0] + focus.$1 * radius,
+              s[1] + focus.$2 * radius,
+            )) {
+          handled = true;
+        } else {
+          fillFocalGradientSpans(
+            dst.typedList,
+            dstOriginX,
+            dstOriginY,
+            dstStride,
+            spans,
+            lut.typedList,
+            a,
+            blendMode,
+            (ia, ib, ic, id, itx, ity),
+            s[0],
+            s[1],
+            radius,
+            focus,
+          );
+          handled = true;
+        }
       }
     }
     if (!handled &&
@@ -3569,9 +3585,6 @@ void _renderStyleInto(
 // Evaluate boolean fills in device-space coverage, so this path can run on
 // worker isolates. Coverage multiplication approximates subpixel intersections;
 // strokes and trims still need contour geometry.
-typedef _RasterAffine = (double, double, double, double, double, double);
-typedef _RasterClip = (int, int, int, int);
-
 bool _hasBooleanPath(_PathSource source) => switch (source) {
   _MergePathSource s => s.hasBooleanPath,
   _Group s => s.hasBooleanPath,
@@ -3584,8 +3597,16 @@ void _rasterBooleanSources(
   int start,
   int end,
   double frame,
-  _RasterAffine matrix,
-  _RasterClip clip,
+  double a,
+  double b,
+  double c,
+  double d,
+  double tx,
+  double ty,
+  int clipX0,
+  int clipY0,
+  int clipX1,
+  int clipY1,
   bool evenOdd,
   RleSpans out,
   RasterWorkspace ws,
@@ -3595,8 +3616,16 @@ void _rasterBooleanSources(
     _rasterBooleanSource(
       sources[start],
       frame,
-      matrix,
-      clip,
+      a,
+      b,
+      c,
+      d,
+      tx,
+      ty,
+      clipX0,
+      clipY0,
+      clipX1,
+      clipY1,
       evenOdd,
       out,
       ws,
@@ -3604,7 +3633,6 @@ void _rasterBooleanSources(
     );
     return;
   }
-  final (a, b, c, d, tx, ty) = matrix;
   final poly = ws._workPolyB..clear();
   for (var i = start; i < end; i++) {
     final source = sources[i];
@@ -3615,15 +3643,7 @@ void _rasterBooleanSources(
   if (poly.contourCount == 0) {
     out.clear();
   } else {
-    ws._backend.rasterize(
-      poly,
-      evenOdd,
-      out,
-      clip.$1,
-      clip.$2,
-      clip.$3,
-      clip.$4,
-    );
+    ws._backend.rasterize(poly, evenOdd, out, clipX0, clipY0, clipX1, clipY1);
   }
 
   final base = depth * 2;
@@ -3635,8 +3655,16 @@ void _rasterBooleanSources(
       _rasterBooleanSource(
         source,
         frame,
-        matrix,
-        clip,
+        a,
+        b,
+        c,
+        d,
+        tx,
+        ty,
+        clipX0,
+        clipY0,
+        clipX1,
+        clipY1,
         evenOdd,
         out,
         ws,
@@ -3647,8 +3675,16 @@ void _rasterBooleanSources(
       _rasterBooleanSource(
         source,
         frame,
-        matrix,
-        clip,
+        a,
+        b,
+        c,
+        d,
+        tx,
+        ty,
+        clipX0,
+        clipY0,
+        clipX1,
+        clipY1,
         evenOdd,
         operand,
         ws,
@@ -3664,8 +3700,16 @@ void _rasterBooleanSources(
 void _rasterBooleanSource(
   _PathSource source,
   double frame,
-  _RasterAffine matrix,
-  _RasterClip clip,
+  double a,
+  double b,
+  double c,
+  double d,
+  double tx,
+  double ty,
+  int clipX0,
+  int clipY0,
+  int clipX1,
+  int clipY1,
   bool evenOdd,
   RleSpans out,
   RasterWorkspace ws,
@@ -3673,30 +3717,72 @@ void _rasterBooleanSource(
 ) {
   switch (source) {
     case _Group group:
-      final (a, b, c, d, tx, ty) = matrix;
+      var ga = a, gb = b, gc = c, gd = d, gtx = tx, gty = ty;
       if (!group.transform.isSpatialIdentity) {
         final m = ws._groupMatrix(depth);
         _composeAffine(group.transform, frame, a, b, c, d, tx, ty, m);
-        matrix = (m[0], m[1], m[2], m[3], m[4], m[5]);
+        ga = m[0];
+        gb = m[1];
+        gc = m[2];
+        gd = m[3];
+        gtx = m[4];
+        gty = m[5];
       }
-      _rasterBooleanSources(
-        group.sources,
-        0,
-        group.sources.length,
-        frame,
-        matrix,
-        clip,
-        evenOdd,
-        out,
-        ws,
-        depth + 1,
-      );
+      if (group.sourceCount == 1) {
+        _rasterBooleanSource(
+          group.sourceAt(0),
+          frame,
+          ga,
+          gb,
+          gc,
+          gd,
+          gtx,
+          gty,
+          clipX0,
+          clipY0,
+          clipX1,
+          clipY1,
+          evenOdd,
+          out,
+          ws,
+          depth + 1,
+        );
+      } else {
+        _rasterBooleanSources(
+          group.sources,
+          0,
+          group.sourceCount,
+          frame,
+          ga,
+          gb,
+          gc,
+          gd,
+          gtx,
+          gty,
+          clipX0,
+          clipY0,
+          clipX1,
+          clipY1,
+          evenOdd,
+          out,
+          ws,
+          depth + 1,
+        );
+      }
     case _Shape shape:
       _rasterBooleanSource(
         shape.content,
         frame,
-        matrix,
-        clip,
+        a,
+        b,
+        c,
+        d,
+        tx,
+        ty,
+        clipX0,
+        clipY0,
+        clipX1,
+        clipY1,
         evenOdd,
         out,
         ws,
@@ -3710,8 +3796,16 @@ void _rasterBooleanSource(
           0,
           sources.length,
           frame,
-          matrix,
-          clip,
+          a,
+          b,
+          c,
+          d,
+          tx,
+          ty,
+          clipX0,
+          clipY0,
+          clipX1,
+          clipY1,
           evenOdd,
           out,
           ws,
@@ -3728,15 +3822,22 @@ void _rasterBooleanSource(
           _rasterBooleanSource(
             operandSrc,
             frame,
-            matrix,
-            clip,
+            a,
+            b,
+            c,
+            d,
+            tx,
+            ty,
+            clipX0,
+            clipY0,
+            clipX1,
+            clipY1,
             false,
             target,
             ws,
             depth + 1,
           );
         } else {
-          final (a, b, c, d, tx, ty) = matrix;
           final poly = ws._workPolyB..clear();
           _appendSourceLocal(
             operandSrc,
@@ -3755,10 +3856,10 @@ void _rasterBooleanSource(
             poly,
             false,
             target,
-            clip.$1,
-            clip.$2,
-            clip.$3,
-            clip.$4,
+            clipX0,
+            clipY0,
+            clipX1,
+            clipY1,
           );
         }
       }
@@ -3895,7 +3996,13 @@ bool _prepareStylePolygon(
         frame,
         0.0625,
         device,
-        transform: (ma, mb, mc, md, mtx, mty),
+        hasTransform: true,
+        ma: ma,
+        mb: mb,
+        mc: mc,
+        md: md,
+        mtx: mtx,
+        mty: mty,
       );
       if (fastlottieProfileEnabled && prof != null && prof.measureTiming) {
         prof.geoFlattenTicks += prof.nowTicks() - tFlat0;
@@ -3914,9 +4021,7 @@ bool _prepareStylePolygon(
   final scaleX = math.sqrt(ma * ma + mb * mb);
   final scaleY = math.sqrt(mc * mc + md * md);
   final maxScale = math.max(scaleX, scaleY);
-  final localFlatness = maxScale <= 1e-6
-      ? 0.25
-      : (0.25 / maxScale).clamp(0.005, 1.5);
+  final localFlatness = _localFlatness(maxScale);
   final flatnessSq = localFlatness * localFlatness;
 
   // Build local polyline path (or transformed polyline path).

@@ -772,7 +772,7 @@ final class _StreamingLottieCompiler {
         final parent = byId[entry.value];
         if (parent == null) throw _streamBail;
         entry.key.parent = parent;
-        parent.hasChildren = true;
+        parent.childCount++;
         final cnt = (childCounts[parent] ?? 0) + 1;
         childCounts[parent] = cnt;
         if (cnt > 1) comp.hasSharedParents = true;

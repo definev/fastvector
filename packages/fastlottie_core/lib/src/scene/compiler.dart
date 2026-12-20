@@ -83,7 +83,7 @@ final class _EasingPool {
     var h = _hashDouble(x1);
     h = (h * 0x01000193) ^ _hashDouble(y1);
     h = (h * 0x01000193) ^ _hashDouble(x2);
-    h = (h * 0x01000193) ^ _hashDouble(y2);
+    h = ((h * 0x01000193) ^ _hashDouble(y2)) & 0x3fffffff;
     final data = table.data;
     final existing = _intern[h];
     if (existing is int) {
@@ -152,11 +152,28 @@ final class _KeyframeSlabPool {
         easingTable: easingTable,
       );
 
-  static const int _f64Chunk = 512; // 4 KB
-  static const int _f32Chunk = 2048; // 8 KB
-  static const int _i32Chunk = 1024; // 4 KB
+  static const int _f64Chunk = 256; // 2 KB
+  static const int _f32Chunk = 1024; // 4 KB
+  static const int _i32Chunk = 512; // 2 KB
 
   final KeyframeSlab slab;
+  // Large sample arrays can be filled in their final location. All other
+  // columns remain shared, as do small tracks whose headers would dominate.
+  static const directValues = 512; // 2 KiB of samples
+  List<KeyframeSlab>? _wide;
+
+  KeyframeSlab ownValues(Float32List samples) {
+    final track = KeyframeSlab(
+      times: KeyframeSlab.emptyF64,
+      values: samples,
+      metadata: KeyframeSlab.emptyI32,
+      tangents: KeyframeSlab.emptyF32,
+      easingTable: slab.easingTable,
+    );
+    (_wide ??= []).add(track);
+    return track;
+  }
+
   final List<Float64List> _timesChunks = <Float64List>[];
   final List<Float32List> _valuesChunks = <Float32List>[];
   final List<Int32List> _metaChunks = <Int32List>[];
@@ -312,6 +329,15 @@ final class _KeyframeSlabPool {
       slab.tangents = out;
     }
     _tangentsChunks.clear();
+    final wide = _wide;
+    if (wide != null) {
+      for (final track in wide) {
+        track.times = slab.times;
+        track.metadata = slab.metadata;
+        track.tangents = slab.tangents;
+        track.easingTable = easingTable;
+      }
+    }
   }
 }
 
@@ -332,7 +358,7 @@ final class _StaticTrackPool {
       if (v0 == 100.0) return Track.hundred;
     }
     final b0 = _f32Bits(v0);
-    final h = ((gamma ? 0x10 : 0x01) * 0x01000193) ^ b0;
+    final h = (((gamma ? 0x10 : 0x01) * 0x01000193) ^ b0) & 0x3fffffff;
     final existing = _map[h];
     if (existing is Track) {
       final c = existing.constant!;
@@ -364,7 +390,7 @@ final class _StaticTrackPool {
     final b0 = _f32Bits(v0);
     final b1 = _f32Bits(v1);
     var h = ((gamma ? 0x20 : 0x02) * 0x01000193) ^ b0;
-    h = (h * 0x01000193) ^ b1;
+    h = ((h * 0x01000193) ^ b1) & 0x3fffffff;
     final existing = _map[h];
     if (existing is Track) {
       final c = existing.constant!;
@@ -400,7 +426,7 @@ final class _StaticTrackPool {
     final b2 = _f32Bits(v2);
     var h = ((gamma ? 0x30 : 0x03) * 0x01000193) ^ b0;
     h = (h * 0x01000193) ^ b1;
-    h = (h * 0x01000193) ^ b2;
+    h = ((h * 0x01000193) ^ b2) & 0x3fffffff;
     final existing = _map[h];
     if (existing is Track) {
       final c = existing.constant!;
@@ -477,6 +503,68 @@ class _Compiler {
   Int32List? _metaScratch;
   Float32List? _valuesScratch;
   Float32List? _tangentsScratch;
+  List<(List<_PathSource>, List<_Draw>)>? _groupBuilders;
+  Map<int, Object>? _staticTransforms;
+
+  // Ordinary static transforms with interned constant tracks have no
+  // instance-specific timing or edits. Keep their cached matrix shared too.
+  _Transform _internTransform(_Transform value) {
+    if (value.isDrawIdentity) return _Transform.identity();
+    if (!value.isStatic ||
+        options.needsIndex ||
+        value.x != null ||
+        value.y != null ||
+        value.skew != null ||
+        value.skewAxis != null) {
+      return value;
+    }
+    final a = value.anchor,
+        p = value.position,
+        s = value.scale,
+        r = value.rotation,
+        o = value.opacity;
+    var h = identityHashCode(a);
+    h = (h * 0x01000193) ^ identityHashCode(p);
+    h = (h * 0x01000193) ^ identityHashCode(s);
+    h = (h * 0x01000193) ^ identityHashCode(r);
+    h = ((h * 0x01000193) ^ identityHashCode(o)) & 0x3fffffff;
+    final table = _staticTransforms ??= <int, Object>{};
+    final existing = table[h];
+    if (existing is _Transform) {
+      if (identical(existing.anchor, a) &&
+          identical(existing.position, p) &&
+          identical(existing.scale, s) &&
+          identical(existing.rotation, r) &&
+          identical(existing.opacity, o)) {
+        return existing;
+      }
+      table[h] = <_Transform>[existing, value];
+      return value;
+    }
+    if (existing is List<_Transform>) {
+      for (var i = 0; i < existing.length; i++) {
+        final t = existing[i];
+        if (identical(t.anchor, a) &&
+            identical(t.position, p) &&
+            identical(t.scale, s) &&
+            identical(t.rotation, r) &&
+            identical(t.opacity, o)) {
+          return t;
+        }
+      }
+      existing.add(value);
+      return value;
+    }
+    table[h] = value;
+    return value;
+  }
+
+  Float32List _sampleStorage(int length) {
+    if (length >= _KeyframeSlabPool.directValues) return Float32List(length);
+    final scratch = _valuesScratch;
+    if (scratch != null && scratch.length >= length) return scratch;
+    return _valuesScratch = Float32List(math.max(256, length));
+  }
 
   void _finalizeCompilePools() {
     _easingPool?.finalize();
@@ -493,6 +581,8 @@ class _Compiler {
     _valuesScratch = null;
     _tangentsScratch = null;
     _commandBudget = null;
+    _groupBuilders = null;
+    _staticTransforms = null;
   }
 
   bool get _lenient => options.compliance == FastLottieCompliance.lenient;
@@ -582,6 +672,7 @@ class _Compiler {
     return value;
   }
 
+  @pragma('vm:prefer-inline')
   double number(dynamic value, _JsonPath path, [Object? segment]) {
     if (value is! num || !value.isFinite) {
       fail(switch (segment) {
@@ -593,6 +684,7 @@ class _Compiler {
     return value.toDouble();
   }
 
+  @pragma('vm:prefer-inline')
   double float32Number(dynamic value, _JsonPath path, [Object? segment]) {
     final v = number(value, path, segment);
     if (v.abs() > Track.maxFiniteFloat32) {
@@ -694,7 +786,7 @@ class _Compiler {
       slots = map(rawSlots, _JsonPath.root.field('slots'));
       if (slots.isNotEmpty) needsVectorWorker = true;
     }
-    for (final key in ['fonts', 'chars', 'props']) {
+    for (final key in const ['fonts', 'chars', 'props']) {
       if (_lenient && key == 'fonts') {
         final fonts = json[key];
         if (fonts is Map &&
@@ -723,8 +815,8 @@ class _Compiler {
     }
     final assets = assetModels ?? <String, (Map<String, dynamic>, _JsonPath)>{};
     if (assetModels == null) {
-      for (final field in ['assets', 'comps']) {
-        final definitions = json[field] ?? [];
+      for (final field in const ['assets', 'comps']) {
+        final definitions = json[field] ?? const [];
         if (definitions is! List) {
           fail(_JsonPath.root.field(field), 'Expected asset definitions');
         }
@@ -1099,41 +1191,99 @@ class _Compiler {
     Map<_Layer, int> parents,
     _JsonPath layersPath,
   ) {
-    final childCounts = Map<_Layer, int>.identity();
+    if (parents.isEmpty) return;
     for (final e in parents.entries) {
       final parent = byId[e.value];
       if (parent == null) {
         fail(layersPath, 'Missing parent ${e.value}');
       }
-      e.key.parent = parent;
-      parent.hasChildren = true;
-      final nextCount = (childCounts[parent] ?? 0) + 1;
-      childCounts[parent] = nextCount;
-      if (nextCount >= 2) hasSharedParents = true;
+      _attachParent(e.key, parent);
     }
-    for (final layer in layers) {
-      final visited = <_Layer>{};
-      for (_Layer? p = layer; p != null; p = p.parent) {
-        if (!visited.add(p)) {
-          fail(layersPath, 'Cyclic parenting');
-        }
+    if (_hasParentCycle()) fail(layersPath, 'Cyclic parenting');
+  }
+
+  void _attachParent(_Layer layer, _Layer parent) {
+    layer.parent = parent;
+    if (++parent.childCount == 2) hasSharedParents = true;
+  }
+
+  // Before pruning assigns indices, use index as a visit marker. Each
+  // parent chain stops at the first node checked by an earlier walk.
+  bool _hasParentCycle() {
+    for (var i = 0; i < layers.length; i++) {
+      final mark = i + 1;
+      for (_Layer? p = layers[i]; p != null; p = p.parent) {
+        if (p.index == mark) return true;
+        if (p.index != 0) break;
+        p.index = mark;
       }
     }
+    return false;
   }
 
   void _pruneHiddenLayers() {
-    for (var i = layers.length - 1; i >= 0; i--) {
+    var kept = 0;
+    for (var i = 0; i < layers.length; i++) {
       final layer = layers[i];
       if (layer.hidden) {
         layer.stripHiddenContent();
-        if (!layer.hasChildren && !layer.isMatteSource) {
-          layers.removeAt(i);
+        if (!layer.hasChildren && !layer.isMatteSource) continue;
+      }
+      if (kept != i) layers[kept] = layer;
+      layer.index = kept++;
+    }
+    if (kept != layers.length) layers.length = kept;
+  }
+
+  bool writeWorldBounds(double frame, Float64List out4, Float64List tmp4) {
+    var has = false;
+    double l = 0, t = 0, r = 0, b = 0;
+    for (var i = layers.length - 1; i >= 0; i--) {
+      final layer = layers[i];
+      if (layer.isMatteSource || !layer.visible(frame)) continue;
+      if (layer.effectiveAlpha(frame, 255) == 0) continue;
+      if (!layer.writeWorldBounds(frame, out4, tmp4)) continue;
+      var ll = out4[0], lt = out4[1], lr = out4[2], lb = out4[3];
+      final matte = layer.matte;
+      if (matte != null) {
+        final isDstOut = layer.matteType == 2 || layer.matteType == 4;
+        final matteActive =
+            matte.visible(frame) && matte.effectiveAlpha(frame, 255) > 0;
+        if (!matteActive) {
+          if (!isDstOut) continue;
+        } else if (!isDstOut) {
+          if (!matte.writeWorldBounds(frame, out4, tmp4)) continue;
+          if (out4[0] > ll) ll = out4[0];
+          if (out4[1] > lt) lt = out4[1];
+          if (out4[2] < lr) lr = out4[2];
+          if (out4[3] < lb) lb = out4[3];
+          if (ll >= lr || lt >= lb) continue;
         }
       }
+      if (!has) {
+        has = true;
+        l = ll;
+        t = lt;
+        r = lr;
+        b = lb;
+      } else {
+        if (ll < l) l = ll;
+        if (lt < t) t = lt;
+        if (lr > r) r = lr;
+        if (lb > b) b = lb;
+      }
     }
-    for (var i = 0; i < layers.length; i++) {
-      layers[i].index = i;
-    }
+    if (!has) return false;
+    if (l < 0.0) l = 0.0;
+    if (t < 0.0) t = 0.0;
+    if (r > width) r = width;
+    if (b > height) b = height;
+    if (l >= r || t >= b) return false;
+    out4[0] = l;
+    out4[1] = t;
+    out4[2] = r;
+    out4[3] = b;
+    return true;
   }
 
   Rect2D? worldBounds(double frame) {
@@ -1281,7 +1431,8 @@ class _Compiler {
     _JsonPath path, [
     Map<String, dynamic>? slots,
   ]) {
-    final m = value == null ? <String, dynamic>{} : map(value, path);
+    if (value == null) return _Transform.identity();
+    final m = map(value, path);
     check(m, path, const {
       'ty',
       'nm',
@@ -1379,7 +1530,7 @@ class _Compiler {
       skTrack,
       saTrack,
     );
-    return result.isDrawIdentity ? _Transform.identity() : result;
+    return _internTransform(result);
   }
 
   (_FillEffect?, (int, _JsonPath)?) _effects(
@@ -1496,7 +1647,9 @@ class _Compiler {
         final start = kf.valuesOffset;
         final end = start + kf.valuesLength;
         for (var idx = start; idx < end; idx++) {
-          final id = pool.valueAt(idx);
+          final id = identical(kf.slab, pool.slab)
+              ? pool.valueAt(idx)
+              : kf.values[idx];
           if (id != id.roundToDouble() ||
               (id != 0 && !layers.any((l) => l['ind'] == id))) {
             fail(at, 'Missing layer control target');
@@ -1542,7 +1695,7 @@ class _Compiler {
     if (scalar('bm', 1) != 1) {
       fail(at.field('bm'), 'Inner Shadow requires Multiply');
     }
-    final color = _track(style['c'], at.field('c'), 3, [0, 0, 0]);
+    final color = _track(style['c'], at.field('c'), 3, const [0, 0, 0]);
     if (!color.isStatic) fail(at.field('c'), 'Animated Inner Shadow');
     final rgb = color.at(0);
     final opacity = (scalar('o', 100) * 255 / 100).round().clamp(0, 255);
@@ -1682,19 +1835,11 @@ class _Compiler {
       }
       final length = v.length * 6;
       final data = _trackValues(at, output, length, width);
-      void point(dynamic item, int index) {
-        if (item is! List || item.length != 2) {
-          fail(at, 'Expected 2D path point');
-        }
-        data[index] = float32Number(item[0], at);
-        data[index + 1] = float32Number(item[1], at);
-      }
-
       for (var n = 0; n < v.length; n++) {
         final index = offset + n * 6;
-        point(v[n], index);
-        point(incoming[n], index + 2);
-        point(outgoing[n], index + 4);
+        _writeBezierPoint(v[n], at, data, index);
+        _writeBezierPoint(incoming[n], at, data, index + 2);
+        _writeBezierPoint(outgoing[n], at, data, index + 4);
       }
       return data;
     }
@@ -1707,36 +1852,46 @@ class _Compiler {
       decode: decode,
       canFoldEqual: () => !varies,
     );
-    final closureKeys = <(bool, bool)>[];
-    final keyframes = track.keyframes;
-    if (keyframes != null && varies) {
-      final flags = closures!;
-      final starts = List<bool>.filled(keyframes.count, false);
-      var previous = closed!;
-      for (var n = 0; n < starts.length; n++) {
-        final start = n * 2 < flags.length ? flags[n * 2] : 0;
-        final end = n * 2 < flags.length ? flags[n * 2 + 1] : 0;
-        starts[n] = start == 0 ? previous : start == 1;
-        previous = end == 0 ? starts[n] : end == 1;
-      }
-      final metaPool = _keyframeSlabPool!;
-      for (var n = 0; n < starts.length; n++) {
-        final end = n * 2 < flags.length ? flags[n * 2 + 1] : 0;
-        final isHold =
-            (metaPool.metaAt(keyframes.metaOffset + n) & Keyframes.holdFlag) !=
-            0;
-        closureKeys.add((
-          starts[n],
-          isHold
-              ? starts[n]
-              : end != 0
-              ? end == 1
-              : starts[math.min(n + 1, starts.length - 1)],
-        ));
-      }
-    }
     _chargeCommands(track.valueCount ~/ 6, p);
-    return _BezierGeometry(track, closed ?? true, closureKeys);
+    final first = closed ?? true;
+    return _BezierGeometry(track, first, _closureKeys(track, first, closures));
+  }
+
+  @pragma('vm:prefer-inline')
+  void _writeBezierPoint(
+    dynamic item,
+    _JsonPath at,
+    Float32List data,
+    int index,
+  ) {
+    if (item is! List || item.length != 2) {
+      fail(at, 'Expected 2D path point');
+    }
+    data[index] = float32Number(item[0], at);
+    data[index + 1] = float32Number(item[1], at);
+  }
+
+  List<(bool, bool)> _closureKeys(Track track, bool first, Uint8List? flags) {
+    final keys = track.keyframes;
+    if (flags == null || keys == null) return const [];
+    final count = keys.count;
+    // Resolve implicit starts in place before reading the next start.
+    var previous = first ? 1 : 2;
+    for (var n = 0; n < count; n++) {
+      final i = n * 2;
+      if (flags[i] == 0) flags[i] = previous;
+      previous = flags[i + 1] == 0 ? flags[i] : flags[i + 1];
+    }
+    final pool = _keyframeSlabPool!;
+    final result = List<(bool, bool)>.filled(count, (false, false));
+    for (var n = 0; n < count; n++) {
+      final start = flags[n * 2] == 1;
+      final end = flags[n * 2 + 1];
+      final hold = (pool.metaAt(keys.metaOffset + n) & Keyframes.holdFlag) != 0;
+      final next = end != 0 ? end : flags[math.min(n + 1, count - 1) * 2];
+      result[n] = (start, hold ? start : next == 1);
+    }
+    return result;
   }
 
   // Lower static repeaters into ordinary transform groups. All copies
@@ -1765,10 +1920,10 @@ class _Compiler {
     final mode = _asIntOrDefault(m['m'], 1);
     if (mode != 1 && mode != 2) fail(p.field('m'), 'Repeater order');
     if (m['c'] == null) fail(p.field('c'), 'Missing repeater count');
-    final copies = _track(m['c'], p.field('c'), 1, [0]);
-    final offset = _track(m['o'], p.field('o'), 1, [0]);
-    final start = _track(tr['so'], trPath.field('so'), 1, [100]);
-    final end = _track(tr['eo'], trPath.field('eo'), 1, [100]);
+    final copies = _track(m['c'], p.field('c'), 1, const [0]);
+    final offset = _track(m['o'], p.field('o'), 1, const [0]);
+    final start = _track(tr['so'], trPath.field('so'), 1, const [100]);
+    final end = _track(tr['eo'], trPath.field('eo'), 1, const [100]);
     final step = _transform(
       Map<String, dynamic>.of(tr)
         ..remove('so')
@@ -1946,8 +2101,11 @@ class _Compiler {
     }
     if (value is! List) fail(path, 'Expected shape list');
     final groupStart = commands;
-    final sources = <_PathSource>[];
-    final draws = <_Draw>[];
+    final builders = _groupBuilders ??= [];
+    if (depth == builders.length) {
+      builders.add((<_PathSource>[], <_Draw>[]));
+    }
+    final (sources, draws) = builders[depth];
     _Transform? transform;
     for (var i = 0; i < value.length; i++) {
       final p = path.index(i);
@@ -2037,15 +2195,15 @@ class _Compiler {
           if (m['d'] != null && m['d'] != 1 && m['d'] != 2 && m['d'] != 3) {
             fail(p.field('d'), 'Path direction');
           }
-          final pos = _track(m['p'], p.field('p'), 2, [
+          final pos = _track(m['p'], p.field('p'), 2, const [
             0,
             0,
           ], separateEasing: true);
-          final size = _track(m['s'], p.field('s'), 2, [
+          final size = _track(m['s'], p.field('s'), 2, const [
             0,
             0,
           ], separateEasing: true);
-          final radius = _track(m['r'], p.field('r'), 1, [0]);
+          final radius = _track(m['r'], p.field('r'), 1, const [0]);
           _chargeCommands(8, p);
           if (!hidden) {
             sources.add(
@@ -2077,22 +2235,22 @@ class _Compiler {
           if (m['d'] != null && m['d'] != 1 && m['d'] != 2 && m['d'] != 3) {
             fail(p.field('d'), 'Path direction');
           }
-          final points = _track(m['pt'], p.field('pt'), 1, [5]);
-          final pos = _track(m['p'], p.field('p'), 2, [
+          final points = _track(m['pt'], p.field('pt'), 1, const [5]);
+          final pos = _track(m['p'], p.field('p'), 2, const [
             0,
             0,
           ], separateEasing: true);
-          final rot = _track(m['r'], p.field('r'), 1, [0]);
-          final outerRadius = _track(m['or'], p.field('or'), 1, [0]);
-          final outerRoundness = _track(m['os'], p.field('os'), 1, [0]);
+          final rot = _track(m['r'], p.field('r'), 1, const [0]);
+          final outerRadius = _track(m['or'], p.field('or'), 1, const [0]);
+          final outerRoundness = _track(m['os'], p.field('os'), 1, const [0]);
           final innerRadius = starType == 1
               ? (m['ir'] != null
-                    ? _track(m['ir'], p.field('ir'), 1, [0])
+                    ? _track(m['ir'], p.field('ir'), 1, const [0])
                     : Track.zero)
               : null;
           final innerRoundness = starType == 1
               ? (m['is'] != null
-                    ? _track(m['is'], p.field('is'), 1, [0])
+                    ? _track(m['is'], p.field('is'), 1, const [0])
                     : Track.zero)
               : null;
           _chargeCommands(12, p);
@@ -2143,7 +2301,7 @@ class _Compiler {
           needsVectorWorker = true;
           check(m, p, const {'ty', 'nm', 'mn', 'ix', 'hd', 'bm', 'r'});
           if (m['r'] == null) fail(p.field('r'), 'Missing corner radius');
-          final radius = _track(m['r'], p.field('r'), 1, [0]);
+          final radius = _track(m['r'], p.field('r'), 1, const [0]);
           if (!hidden && !(radius.isStatic && radius.constant![0] == 0)) {
             for (final shape in _modifierTargets(sources, p)) {
               final input = shape.content;
@@ -2176,9 +2334,9 @@ class _Compiler {
           if (mode != 1 && mode != 2) fail(p.field('m'), 'Trim mode');
           final trim = _Trim(
             [],
-            _track(m['s'], p.field('s'), 1, [0]),
-            _track(m['e'], p.field('e'), 1, [100]),
-            _track(m['o'], p.field('o'), 1, [0]),
+            _track(m['s'], p.field('s'), 1, const [0]),
+            _track(m['e'], p.field('e'), 1, const [100]),
+            _track(m['o'], p.field('o'), 1, const [0]),
             mode == 2,
           );
           if (!hidden) {
@@ -2301,6 +2459,8 @@ class _Compiler {
       }
     }
     final group = _Group(sources, draws, transform ?? _Transform.identity());
+    sources.clear();
+    draws.clear();
     if (depth == 0) {
       _unwrapGroupShapes(group);
     } else if (index != null) {
@@ -2310,7 +2470,9 @@ class _Compiler {
   }
 
   static void _unwrapGroupShapes(_Group root) {
-    final visited = Set<Object>.identity();
+    // Groups already have flag storage. Only merges and shared trim
+    // operators need a side table. Leaf geometry has no children to visit.
+    Set<Object>? operators;
     late final void Function(_PathSource s) visitSource;
 
     void unwrapList(List<_PathSource> list) {
@@ -2328,9 +2490,10 @@ class _Compiler {
     }
 
     visitSource = (_PathSource s) {
-      if (!visited.add(s)) return;
       switch (s) {
         case _Group g:
+          if ((g._flags & _Group._fUnwrapped) != 0) return;
+          g._flags |= _Group._fUnwrapped;
           g.unwrapSources(visitSource);
           for (var i = 0; i < g.drawCount; i++) {
             final d = g.drawAt(i);
@@ -2341,9 +2504,13 @@ class _Compiler {
             }
           }
         case _MergePathSource m:
-          unwrapList(m.sources);
+          if ((operators ??= Set<Object>.identity()).add(m)) {
+            unwrapList(m.sources);
+          }
         case _TrimPart t:
-          unwrapList(t.trim.inputs);
+          if ((operators ??= Set<Object>.identity()).add(t.trim)) {
+            unwrapList(t.trim.inputs);
+          }
       }
     };
 
@@ -2358,7 +2525,7 @@ class _Compiler {
     for (var i = 0; i < value.length; i++) {
       final at = path.index(i), m = map(value[i], path.index(i));
       check(m, at, const {'n', 'nm', 'v'});
-      final track = _track(m['v'], at.field('v'), 1, [0]);
+      final track = _track(m['v'], at.field('v'), 1, const [0]);
       final name = m['n'];
       if (name == 'o') {
         if (offset != null) fail(at, 'Duplicate dash offset');
@@ -2411,11 +2578,11 @@ class _Compiler {
     return _GradientSpec(
       count,
       stops,
-      _track(m['s'], path.field('s'), 2, [0, 0], separateEasing: true),
-      _track(m['e'], path.field('e'), 2, [0, 0], separateEasing: true),
+      _track(m['s'], path.field('s'), 2, const [0, 0], separateEasing: true),
+      _track(m['e'], path.field('e'), 2, const [0, 0], separateEasing: true),
       m['t'] == 2,
-      m['h'] == null ? null : _track(m['h'], path.field('h'), 1, [0]),
-      m['a'] == null ? null : _track(m['a'], path.field('a'), 1, [0]),
+      m['h'] == null ? null : _track(m['h'], path.field('h'), 1, const [0]),
+      m['a'] == null ? null : _track(m['a'], path.field('a'), 1, const [0]),
     );
   }
 
@@ -2481,7 +2648,9 @@ class _Compiler {
             (raw.first is Map && raw.first['t'] != null));
     if (aVal != 1 && !firstIsKeyframe) {
       if (decode == null && dimensions <= 3) {
-        final pool = _staticTrackPool ??= _StaticTrackPool();
+        final pool = shareFallback
+            ? (_staticTrackPool ??= _StaticTrackPool())
+            : null;
         if (raw is List) {
           if (raw.length < dimensions) {
             fail(kPath, 'Expected $dimensions components');
@@ -2489,7 +2658,7 @@ class _Compiler {
           if (dimensions == 1) {
             final v0 = float32Number(raw[0], kPath, 0);
             return shareFallback
-                ? pool.intern1(v0, gamma: gamma)
+                ? pool!.intern1(v0, gamma: gamma)
                 : Track.constantValues(Float32List(1)..[0] = v0, gamma: gamma);
           } else if (dimensions == 2) {
             final v0 = float32Number(raw[0], kPath, 0);
@@ -2498,7 +2667,7 @@ class _Compiler {
               fail(kPath, 'Non-planar component');
             }
             return shareFallback
-                ? pool.intern2(v0, v1, gamma: gamma)
+                ? pool!.intern2(v0, v1, gamma: gamma)
                 : Track.constantValues(
                     Float32List(2)
                       ..[0] = v0
@@ -2510,7 +2679,7 @@ class _Compiler {
             final v1 = float32Number(raw[1], kPath, 1);
             final v2 = float32Number(raw[2], kPath, 2);
             return shareFallback
-                ? pool.intern3(v0, v1, v2, gamma: gamma)
+                ? pool!.intern3(v0, v1, v2, gamma: gamma)
                 : Track.constantValues(
                     Float32List(3)
                       ..[0] = v0
@@ -2523,7 +2692,7 @@ class _Compiler {
           if (dimensions != 1) fail(kPath, 'Expected $dimensions components');
           final v0 = float32Number(raw, kPath, 0);
           return shareFallback
-              ? pool.intern1(v0, gamma: gamma)
+              ? pool!.intern1(v0, gamma: gamma)
               : Track.constantValues(Float32List(1)..[0] = v0, gamma: gamma);
         }
       }
@@ -2649,17 +2818,6 @@ class _Compiler {
     var easingSafe = true;
     var maxEaseCount = 0;
     var maxEaseOffset = 0;
-    Float32List ensureTangents() {
-      var t = _tangentsScratch;
-      final needed = count * 4;
-      if (t == null || t.length < needed) {
-        t = _tangentsScratch = Float32List(math.max(64, needed));
-      } else {
-        t.fillRange(0, needed, 0.0);
-      }
-      return tangents = t;
-    }
-
     for (var i = 0; i < raw.length; i++) {
       final at = path.index(i);
       final rawKey = raw[i];
@@ -2686,28 +2844,32 @@ class _Compiler {
         iVal = k['i'];
       }
       if (to != null) {
-        if (_writeTangent(
+        final updated = _writeTangent(
           to,
           'to',
           dimensions,
           at,
           tangents,
           i * 4,
-          ensureTangents,
-        )) {
+          count,
+        );
+        if (updated != null) {
+          tangents = updated;
           hasNonZeroTangent = true;
         }
       }
       if (ti != null) {
-        if (_writeTangent(
+        final updated = _writeTangent(
           ti,
           'ti',
           dimensions,
           at,
           tangents,
           i * 4 + 2,
-          ensureTangents,
-        )) {
+          count,
+        );
+        if (updated != null) {
+          tangents = updated;
           hasNonZeroTangent = true;
         }
       }
@@ -2734,11 +2896,7 @@ class _Compiler {
         width = first.length;
         stride = options.useSimd && width >= 32 ? (width + 3) & ~3 : width;
         valLen = (count + explicitEnds) * stride;
-        var vBuf = _valuesScratch;
-        if (vBuf == null || vBuf.length < valLen) {
-          vBuf = _valuesScratch = Float32List(math.max(256, valLen));
-        }
-        values = vBuf;
+        values = _sampleStorage(valLen);
         values.setRange(0, width, first);
         if (stride > width) {
           values.fillRange(width, stride, 0.0);
@@ -2938,19 +3096,22 @@ class _Compiler {
     final easingTable = hasAnyEase ? _easingPool!.table : EasingTable.empty;
     final slabPool = _keyframeSlabPool ??= _KeyframeSlabPool(easingTable);
     final timesOff = slabPool.appendTimes(times, count);
-    final valuesOff = slabPool.appendValues(
-      values,
-      valLen,
-      align4: options.useSimd && width >= 32,
-    );
+    final direct = valLen >= _KeyframeSlabPool.directValues;
+    final valuesOff = direct
+        ? 0
+        : slabPool.appendValues(
+            values,
+            valLen,
+            align4: options.useSimd && width >= 32,
+          );
     final metaOff = slabPool.appendMetadata(metadata, metaLen);
     final tangentsOff = tangents != null
-        ? slabPool.appendTangents(tangents!, count * 4)
+        ? slabPool.appendTangents(tangents, count * 4)
         : -1;
     final valuesSafe = Keyframes.valuesRangeSimdSafe(values, 0, valLen);
     return Track.animated(
       Keyframes.slab(
-        slabPool.slab,
+        direct ? slabPool.ownValues(values) : slabPool.slab,
         count: count,
         width: width,
         stride: stride,
@@ -2969,14 +3130,14 @@ class _Compiler {
     );
   }
 
-  bool _writeTangent(
+  Float32List? _writeTangent(
     dynamic value,
     String name,
     int dimensions,
     _JsonPath at,
     Float32List? output,
     int offset,
-    Float32List Function() ensureOutput,
+    int count,
   ) {
     if (value is! List || value.length < 2) {
       fail(at.field(name), 'Invalid spatial tangent');
@@ -2985,11 +3146,20 @@ class _Compiler {
       fail(at.field(name), 'Spatial tangent on non-position');
     }
     final x = float32Number(value[0], at), y = float32Number(value[1], at);
-    if (x == 0.0 && y == 0.0) return false;
-    final dst = output ?? ensureOutput();
+    if (x == 0.0 && y == 0.0) return null;
+    var dst = output;
+    if (dst == null) {
+      final needed = count * 4;
+      dst = _tangentsScratch;
+      if (dst == null || dst.length < needed) {
+        dst = _tangentsScratch = Float32List(math.max(64, needed));
+      } else {
+        dst.fillRange(0, needed, 0.0);
+      }
+    }
     dst[offset] = x;
     dst[offset + 1] = y;
-    return true;
+    return dst;
   }
 
   // Easing controls are either scalars or JSON lists. Validate all components,

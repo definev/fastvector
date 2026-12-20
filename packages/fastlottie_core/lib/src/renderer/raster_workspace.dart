@@ -907,27 +907,33 @@ final class RasterWorkspace {
   RleSpans get _spans => _rasterSpans ??= RleSpans();
   RleSpans get _clipSpans => _precompClipSpans ??= RleSpans();
   RleSpans get _intersectSpans => _maskedSpans ??= RleSpans();
-  final PolyPath _polyPath = PolyPath();
-  final PolyPath _workPolyA = PolyPath();
-  final PolyPath _workPolyB = PolyPath();
-  final PolyPath _strokePoly = PolyPath();
-  final PolyPath _flattenLeafPoly = PolyPath();
-  final _trimPolyPool = <PolyPath>[];
-  final _trimOutPool = <PolyPath>[];
-  final _mergeCutPolyPool = <PolyPath>[];
-  final _mergeAccPolyPool = <PolyPath>[];
-  final _mergeOutPolyPool = <PolyPath>[];
+  PolyPath? _polyPathStorage;
+  PolyPath get _polyPath => _polyPathStorage ??= PolyPath();
+  PolyPath? _workPolyAStorage;
+  PolyPath get _workPolyA => _workPolyAStorage ??= PolyPath();
+  PolyPath? _workPolyBStorage;
+  PolyPath get _workPolyB => _workPolyBStorage ??= PolyPath();
+  PolyPath? _strokePolyStorage;
+  PolyPath get _strokePoly => _strokePolyStorage ??= PolyPath();
+  PolyPath? _flattenLeafPolyStorage;
+  PolyPath get _flattenLeafPoly => _flattenLeafPolyStorage ??= PolyPath();
+  final _trimPolyPool = <PolyPath?>[];
+  final _trimOutPool = <PolyPath?>[];
+  final _mergeCutPolyPool = <PolyPath?>[];
+  final _mergeAccPolyPool = <PolyPath?>[];
+  final _mergeOutPolyPool = <PolyPath?>[];
   PolygonBooleanScratch? _polygonBooleanScratchState;
   PolygonBooleanScratch get _polygonBooleanScratch =>
       _polygonBooleanScratchState ??= PolygonBooleanScratch();
-  final _measurePolyPool = <PolyPath>[];
+  final _measurePolyPool = <PolyPath?>[];
   final _groupMatrixPool = <Float64List>[];
   final _layerChain = <_Layer?>[];
-  final _trimLengthsPool = <Float64List>[];
+  final _trimLengthsPool = <Float64List?>[];
   final _trimCacheOwners = <_Trim?>[];
   final _trimCacheFrames = <double>[];
   final _trimCacheFlatness = <double>[];
-  final Float64Scratch _cumLengths = Float64Scratch();
+  Float64Scratch? _lengthScratch;
+  Float64Scratch get _cumLengths => _lengthScratch ??= Float64Scratch();
   @pragma('vm:prefer-inline')
   bool get _nativeStroke => _backend.nativeStroke;
   StrokeScratch? _strokeScratchState;
@@ -970,10 +976,8 @@ final class RasterWorkspace {
   }
 
   Float64List _acquireTrimLengths(int depth, int count) {
-    while (_trimLengthsPool.length <= depth) {
-      _trimLengthsPool.add(Float64List(math.max(16, count)));
-    }
-    var arr = _trimLengthsPool[depth];
+    if (_trimLengthsPool.length <= depth) _trimLengthsPool.length = depth + 1;
+    var arr = _trimLengthsPool[depth] ??= Float64List(math.max(16, count));
     if (arr.length < count) {
       var cap = arr.length;
       while (cap < count) {
@@ -984,56 +988,41 @@ final class RasterWorkspace {
     return arr;
   }
 
-  PolyPath _acquireTrimPoly(int depth) {
-    while (_trimPolyPool.length <= depth) {
-      _trimPolyPool.add(PolyPath());
-    }
-    return _trimPolyPool[depth]..clear();
+  // The first use of a trim or merge may be many groups deep. Only
+  // materialize the requested slot, even for a sparsely nested scene.
+  static PolyPath _acquirePoly(List<PolyPath?> pool, int depth) {
+    if (pool.length <= depth) pool.length = depth + 1;
+    return (pool[depth] ??= PolyPath())..clear();
   }
 
-  PolyPath _acquireTrimOut(int depth) {
-    while (_trimOutPool.length <= depth) {
-      _trimOutPool.add(PolyPath());
+  static void _trimPolys(List<PolyPath?> pool) {
+    if (pool.length > 2) pool.length = 2;
+    for (final path in pool) {
+      path?.trimIfOversized();
     }
-    return _trimOutPool[depth]..clear();
   }
 
-  final _booleanSpans = <RleSpans>[];
+  PolyPath _acquireTrimPoly(int depth) => _acquirePoly(_trimPolyPool, depth);
+
+  PolyPath _acquireTrimOut(int depth) => _acquirePoly(_trimOutPool, depth);
+
+  final _booleanSpans = <RleSpans?>[];
 
   RleSpans _acquireBooleanSpans(int slot) {
-    while (_booleanSpans.length <= slot) {
-      _booleanSpans.add(RleSpans());
-    }
-    return _booleanSpans[slot]..clear();
+    return _acquireSpans(_booleanSpans, slot);
   }
 
-  PolyPath _acquireMergeCutPoly(int depth) {
-    while (_mergeCutPolyPool.length <= depth) {
-      _mergeCutPolyPool.add(PolyPath());
-    }
-    return _mergeCutPolyPool[depth]..clear();
-  }
+  PolyPath _acquireMergeCutPoly(int depth) =>
+      _acquirePoly(_mergeCutPolyPool, depth);
 
-  PolyPath _acquireMergeAccPoly(int depth) {
-    while (_mergeAccPolyPool.length <= depth) {
-      _mergeAccPolyPool.add(PolyPath());
-    }
-    return _mergeAccPolyPool[depth]..clear();
-  }
+  PolyPath _acquireMergeAccPoly(int depth) =>
+      _acquirePoly(_mergeAccPolyPool, depth);
 
-  PolyPath _acquireMergeOutPoly(int depth) {
-    while (_mergeOutPolyPool.length <= depth) {
-      _mergeOutPolyPool.add(PolyPath());
-    }
-    return _mergeOutPolyPool[depth]..clear();
-  }
+  PolyPath _acquireMergeOutPoly(int depth) =>
+      _acquirePoly(_mergeOutPolyPool, depth);
 
-  PolyPath _acquireMeasurePoly(int depth) {
-    while (_measurePolyPool.length <= depth) {
-      _measurePolyPool.add(PolyPath());
-    }
-    return _measurePolyPool[depth]..clear();
-  }
+  PolyPath _acquireMeasurePoly(int depth) =>
+      _acquirePoly(_measurePolyPool, depth);
 
   Float64List _groupMatrix(int depth) {
     while (_groupMatrixPool.length <= depth) {
@@ -1042,37 +1031,28 @@ final class RasterWorkspace {
     return _groupMatrixPool[depth];
   }
 
-  final _maskPolyPool = <PolyPath>[];
-  final _maskLocalPolyPool = <PolyPath>[];
-  final _maskSpansPool = <RleSpans>[];
-  final _maskIntersectSpansPool = <RleSpans>[];
+  PolyPath? _maskPoly, _maskLocalPoly;
+  final _maskSpansPool = <RleSpans?>[];
+  final _maskIntersectSpansPool = <RleSpans?>[];
 
-  PolyPath _acquireMaskPoly(int depth) {
-    while (_maskPolyPool.length <= depth) {
-      _maskPolyPool.add(PolyPath());
-    }
-    return _maskPolyPool[depth]..clear();
+  RleSpans _acquireMaskSpans(int depth, {bool intersect = false}) =>
+      _acquireSpans(
+        intersect ? _maskIntersectSpansPool : _maskSpansPool,
+        depth,
+      );
+
+  // Depth is a scene index, not a count of live masks or boolean operands.
+  // Leave gaps null instead of allocating an 8 KiB span buffer for each.
+  static RleSpans _acquireSpans(List<RleSpans?> pool, int slot) {
+    if (pool.length <= slot) pool.length = slot + 1;
+    return (pool[slot] ??= RleSpans())..clear();
   }
 
-  PolyPath _acquireMaskLocalPoly(int depth) {
-    while (_maskLocalPolyPool.length <= depth) {
-      _maskLocalPolyPool.add(PolyPath());
+  static void _releaseSpans(List<RleSpans?> pool) {
+    for (final spans in pool) {
+      spans?.dispose();
     }
-    return _maskLocalPolyPool[depth]..clear();
-  }
-
-  RleSpans _acquireMaskSpans(int depth) {
-    while (_maskSpansPool.length <= depth) {
-      _maskSpansPool.add(RleSpans());
-    }
-    return _maskSpansPool[depth];
-  }
-
-  RleSpans _acquireIntersectMaskSpans(int depth) {
-    while (_maskIntersectSpansPool.length <= depth) {
-      _maskIntersectSpansPool.add(RleSpans());
-    }
-    return _maskIntersectSpansPool[depth];
+    pool.clear();
   }
 
   // Mattes, blend modes and rotated precomps need scratch planes. Allocate each
@@ -1150,15 +1130,13 @@ final class RasterWorkspace {
   final _matrixStack = <Float64List>[];
   final Float64List _bounds4 = Float64List(4);
   final Float64List _tmpBounds4 = Float64List(4);
-  final Float64List _flatTmp6 = Float64List(6);
-  final Int32List _alphaStack = Int32List(64);
+  final Uint8List _alphaStack = Uint8List(_Compiler._maxGroupDepth + 1);
   final Float64List _precompFrameStack = Float64List(32);
   final Int32List _precompAlphaStack = Int32List(32);
   final Int32List _precompClipStack = Int32List(32 * 4);
   int _clipX0 = 0, _clipY0 = 0, _clipX1 = 0, _clipY1 = 0;
   final _matSlabs = <_MatCacheSlab>[];
   int _matSlabDepth = 0;
-  int _matGen = 0;
   _MatCacheSlab? _activeParentMats;
 
   _MatCacheSlab _pushMatSlab(int layerCount) {
@@ -1167,7 +1145,7 @@ final class RasterWorkspace {
       _matSlabs.add(_MatCacheSlab());
     }
     final slab = _matSlabs[depth];
-    slab.reset(layerCount, ++_matGen);
+    slab.reset(layerCount);
     return slab;
   }
 
@@ -1267,25 +1245,38 @@ final class RasterWorkspace {
     _scratchGradientLut?.dispose();
     _scratchGradientLut = null;
     _backend.dispose();
+    _releaseGeometryScratch();
+    _releaseScratchLayers();
+  }
+
+  void _releaseGeometryScratch() {
     _rasterSpans?.dispose();
     _precompClipSpans?.dispose();
     _maskedSpans?.dispose();
     _rasterSpans = _precompClipSpans = _maskedSpans = null;
-    for (final s in _maskSpansPool) {
-      s.dispose();
-    }
-    for (final s in _maskIntersectSpansPool) {
-      s.dispose();
-    }
-    _maskSpansPool.clear();
-    _maskIntersectSpansPool.clear();
-    _maskPolyPool.clear();
-    _maskLocalPolyPool.clear();
-    for (final spans in _booleanSpans) {
-      spans.dispose();
-    }
-    _booleanSpans.clear();
-    _releaseScratchLayers();
+    _releaseSpans(_maskSpansPool);
+    _releaseSpans(_maskIntersectSpansPool);
+    _releaseSpans(_booleanSpans);
+    _maskPoly = _maskLocalPoly = null;
+    _polyPathStorage = _workPolyAStorage = _workPolyBStorage = null;
+    _strokePolyStorage = _flattenLeafPolyStorage = null;
+    _lengthScratch = null;
+    _trimPolyPool.clear();
+    _trimOutPool.clear();
+    _mergeCutPolyPool.clear();
+    _mergeAccPolyPool.clear();
+    _mergeOutPolyPool.clear();
+    _polygonBooleanScratchState = null;
+    _measurePolyPool.clear();
+    _trimLengthsPool.clear();
+    _trimCacheOwners.clear();
+    _trimCacheFrames.clear();
+    _trimCacheFlatness.clear();
+    _groupMatrixPool.clear();
+    _layerChain.clear();
+    _matrixStack.clear();
+    _matSlabs.clear();
+    _strokeScratchState = null;
   }
 
   void trimScratch({bool aggressive = false}) {
@@ -1300,117 +1291,53 @@ final class RasterWorkspace {
       _scratchGradientLut?.dispose();
       _scratchGradientLut = null;
       _releaseScratchLayers();
-      _trimPolyPool.clear();
-      _trimOutPool.clear();
-      _mergeCutPolyPool.clear();
-      _mergeAccPolyPool.clear();
-      _mergeOutPolyPool.clear();
-      _polygonBooleanScratchState?.trimIfOversized(aggressive: true);
-      _measurePolyPool.clear();
-      _trimLengthsPool.clear();
-      _trimCacheOwners.clear();
-      _trimCacheFrames.clear();
-      _trimCacheFlatness.clear();
-      _groupMatrixPool.clear();
-      _layerChain.clear();
-      _matrixStack.clear();
-      _strokeScratchState = null;
-    } else {
-      for (var i = 0; i < _scratchLayers.length; i++) {
-        final plane = _scratchLayers[i];
-        if (plane != null &&
-            (i >= 5 || plane.typedList.length > _softScratchPixels)) {
-          plane.dispose();
-          _scratchLayers[i] = null;
-        }
-      }
-      if (_scratchLayers.length > 5) _scratchLayers.length = 5;
-      _trimPolyPool.removeRange(
-        math.min(2, _trimPolyPool.length),
-        _trimPolyPool.length,
-      );
-      for (final p in _trimPolyPool) {
-        p.trimIfOversized();
-      }
-      _trimOutPool.removeRange(
-        math.min(2, _trimOutPool.length),
-        _trimOutPool.length,
-      );
-      for (final p in _trimOutPool) {
-        p.trimIfOversized();
-      }
-      _mergeCutPolyPool.removeRange(
-        math.min(2, _mergeCutPolyPool.length),
-        _mergeCutPolyPool.length,
-      );
-      _mergeAccPolyPool.removeRange(
-        math.min(2, _mergeAccPolyPool.length),
-        _mergeAccPolyPool.length,
-      );
-      _mergeOutPolyPool.removeRange(
-        math.min(2, _mergeOutPolyPool.length),
-        _mergeOutPolyPool.length,
-      );
-      _polygonBooleanScratchState?.trimIfOversized(aggressive: false);
-      _measurePolyPool.removeRange(
-        math.min(2, _measurePolyPool.length),
-        _measurePolyPool.length,
-      );
-      for (final p in _measurePolyPool) {
-        p.trimIfOversized();
-      }
-      _trimLengthsPool.removeRange(
-        math.min(2, _trimLengthsPool.length),
-        _trimLengthsPool.length,
-      );
-      _clearTrimPrefixCache();
-      for (var i = 0; i < _trimLengthsPool.length; i++) {
-        if (_trimLengthsPool[i].length > 4096) {
-          _trimLengthsPool[i] = Float64List(64);
-        }
-      }
-      _strokeScratchState?.trimIfOversized();
+      _releaseGeometryScratch();
+      return;
     }
-    _polyPath.trimIfOversized(aggressive: aggressive);
-    _workPolyA.trimIfOversized(aggressive: aggressive);
-    _workPolyB.trimIfOversized(aggressive: aggressive);
-    _strokePoly.trimIfOversized(aggressive: aggressive);
-    _flattenLeafPoly.trimIfOversized(aggressive: aggressive);
-    for (var i = 0; i < _mergeCutPolyPool.length; i++) {
-      _mergeCutPolyPool[i].trimIfOversized(aggressive: aggressive);
-    }
-    for (var i = 0; i < _mergeAccPolyPool.length; i++) {
-      _mergeAccPolyPool[i].trimIfOversized(aggressive: aggressive);
-    }
-    for (var i = 0; i < _mergeOutPolyPool.length; i++) {
-      _mergeOutPolyPool[i].trimIfOversized(aggressive: aggressive);
-    }
-    if (aggressive) {
-      for (final spans in _booleanSpans) {
-        spans.dispose();
-      }
-      _booleanSpans.clear();
-    } else {
-      for (final spans in _booleanSpans) {
-        spans.trimIfOversized();
+    for (var i = 0; i < _scratchLayers.length; i++) {
+      final plane = _scratchLayers[i];
+      if (plane != null &&
+          (i >= 4 || plane.typedList.length > _softScratchPixels)) {
+        plane.dispose();
+        _scratchLayers[i] = null;
       }
     }
-    _rasterSpans?.trimIfOversized(aggressive: aggressive);
-    _precompClipSpans?.trimIfOversized(aggressive: aggressive);
-    _maskedSpans?.trimIfOversized(aggressive: aggressive);
-    for (var i = 0; i < _maskPolyPool.length; i++) {
-      _maskPolyPool[i].trimIfOversized(aggressive: aggressive);
+    if (_scratchLayers.length > 4) _scratchLayers.length = 4;
+    _trimPolys(_trimPolyPool);
+    _trimPolys(_trimOutPool);
+    _trimPolys(_mergeCutPolyPool);
+    _trimPolys(_mergeAccPolyPool);
+    _trimPolys(_mergeOutPolyPool);
+    _trimPolys(_measurePolyPool);
+    _polygonBooleanScratchState?.trimIfOversized();
+    if (_trimLengthsPool.length > 2) _trimLengthsPool.length = 2;
+    _clearTrimPrefixCache();
+    for (var i = 0; i < _trimLengthsPool.length; i++) {
+      if ((_trimLengthsPool[i]?.length ?? 0) > 4096) {
+        _trimLengthsPool[i] = null;
+      }
     }
-    for (var i = 0; i < _maskLocalPolyPool.length; i++) {
-      _maskLocalPolyPool[i].trimIfOversized(aggressive: aggressive);
+    _strokeScratchState?.trimIfOversized();
+    _polyPathStorage?.trimIfOversized();
+    _workPolyAStorage?.trimIfOversized();
+    _workPolyBStorage?.trimIfOversized();
+    _strokePolyStorage?.trimIfOversized();
+    _flattenLeafPolyStorage?.trimIfOversized();
+    for (final spans in _booleanSpans) {
+      spans?.trimIfOversized();
     }
-    for (var i = 0; i < _maskSpansPool.length; i++) {
-      _maskSpansPool[i].trimIfOversized(aggressive: aggressive);
+    _rasterSpans?.trimIfOversized();
+    _precompClipSpans?.trimIfOversized();
+    _maskedSpans?.trimIfOversized();
+    _maskPoly?.trimIfOversized();
+    _maskLocalPoly?.trimIfOversized();
+    for (final spans in _maskSpansPool) {
+      spans?.trimIfOversized();
     }
-    for (var i = 0; i < _maskIntersectSpansPool.length; i++) {
-      _maskIntersectSpansPool[i].trimIfOversized(aggressive: aggressive);
+    for (final spans in _maskIntersectSpansPool) {
+      spans?.trimIfOversized();
     }
-    _cumLengths.trimIfOversized(aggressive: aggressive);
+    _lengthScratch?.trimIfOversized();
   }
 
   void maybeTrimAfterFrame(int framePixels) {
@@ -1436,14 +1363,16 @@ final class RasterWorkspace {
     _scratchLayers.clear();
   }
 
-  NativePixelBuffer _acquireScratch(int depth, int pixelsNeeded) {
+  // A layer uses either one isolation plane or two matte planes at its
+  // depth. Nested draws acquire planes at the next depth.
+  NativePixelBuffer _acquireScratch(int slot, int pixelsNeeded) {
     if (pixelsNeeded > _framePeakScratchPixels) {
       _framePeakScratchPixels = pixelsNeeded;
     }
-    if (_scratchLayers.length <= depth) _scratchLayers.length = depth + 1;
-    final buffer = _scratchLayers[depth];
+    if (_scratchLayers.length <= slot) _scratchLayers.length = slot + 1;
+    final buffer = _scratchLayers[slot];
     if (buffer == null) {
-      return _scratchLayers[depth] = NativePixelBuffer(pixelsNeeded);
+      return _scratchLayers[slot] = NativePixelBuffer(pixelsNeeded);
     }
     if (buffer.typedList.length < pixelsNeeded) {
       buffer.reallocate(pixelsNeeded, 0);
@@ -1464,8 +1393,11 @@ final class _MatCacheSlab {
   Int32List stamp = Int32List(0);
   int gen = 0;
 
-  void reset(int layerCount, int nextGen) {
-    gen = nextGen;
+  void reset(int layerCount) {
+    if (++gen > 0x7fffffff) {
+      stamp.fillRange(0, stamp.length, 0);
+      gen = 1;
+    }
     if (stamp.length < layerCount) {
       final cap = math.max(16, layerCount);
       mats = Float64List(cap * 6);
