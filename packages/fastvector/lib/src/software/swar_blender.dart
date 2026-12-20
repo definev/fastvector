@@ -13,19 +13,16 @@ const _isWasm = bool.fromEnvironment('dart.tool.dart2wasm');
 abstract final class SwarBlender {
   static const int _zeroChunkPixels = 16384;
   static final Uint32List _zeroU32 = Uint32List(_zeroChunkPixels);
-  static Uint32List? _cachedDst;
-  static Int32x4List? _cachedDst4;
-  static Uint64List? _cachedDst64;
-
-  static void _ensureDstViews(Uint32List dst) {
-    if (identical(dst, _cachedDst)) return;
-    _cachedDst = dst;
-    _cachedDst4 = (dst.offsetInBytes & 15) == 0
-        ? Int32x4List.view(dst.buffer, dst.offsetInBytes, dst.length >>> 2)
-        : null;
-    _cachedDst64 = (dst.offsetInBytes & 7) == 0
-        ? Uint64List.view(dst.buffer, dst.offsetInBytes, dst.length >>> 1)
-        : null;
+  static final Uint32List _gradHalfRow = Uint32List(2048);
+  static ({Int32x4List? simd, Uint64List? words}) _dstViews(Uint32List dst) {
+    return (
+      simd: (dst.offsetInBytes & 15) == 0
+          ? Int32x4List.view(dst.buffer, dst.offsetInBytes, dst.length >>> 2)
+          : null,
+      words: (dst.offsetInBytes & 7) == 0
+          ? Uint64List.view(dst.buffer, dst.offsetInBytes, dst.length >>> 1)
+          : null,
+    );
   }
 
   /// Fast zero-fill for pixel buffers. Uses chunked `setRange` (native `memmove`
@@ -91,6 +88,57 @@ abstract final class SwarBlender {
     return rb | ag;
   }
 
+  /// Fills an integer pixel rectangle with premultiplied source-over.
+  static void fillSolidRect(
+    Uint32List dst,
+    int offset,
+    int stride,
+    int width,
+    int height,
+    int color, {
+    Int32x4List? dst4,
+    Uint64List? dst64,
+  }) {
+    if (width <= 0 ||
+        height <= 0 ||
+        stride < width ||
+        offset < 0 ||
+        offset > dst.length ||
+        width > dst.length - offset ||
+        height - 1 > (dst.length - offset - width) ~/ stride) {
+      return;
+    }
+    // Avoid keeping a surface alive after a single rectangle draw.
+    final opaque = color >>> 24 == 255;
+    final simd = opaque
+        ? (dst4 ??
+              (!_isWeb && (dst.offsetInBytes & 15) == 0
+                  ? Int32x4List.view(
+                      dst.buffer,
+                      dst.offsetInBytes,
+                      dst.length >>> 2,
+                    )
+                  : null))
+        : null;
+    final words = !opaque
+        ? (dst64 ??
+              (!_isWeb && (dst.offsetInBytes & 7) == 0
+                  ? Uint64List.view(
+                      dst.buffer,
+                      dst.offsetInBytes,
+                      dst.length >>> 1,
+                    )
+                  : null))
+        : null;
+    if (width == stride) {
+      _fillSolidRun(dst, simd, words, offset, width * height, color);
+      return;
+    }
+    for (var y = 0; y < height; y++) {
+      _fillSolidRun(dst, simd, words, offset + y * stride, width, color);
+    }
+  }
+
   static void fillSolidSpans(
     Uint32List dst,
     int dstOriginX,
@@ -99,6 +147,8 @@ abstract final class SwarBlender {
     RleSpans spans,
     int srcPremul, [
     NativePixelBuffer? nativeDst,
+    Int32x4List? dst4,
+    Uint64List? dst64,
   ]) {
     if (srcPremul == 0 || spans.spanCount == 0) return;
     if (nativeDst != null &&
@@ -115,12 +165,12 @@ abstract final class SwarBlender {
     }
     final count = spans.spanCount * 2;
     final data = spans.data;
-    Int32x4List? dst4;
-    Uint64List? dst64;
-    if (!_isWeb) {
-      _ensureDstViews(dst);
-      dst4 = _cachedDst4;
-      dst64 = _cachedDst64;
+    Int32x4List? simd = dst4 ?? nativeDst?.simdView;
+    Uint64List? words = dst64 ?? nativeDst?.wordView;
+    if (!_isWeb && simd == null && words == null) {
+      final views = _dstViews(dst);
+      simd = views.simd;
+      words = views.words;
     }
     for (var i = 0; i < count; i += 2) {
       final w0 = data[i];
@@ -131,7 +181,7 @@ abstract final class SwarBlender {
       final cov = (w1 & 0xFF) + 1;
       final effSrc = cov == 256 ? srcPremul : scalePremul(srcPremul, cov);
       if (effSrc == 0) continue;
-      _fillSolidRun(dst, dst4, dst64, y * stride + x, len, effSrc);
+      _fillSolidRun(dst, simd, words, y * stride + x, len, effSrc);
     }
   }
 
@@ -400,8 +450,10 @@ abstract final class SwarBlender {
     double sx,
     double sy,
     double ex,
-    double ey,
-  ) {
+    double ey, {
+    Int32x4List? dst4,
+    Uint64List? dst64,
+  }) {
     if (opacity255 == 0 || spans.spanCount == 0) return;
     final gx = ex - sx;
     final gy = ey - sy;
@@ -409,7 +461,17 @@ abstract final class SwarBlender {
     if (lenSq <= 1e-12) {
       var c = lut1024[0];
       if (opacity255 < 255) c = scalePremul255(c, opacity255);
-      fillSolidSpans(dst, dstOriginX, dstOriginY, stride, spans, c);
+      fillSolidSpans(
+        dst,
+        dstOriginX,
+        dstOriginY,
+        stride,
+        spans,
+        c,
+        null,
+        dst4,
+        dst64,
+      );
       return;
     }
     final invLenSq = 1.0 / lenSq;
@@ -423,12 +485,10 @@ abstract final class SwarBlender {
     final cHiBase = fullOpacity
         ? lut1024[1023]
         : scalePremul255(lut1024[1023], opacity255);
-    Int32x4List? dst4;
-    Uint64List? dst64;
-    if (!_isWeb) {
-      _ensureDstViews(dst);
-      dst4 = _cachedDst4;
-      dst64 = _cachedDst64;
+    if (!_isWeb && dst4 == null && dst64 == null) {
+      final views = _dstViews(dst);
+      dst4 = views.simd;
+      dst64 = views.words;
     }
 
     void fillClamped(int eff, int row, int len) {
@@ -440,6 +500,7 @@ abstract final class SwarBlender {
     bool? opaque;
     var previousRow = 0, previousLength = 0;
     var previousT = double.nan;
+    var previousTail = double.nan;
     for (var i = 0; i < count; i += 2) {
       final w0 = data[i];
       final w1 = data[i + 1];
@@ -475,9 +536,22 @@ abstract final class SwarBlender {
           previousRow = row;
           continue;
         }
+        if (len == previousLength &&
+            row >= previousRow + previousLength &&
+            previousTail.isFinite &&
+            t == previousT + dtx &&
+            (opaque ??= _opaqueGradient(lut1024))) {
+          dst.setRange(row, end - 1, dst, previousRow + 1);
+          dst[end - 1] = lut1024[_linearIndex(previousTail)];
+          previousTail += dtx;
+          previousT = t;
+          previousRow = row;
+          continue;
+        }
         previousT = t;
         previousLength = len;
         previousRow = row;
+        previousTail = double.nan;
       } else {
         previousLength = 0;
       }
@@ -492,7 +566,7 @@ abstract final class SwarBlender {
         continue;
       }
 
-      _fillLinearGradientSpanUnchecked(
+      previousTail = _fillLinearGradientSpanUnchecked(
         dst,
         lut1024,
         row,
@@ -502,9 +576,17 @@ abstract final class SwarBlender {
         cov,
         opacity255,
         fullOpacity,
+        fullOpacity &&
+            cov == 256 &&
+            len >= 16 &&
+            (opaque ??= _opaqueGradient(lut1024)),
       );
     }
   }
+
+  @pragma('vm:prefer-inline')
+  static int _linearIndex(double t) =>
+      !(t > 0) ? 0 : (t >= 1 ? 1023 : (t * 1023.0 + 0.5).toInt());
 
   static bool _opaqueGradient(Uint32List lut) {
     for (var i = 0; i < 1024; i++) {
@@ -515,7 +597,7 @@ abstract final class SwarBlender {
 
   @pragma('vm:unsafe:no-bounds-checks')
   @pragma('vm:unsafe:no-interrupts')
-  static void _fillLinearGradientSpanUnchecked(
+  static double _fillLinearGradientSpanUnchecked(
     Uint32List dst,
     Uint32List lut1024,
     int row,
@@ -525,6 +607,7 @@ abstract final class SwarBlender {
     int cov,
     int opacity255,
     bool fullOpacity,
+    bool opaque,
   ) {
     var p = row;
     if (cov == 256 && fullOpacity) {
@@ -559,7 +642,7 @@ abstract final class SwarBlender {
         final c1 = lut1024[i1];
         final c2 = lut1024[i2];
         final c3 = lut1024[i3];
-        if ((c0 & c1 & c2 & c3) >= 0xFF000000) {
+        if (opaque || (c0 & c1 & c2 & c3) >= 0xFF000000) {
           dst[p] = c0;
           dst[p + 1] = c1;
           dst[p + 2] = c2;
@@ -615,6 +698,7 @@ abstract final class SwarBlender {
         p++;
       }
     }
+    return t;
   }
 
   static void fillRadialGradientSpans(
@@ -634,9 +718,12 @@ abstract final class SwarBlender {
     double sx,
     double sy,
     double ex,
-    double ey,
-  ) {
+    double ey, {
+    Int32x4List? dst4,
+    Uint64List? dst64,
+  }) {
     if (opacity255 == 0 || spans.spanCount == 0) return;
+    if (lut1024.length < 1024) return;
     final rx = ex - sx;
     final ry = ey - sy;
     final radius = math.max(0.001, math.sqrt(rx * rx + ry * ry));
@@ -648,11 +735,17 @@ abstract final class SwarBlender {
     final nid = id * invRadius;
     final nitx = (itx - sx) * invRadius;
     final nity = (ity - sy) * invRadius;
-    final count = spans.spanCount * 2;
+    var count = spans.spanCount * 2;
     final data = spans.data;
     final modulateAlpha = opacity255 < 255;
     final cEndRaw = lut1024[1023];
+    final cEndOp = modulateAlpha
+        ? scalePremul255(cEndRaw, opacity255)
+        : cEndRaw;
     final cEndOpaque = cEndRaw >= 0xFF000000;
+    final axisX = nib == 0.0;
+    final canReflect = !modulateAlpha && axisX && nic == 0.0;
+    bool? opaque;
 
     for (var i = 0; i < count; i += 2) {
       final w0 = data[i];
@@ -668,40 +761,523 @@ abstract final class SwarBlender {
       final dy = nib * px + nid * py + nity;
       final row = (wy - dstOriginY) * stride + (wx - dstOriginX);
       final end = row + len;
-      if (row < 0 || end > dst.length || lut1024.length < 1024) continue;
+      if (row < 0 || end > dst.length) continue;
+
+      if (axisX && nia != 0.0) {
+        final effEnd = cov == 256 ? cEndOp : scalePremul(cEndOp, cov);
+        final dy2 = dy * dy;
+        if (!(dy2 < 1.0)) {
+          if (effEnd != 0) {
+            if (!_isWeb && dst4 == null && dst64 == null) {
+              final views = _dstViews(dst);
+              dst4 = views.simd;
+              dst64 = views.words;
+            }
+            _fillSolidRun(dst, dst4, dst64, row, len, effEnd);
+          }
+          if (canReflect &&
+              cov == 256 &&
+              i + 2 < count &&
+              wx >= dstOriginX &&
+              wx - dstOriginX + len <= stride &&
+              (i == 0 || ((data[i - 2] >>> 16) & 65535) < wy) &&
+              ((data[i + 2] >>> 16) & 65535) > wy) {
+            final other = data[count - 2];
+            final otherY = (other >>> 16) & 65535;
+            if (otherY > wy &&
+                other & 65535 == wx &&
+                data[count - 1] == w1 &&
+                (count - 2 == i + 2 ||
+                    ((data[count - 4] >>> 16) & 65535) < otherY)) {
+              final otherDy = nid * (otherY + .5) + nity;
+              final otherRow = (otherY - dstOriginY) * stride + wx - dstOriginX;
+              if ((otherDy == dy || otherDy == -dy) &&
+                  otherRow >= end &&
+                  otherRow + len <= dst.length) {
+                if (effEnd != 0) {
+                  _fillSolidRun(dst, dst4, dst64, otherRow, len, effEnd);
+                }
+                count -= 2;
+              }
+            }
+          }
+          continue;
+        }
+        final hx = math.sqrt(1.0 - dy2);
+        final tA = (-hx - dx) / nia;
+        final tB = (hx - dx) / nia;
+        final tLo = tA < tB ? tA : tB;
+        final tHi = tA > tB ? tA : tB;
+        var jLeft = 0;
+        var jRight = len;
+        if (tLo > 2.0) {
+          jLeft = tLo.floor() - 2;
+          if (jLeft > len) jLeft = len;
+        }
+        if (tHi < len - 2.0) {
+          jRight = tHi.ceil() + 2;
+          if (jRight < jLeft) jRight = jLeft;
+          if (jRight > len) jRight = len;
+        }
+        var hasHMirror = false;
+        var jSum = 0, mid = 0, mEnd = 0;
+        if (len >= 16 && jLeft < jRight) {
+          final sumD = (-2.0 * dx) / nia;
+          if (sumD.abs() < 1e9) {
+            final js = sumD.round();
+            final m = (js + 1) >> 1;
+            final me = (js + 2) >> 1;
+            if (js >= 0 &&
+                m > jLeft &&
+                me <= jRight &&
+                js - jLeft < len &&
+                js - jLeft >= jRight - 1 &&
+                dx + js * nia == -dx &&
+                dx + (js - 1) * nia == -(dx + nia)) {
+              jRight = js - jLeft + 1;
+              jSum = js;
+              mid = m;
+              mEnd = me;
+              hasHMirror = true;
+            }
+          }
+        }
+        if (jLeft > 0) {
+          while (jLeft > 0) {
+            final dchk = dx + (jLeft - 1) * nia;
+            if (dchk * dchk + dy2 >= 1.0) break;
+            jLeft--;
+            if (hasHMirror) {
+              if (jSum - jLeft < len) {
+                jRight = jSum - jLeft + 1;
+              } else {
+                hasHMirror = false;
+              }
+            }
+          }
+        }
+        if (effEnd != 0 && (jLeft > 0 || jRight < len)) {
+          if (!_isWeb && dst4 == null && dst64 == null) {
+            final views = _dstViews(dst);
+            dst4 = views.simd;
+            dst64 = views.words;
+          }
+          if (jLeft > 0) _fillSolidRun(dst, dst4, dst64, row, jLeft, effEnd);
+          if (jRight < len) {
+            _fillSolidRun(dst, dst4, dst64, row + jRight, len - jRight, effEnd);
+          }
+        }
+
+        var reflectMatched = false;
+        var otherRow = 0;
+        if (canReflect &&
+            cov == 256 &&
+            len >= 16 &&
+            i + 2 < count &&
+            wx >= dstOriginX &&
+            wx - dstOriginX + len <= stride &&
+            (i == 0 || ((data[i - 2] >>> 16) & 65535) < wy) &&
+            ((data[i + 2] >>> 16) & 65535) > wy) {
+          final other = data[count - 2];
+          final otherY = (other >>> 16) & 65535;
+          if (otherY > wy &&
+              other & 65535 == wx &&
+              data[count - 1] == w1 &&
+              (count - 2 == i + 2 ||
+                  ((data[count - 4] >>> 16) & 65535) < otherY)) {
+            final otherDy = nid * (otherY + .5) + nity;
+            final orow = (otherY - dstOriginY) * stride + wx - dstOriginX;
+            if ((otherDy == dy || otherDy == -dy) &&
+                orow >= end &&
+                orow + len <= dst.length) {
+              reflectMatched = true;
+              otherRow = orow;
+            }
+          }
+        }
+
+        if (jLeft < jRight) {
+          final dxCur = dx + jLeft * nia;
+          final evalEnd = hasHMirror ? mEnd : jRight;
+          final evalCount = evalEnd - jLeft;
+          if (!modulateAlpha &&
+              cov == 256 &&
+              (opaque ??= _opaqueGradient(lut1024))) {
+            _evalRadialAxisXUnchecked(
+              dst,
+              row + jLeft,
+              evalCount,
+              lut1024,
+              dxCur,
+              dy2,
+              nia,
+            );
+            if (hasHMirror) {
+              _copyReverseUnchecked(
+                dst,
+                row + (jSum - mid + 1),
+                dst,
+                row + jLeft,
+                mid - jLeft,
+              );
+            }
+            if (reflectMatched) {
+              dst.setRange(otherRow, otherRow + len, dst, row);
+              count -= 2;
+            }
+          } else if (!modulateAlpha &&
+              cov == 256 &&
+              (hasHMirror || reflectMatched) &&
+              evalCount <= _gradHalfRow.length) {
+            final buf = _gradHalfRow;
+            _evalRadialAxisXUnchecked(
+              buf,
+              0,
+              evalCount,
+              lut1024,
+              dxCur,
+              dy2,
+              nia,
+            );
+            _blendForwardUnchecked(dst, row + jLeft, buf, evalCount);
+            final mirLen = hasHMirror ? mid - jLeft : 0;
+            final mirDst = jSum - mid + 1;
+            if (hasHMirror) {
+              _blendReverseUnchecked(dst, row + mirDst, buf, mirLen);
+            }
+            if (reflectMatched) {
+              if (effEnd != 0) {
+                if (jLeft > 0) {
+                  _fillSolidRun(dst, dst4, dst64, otherRow, jLeft, effEnd);
+                }
+                if (jRight < len) {
+                  _fillSolidRun(
+                    dst,
+                    dst4,
+                    dst64,
+                    otherRow + jRight,
+                    len - jRight,
+                    effEnd,
+                  );
+                }
+              }
+              _blendForwardUnchecked(dst, otherRow + jLeft, buf, evalCount);
+              if (hasHMirror) {
+                _blendReverseUnchecked(dst, otherRow + mirDst, buf, mirLen);
+              }
+              count -= 2;
+            }
+          } else {
+            _fillRadialGradientSpanUnchecked(
+              dst,
+              lut1024,
+              row + jLeft,
+              row + jRight,
+              dxCur,
+              dy,
+              nia,
+              0.0,
+              cov,
+              opacity255,
+              modulateAlpha,
+              cEndRaw,
+              cEndOpaque,
+            );
+          }
+        }
+        continue;
+      }
+
       // If one component stays outside the unit circle the entire run
       // samples the last stop. Never skip steps in a partially covered run.
       if (len >= 8 &&
           ((dy.abs() >= 1 && dy * nib >= 0) ||
               (dx.abs() >= 1 && dx * nia >= 0))) {
-        final color = modulateAlpha
-            ? scalePremul255(cEndRaw, opacity255)
-            : cEndRaw;
-        _fillSolidRun(
+        final effEnd = cov == 256 ? cEndOp : scalePremul(cEndOp, cov);
+        if (effEnd != 0) {
+          if (!_isWeb && dst4 == null && dst64 == null) {
+            final views = _dstViews(dst);
+            dst4 = views.simd;
+            dst64 = views.words;
+          }
+          _fillSolidRun(dst, dst4, dst64, row, len, effEnd);
+        }
+      } else {
+        _fillRadialGradientSpanUnchecked(
           dst,
-          null,
-          null,
+          lut1024,
           row,
-          len,
-          cov == 256 ? color : scalePremul(color, cov),
+          end,
+          dx,
+          dy,
+          nia,
+          nib,
+          cov,
+          opacity255,
+          modulateAlpha,
+          cEndRaw,
+          cEndOpaque,
         );
-        continue;
       }
-      _fillRadialGradientSpanUnchecked(
+    }
+  }
+
+  @pragma('vm:unsafe:no-bounds-checks')
+  @pragma('vm:unsafe:no-interrupts')
+  static void _evalRadialAxisXUnchecked(
+    Uint32List out,
+    int outStart,
+    int count,
+    Uint32List lut1024,
+    double dx,
+    double dy2,
+    double nia,
+  ) {
+    var p = outStart;
+    final end = outStart + count;
+    final simdEnd = end - 3;
+    while (p < simdEnd) {
+      final s0 = dx * dx + dy2;
+      dx += nia;
+      final s1 = dx * dx + dy2;
+      dx += nia;
+      final s2 = dx * dx + dy2;
+      dx += nia;
+      final s3 = dx * dx + dy2;
+      dx += nia;
+      final double t0, t1, t2, t3;
+      if (!_isWeb) {
+        final t4 = Float32x4(s0, s1, s2, s3).sqrt();
+        t0 = t4.x;
+        t1 = t4.y;
+        t2 = t4.z;
+        t3 = t4.w;
+      } else {
+        t0 = math.sqrt(s0);
+        t1 = math.sqrt(s1);
+        t2 = math.sqrt(s2);
+        t3 = math.sqrt(s3);
+      }
+      out[p] = lut1024[!(t0 < 1.0) ? 1023 : (t0 * 1023.0 + 0.5).toInt()];
+      out[p + 1] = lut1024[!(t1 < 1.0) ? 1023 : (t1 * 1023.0 + 0.5).toInt()];
+      out[p + 2] = lut1024[!(t2 < 1.0) ? 1023 : (t2 * 1023.0 + 0.5).toInt()];
+      out[p + 3] = lut1024[!(t3 < 1.0) ? 1023 : (t3 * 1023.0 + 0.5).toInt()];
+      p += 4;
+    }
+    while (p < end) {
+      final q = dx * dx + dy2;
+      out[p] =
+          lut1024[!(q < 1.0) ? 1023 : (math.sqrt(q) * 1023.0 + 0.5).toInt()];
+      dx += nia;
+      p++;
+    }
+  }
+
+  @pragma('vm:unsafe:no-bounds-checks')
+  @pragma('vm:unsafe:no-interrupts')
+  static void _copyReverseUnchecked(
+    Uint32List dst,
+    int dstStart,
+    Uint32List src,
+    int srcStart,
+    int count,
+  ) {
+    var d = dstStart;
+    var s = srcStart + count - 1;
+    final dEnd4 = dstStart + (count & ~3);
+    while (d < dEnd4) {
+      dst[d] = src[s];
+      dst[d + 1] = src[s - 1];
+      dst[d + 2] = src[s - 2];
+      dst[d + 3] = src[s - 3];
+      d += 4;
+      s -= 4;
+    }
+    final dEnd = dstStart + count;
+    while (d < dEnd) {
+      dst[d++] = src[s--];
+    }
+  }
+
+  @pragma('vm:unsafe:no-bounds-checks')
+  @pragma('vm:unsafe:no-interrupts')
+  static void _blendForwardUnchecked(
+    Uint32List dst,
+    int dstStart,
+    Uint32List src,
+    int count,
+  ) {
+    var d = dstStart;
+    var s = 0;
+    final sEnd4 = count & ~3;
+    while (s < sEnd4) {
+      final c0 = src[s], c1 = src[s + 1], c2 = src[s + 2], c3 = src[s + 3];
+      if ((c0 | c1 | c2 | c3) != 0) {
+        if ((c0 & c1 & c2 & c3) >= 0xFF000000) {
+          dst[d] = c0;
+          dst[d + 1] = c1;
+          dst[d + 2] = c2;
+          dst[d + 3] = c3;
+        } else {
+          dst[d] = blendSrcOver(c0, dst[d]);
+          dst[d + 1] = blendSrcOver(c1, dst[d + 1]);
+          dst[d + 2] = blendSrcOver(c2, dst[d + 2]);
+          dst[d + 3] = blendSrcOver(c3, dst[d + 3]);
+        }
+      }
+      d += 4;
+      s += 4;
+    }
+    while (s < count) {
+      final c = src[s++];
+      if (c != 0) dst[d] = blendSrcOver(c, dst[d]);
+      d++;
+    }
+  }
+
+  @pragma('vm:unsafe:no-bounds-checks')
+  @pragma('vm:unsafe:no-interrupts')
+  static void _blendReverseUnchecked(
+    Uint32List dst,
+    int dstStart,
+    Uint32List src,
+    int count,
+  ) {
+    var d = dstStart;
+    var s = count - 1;
+    final dEnd4 = dstStart + (count & ~3);
+    while (d < dEnd4) {
+      final c0 = src[s], c1 = src[s - 1], c2 = src[s - 2], c3 = src[s - 3];
+      if ((c0 | c1 | c2 | c3) != 0) {
+        if ((c0 & c1 & c2 & c3) >= 0xFF000000) {
+          dst[d] = c0;
+          dst[d + 1] = c1;
+          dst[d + 2] = c2;
+          dst[d + 3] = c3;
+        } else {
+          dst[d] = blendSrcOver(c0, dst[d]);
+          dst[d + 1] = blendSrcOver(c1, dst[d + 1]);
+          dst[d + 2] = blendSrcOver(c2, dst[d + 2]);
+          dst[d + 3] = blendSrcOver(c3, dst[d + 3]);
+        }
+      }
+      d += 4;
+      s -= 4;
+    }
+    final dEnd = dstStart + count;
+    while (d < dEnd) {
+      final c = src[s--];
+      if (c != 0) dst[d] = blendSrcOver(c, dst[d]);
+      d++;
+    }
+  }
+
+  /// Dart SWAR focal radial gradient span filler (`focalRadius == 0`, clamp, SrcOver).
+  static void fillFocalGradientSpans(
+    Uint32List dst,
+    int dstOriginX,
+    int dstOriginY,
+    int stride,
+    RleSpans spans,
+    Uint32List lut1024,
+    int opacity255,
+    double ia,
+    double ib,
+    double ic,
+    double id,
+    double itx,
+    double ity,
+    double cx,
+    double cy,
+    double radius,
+    double focalX,
+    double focalY,
+  ) {
+    if (opacity255 == 0 || spans.spanCount == 0 || lut1024.length < 1024) {
+      return;
+    }
+    if (!(radius > 0.0) || !radius.isFinite) return;
+    final fx = (focalX - cx) / radius;
+    final fy = (focalY - cy) / radius;
+    final k = 1.0 - fx * fx - fy * fy;
+    if (!(k > 1e-12)) return;
+    final invR = 1.0 / radius;
+    final stepU = ia * invR;
+    final stepV = ib * invR;
+    final invK = 1.0 / k;
+    final fullOpacity = opacity255 >= 255;
+    final data = spans.data;
+    final count = spans.spanCount * 2;
+    for (var i = 0; i < count; i += 2) {
+      final w0 = data[i], w1 = data[i + 1];
+      final y = (w0 >>> 16) & 65535;
+      final x = w0 & 0xFFFF;
+      final len = w1 >>> 8;
+      final cov = (w1 & 0xFF) + 1;
+      final start = (y - dstOriginY) * stride + (x - dstOriginX);
+      final end = start + len;
+      if (start < 0 || end > dst.length) continue;
+      final px = x + 0.5, py = y + 0.5;
+      final u = (ia * px + ic * py + itx - focalX) * invR;
+      final v = (ib * px + id * py + ity - focalY) * invR;
+      _fillFocalGradientSpanUnchecked(
         dst,
         lut1024,
-        row,
+        start,
         end,
-        dx,
-        dy,
-        nia,
-        nib,
-        cov,
+        u,
+        v,
+        stepU,
+        stepV,
+        fx,
+        fy,
+        k,
+        invK,
         opacity255,
-        modulateAlpha,
-        cEndRaw,
-        cEndOpaque,
+        cov,
+        fullOpacity,
       );
+    }
+  }
+
+  @pragma('vm:unsafe:no-bounds-checks')
+  @pragma('vm:unsafe:no-interrupts')
+  static void _fillFocalGradientSpanUnchecked(
+    Uint32List dst,
+    Uint32List lut1024,
+    int start,
+    int end,
+    double u,
+    double v,
+    double stepU,
+    double stepV,
+    double fx,
+    double fy,
+    double k,
+    double invK,
+    int opacity255,
+    int cov,
+    bool fullOpacity,
+  ) {
+    final unscaled = fullOpacity && cov == 256;
+    for (var p = start; p < end; p++, u += stepU, v += stepV) {
+      final dot = u * fx + v * fy;
+      final dist = u * u + v * v;
+      final disc = dot * dot + k * dist;
+      var t = 0.0;
+      if (dist != 0.0 && disc >= 0.0) {
+        final root = math.sqrt(disc);
+        t = dot >= 0.0 ? (dot + root) * invK : dist / (root - dot);
+      }
+      final idx = !(t > 0.0)
+          ? 0
+          : (t >= 1.0 ? 1023 : (t * 1023.0 + 0.5).toInt());
+      var c = lut1024[idx];
+      if (!unscaled) {
+        if (!fullOpacity) c = scalePremul255(c, opacity255);
+        if (cov != 256) c = scalePremul(c, cov);
+      }
+      dst[p] = blendSrcOver(c, dst[p]);
     }
   }
 

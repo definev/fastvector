@@ -242,6 +242,18 @@ int _wasmCopiedBytes = 0;
 bool get isSimdSupported => _allowWasmKernels && _kernels != null;
 bool get isNativeGradientSupported => isSimdSupported;
 
+int nativeBlurSurfaceInto(
+  NativePixelBuffer pixels,
+  int width,
+  int height,
+  int stride,
+  double sigmaX,
+  double sigmaY,
+  int rootWidth,
+  int rootHeight,
+  Int32List outRect,
+) => -1;
+
 (int, int, int, int)? nativeBlurSurface(
   NativePixelBuffer pixels,
   int width,
@@ -393,6 +405,9 @@ final class NativePixelBuffer {
   /// Raw native memory address of the backing off-heap buffer, or 0 if not FFI.
   int get rawAddress => 0;
 
+  Int32x4List? get simdView => null;
+  Uint64List? get wordView => null;
+
   // Wasm memory can grow during any allocation; fetch the current view.
   Uint32List get typedList => _disposed
       ? _emptyUint32
@@ -469,6 +484,15 @@ void simdClearPixels(NativePixelBuffer dst, int count) {
     _clearU32Fast(dst.typedList, count);
   }
 }
+
+bool simdFillRect(
+  NativePixelBuffer dst,
+  int offset,
+  int stride,
+  int width,
+  int height,
+  int color,
+) => false;
 
 bool simdFillSolidSpans(
   NativePixelBuffer dst,
@@ -683,8 +707,9 @@ bool nativeGradientSpans(
   double sx,
   double sy,
   double ex,
-  double ey,
-) {
+  double ey, {
+  int opaqueHint = -1,
+}) {
   if (!_allowWasmKernels) return false;
   if (dst.ptr == null ||
       spans.ptr == null ||
@@ -723,6 +748,29 @@ bool nativeGradientSpans(
   );
   return true;
 }
+
+bool nativeFocalGradientSpans(
+  NativePixelBuffer dst,
+  int ox,
+  int oy,
+  int stride,
+  NativeSpansBuffer spans,
+  int count,
+  NativePixelBuffer lut,
+  int opacity,
+  double ia,
+  double ib,
+  double ic,
+  double id,
+  double itx,
+  double ity,
+  double cx,
+  double cy,
+  double radius,
+  double focalX,
+  double focalY, {
+  int opaqueHint = -1,
+}) => false;
 
 bool nativeCompositeMatte(
   NativePixelBuffer dst,
@@ -1169,13 +1217,15 @@ final class NativeCoverageWorkspace {
     );
   }
 
-  void trimIfOversized() {
-    const softCells = 256 * 256;
-    if (_peakCells > softCells) {
+  void trimIfOversized({bool aggressive = false}) {
+    // Tile replay can grow the shared plane entirely inside the C kernel.
+    // During an explicit purge the Dart high-water mark may still be zero.
+    final softCells = aggressive ? 0 : 256 * 256;
+    if (aggressive || _peakCells > softCells) {
       _kernels!.denseTrim(_state, softCells);
       _peakCells = 0;
     }
-    const softPoints = 8192;
+    final softPoints = aggressive ? 0 : 8192;
     if (_points > softPoints) {
       _kernels!.free(_x);
       _kernels!.free(_y);
@@ -1183,7 +1233,7 @@ final class NativeCoverageWorkspace {
       _x = 0;
       _y = 0;
     }
-    const softContours = 512;
+    final softContours = aggressive ? 0 : 512;
     if (_contours > softContours) {
       _kernels!.free(_s);
       _kernels!.free(_e);
@@ -1191,7 +1241,7 @@ final class NativeCoverageWorkspace {
       _s = 0;
       _e = 0;
     }
-    const softPts = 2048;
+    final softPts = aggressive ? 0 : 2048;
     if (_ptsCap > softPts) {
       _kernels!.free(_pts);
       _pts = 0;

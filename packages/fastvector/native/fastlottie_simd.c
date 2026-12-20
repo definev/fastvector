@@ -1472,7 +1472,7 @@ static inline void gradient_sqrt4(
 #endif
 }
 
-static inline void gradient_fill_solid_run(uint32_t* row, int len, uint32_t effSrc) {
+static inline void fill_solid_run(uint32_t* row, int len, uint32_t effSrc) {
     if (effSrc == 0) return;
     const uint32_t sa = effSrc >> 24;
     if (sa == 255) {
@@ -1561,6 +1561,22 @@ static inline void gradient_fill_solid_run(uint32_t* row, int len, uint32_t effS
             const uint32_t d = row[p];
             row[p] = (d == 0) ? effSrc : src_over_ia(effSrc, d, ia);
         }
+    }
+}
+
+// Clipped, integer-aligned rectangles have constant coverage throughout.
+// Skip the cell plane, edge traversal and span packing entirely.
+FL_EXPORT void fastvector_fill_rect(
+    uint32_t* dst, int32_t stride, int32_t width, int32_t height, uint32_t color
+) {
+    if (!dst || width <= 0 || height <= 0 || stride < width ||
+        (int64_t)stride * height > INT32_MAX) return;
+    if (width == stride) {
+        fill_solid_run(dst, width * height, color);
+        return;
+    }
+    for (int32_t y = 0; y < height; y++) {
+        fill_solid_run(dst + (size_t)y * stride, width, color);
     }
 }
 
@@ -1677,6 +1693,84 @@ static inline int fl_lut_is_opaque(const uint32_t* lut) {
 #endif
 }
 
+static inline void fl_prescale_lut(
+    const uint32_t* src, uint32_t* dst, uint32_t opacity
+) {
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+    const uint8x16_t vop = vdupq_n_u8((uint8_t)opacity);
+    const uint16x8_t c128 = vdupq_n_u16(128);
+    for (int i = 0; i < 1024; i += 4) {
+        uint8x16_t s = vreinterpretq_u8_u32(vld1q_u32(src + i));
+        vst1q_u32(dst + i, vreinterpretq_u32_u8(fl_neon_scale255_u8x16(s, vop, c128)));
+    }
+#else
+    for (int i = 0; i < 1024; ++i) dst[i] = scale_premul_255(src[i], opacity);
+#endif
+}
+
+static inline void fl_copy_reverse_u32(
+    uint32_t* dst, const uint32_t* src, int n
+) {
+    int k = 0;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+    for (; k <= n - 4; k += 4) {
+        const uint32x4_t v = vld1q_u32(src + n - 4 - k);
+        const uint32x4_t rev64 = vrev64q_u32(v);
+        const uint32x4_t rev = vextq_u32(rev64, rev64, 2);
+        vst1q_u32(dst + k, rev);
+    }
+#endif
+    for (; k < n; ++k) {
+        dst[k] = src[n - 1 - k];
+    }
+}
+
+static inline void fl_blend_forward_u32(
+    uint32_t* dst, const uint32_t* src, int n
+) {
+    int k = 0;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+    const uint8x16_t aidx = fl_neon_alpha_indices();
+    const uint16x8_t c128 = vdupq_n_u16(128);
+    for (; k <= n - 4; k += 4) {
+        const uint32x4_t sv = vld1q_u32(src + k);
+        if (vmaxvq_u32(sv) == 0) continue;
+        if (vminvq_u32(sv) >= 0xFF000000U) {
+            vst1q_u32(dst + k, sv);
+            continue;
+        }
+        fl_neon_src_over_u8x16(dst + k, vreinterpretq_u8_u32(sv), aidx, c128);
+    }
+#endif
+    for (; k < n; ++k) {
+        store_src_over(dst + k, src[k]);
+    }
+}
+
+static inline void fl_blend_reverse_u32(
+    uint32_t* dst, const uint32_t* src, int n
+) {
+    int k = 0;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+    const uint8x16_t aidx = fl_neon_alpha_indices();
+    const uint16x8_t c128 = vdupq_n_u16(128);
+    for (; k <= n - 4; k += 4) {
+        const uint32x4_t v = vld1q_u32(src + n - 4 - k);
+        if (vmaxvq_u32(v) == 0) continue;
+        const uint32x4_t rev64 = vrev64q_u32(v);
+        const uint32x4_t rev = vextq_u32(rev64, rev64, 2);
+        if (vminvq_u32(rev) >= 0xFF000000U) {
+            vst1q_u32(dst + k, rev);
+            continue;
+        }
+        fl_neon_src_over_u8x16(dst + k, vreinterpretq_u8_u32(rev), aidx, c128);
+    }
+#endif
+    for (; k < n; ++k) {
+        store_src_over(dst + k, src[n - 1 - k]);
+    }
+}
+
 static inline int fl_simd_bit_test64(const uint64_t* row, int32_t tx) {
     return (int)((row[tx >> 6] >> (tx & 63)) & 1u);
 }
@@ -1742,7 +1836,7 @@ static FL_ALWAYS_INLINE void gradient_linear_src_over_impl(
             }
             const uint32_t eff = (cov == 256) ? c : scale_premul(c, cov);
             if ((eff >> 24) < 255) memcpy(row, dst_row, (size_t)len * sizeof(uint32_t));
-            gradient_fill_solid_run(row, len, eff);
+            fill_solid_run(row, len, eff);
             fl_simd_copy_dirty_span(dst_row, row, x, y, len, dirty_bits, dirty_words);
             if (heap_tmp) free(heap_tmp);
         }
@@ -1750,13 +1844,22 @@ static FL_ALWAYS_INLINE void gradient_linear_src_over_impl(
     }
     const double inv_len_sq = 1.0 / len_sq;
     const double dtx = (ia * gx + ib * gy) * inv_len_sq;
-    const int full_opacity = (opacity == 255);
+    uint32_t scaled_lut[1024];
+    int full_opacity = (opacity == 255);
     const int opaque_lut = full_opacity && (opaque_hint >= 0 ? opaque_hint : fl_lut_is_opaque(lut));
+    if (!full_opacity && count >= 16) {
+        fl_prescale_lut(lut, scaled_lut, opacity);
+        lut = scaled_lut;
+        opacity = 255;
+        full_opacity = 1;
+    }
     const uint32_t c_lo_base = full_opacity ? lut[0] : scale_premul_255(lut[0], opacity);
     const uint32_t c_hi_base = full_opacity ? lut[1023] : scale_premul_255(lut[1023], opacity);
     double previous_t = 0.0;
     int previous_len = 0;
     uint32_t* previous_row = NULL;
+    double previous_tail = 0.0;
+    int previous_tail_valid = 0;
 
     for (int i = 0; i < count * 2; i += 2) {
         const uint32_t xy = (uint32_t)spans[i], run = (uint32_t)spans[i + 1];
@@ -1794,11 +1897,27 @@ static FL_ALWAYS_INLINE void gradient_linear_src_over_impl(
                     previous_row = row;
                     continue;
                 }
+                // When this row starts at the previous row's second sample,
+                // the exact same sequence follows. Copy the shared prefix and
+                // evaluate just the one new sample, preserving repeated
+                // additions (including floating-point rounding) at the tail.
+                if (previous_tail_valid && len == previous_len &&
+                    row >= previous_row + previous_len &&
+                    t == previous_t + dtx) {
+                    memmove(row, previous_row + 1, (size_t)(len - 1) * sizeof(uint32_t));
+                    row[len - 1] = lut[gradient_index(previous_tail)];
+                    previous_tail += dtx;
+                    previous_t = t;
+                    previous_row = row;
+                    continue;
+                }
                 previous_t = t;
                 previous_len = len;
                 previous_row = row;
+                previous_tail_valid = 0;
             } else {
                 previous_len = 0;
+                previous_tail_valid = 0;
             }
         }
 
@@ -1807,14 +1926,14 @@ static FL_ALWAYS_INLINE void gradient_linear_src_over_impl(
             uint32_t eff = lut[gradient_index(t)];
             if (!full_opacity) eff = scale_premul_255(eff, opacity);
             if (cov != 256) eff = scale_premul(eff, cov);
-            gradient_fill_solid_run(row, len, eff);
+            fill_solid_run(row, len, eff);
         } else if (t <= 0.0 && dtx < 0.0) {
             // Entire span stays clamped at an endpoint: fill as a solid run.
             const uint32_t eff = (cov == 256) ? c_lo_base : scale_premul(c_lo_base, cov);
-            gradient_fill_solid_run(row, len, eff);
+            fill_solid_run(row, len, eff);
         } else if (t >= 1.0 && dtx > 0.0) {
             const uint32_t eff = (cov == 256) ? c_hi_base : scale_premul(c_hi_base, cov);
-            gradient_fill_solid_run(row, len, eff);
+            fill_solid_run(row, len, eff);
         } else {
             int j = 0;
             if (opaque_lut && cov == 256) {
@@ -1854,6 +1973,10 @@ static FL_ALWAYS_INLINE void gradient_linear_src_over_impl(
                 for (; j < len; ++j) {
                     row[j] = lut[gradient_index(t)];
                     t += dtx;
+                }
+                if (!masked && previous_len == len && isfinite(t)) {
+                    previous_tail = t;
+                    previous_tail_valid = 1;
                 }
             } else if (full_opacity && cov == 256) {
 #if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
@@ -1898,16 +2021,42 @@ static FL_ALWAYS_INLINE void gradient_linear_src_over_impl(
                     t += dtx;
                 }
             } else if (full_opacity) {
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+                const float64x2_t v1023 = vdupq_n_f64(1023.0);
+                const float64x2_t vhalf = vdupq_n_f64(0.5);
+#endif
                 for (; j <= len - 4; j += 4) {
                     const double t0 = t;
                     const double t1 = t0 + dtx;
                     const double t2 = t1 + dtx;
                     const double t3 = t2 + dtx;
                     t = t3 + dtx;
+                    int i0, i1, i2, i3;
+                    if (t0 > 0.0 && t0 < 1.0 && t3 > 0.0 && t3 < 1.0) {
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+                        const float64x2_t vt01 = {t0, t1};
+                        const float64x2_t vt23 = {t2, t3};
+                        const int64x2_t vi01 = vcvtq_s64_f64(vaddq_f64(vmulq_f64(vt01, v1023), vhalf));
+                        const int64x2_t vi23 = vcvtq_s64_f64(vaddq_f64(vmulq_f64(vt23, v1023), vhalf));
+                        i0 = (int)vgetq_lane_s64(vi01, 0);
+                        i1 = (int)vgetq_lane_s64(vi01, 1);
+                        i2 = (int)vgetq_lane_s64(vi23, 0);
+                        i3 = (int)vgetq_lane_s64(vi23, 1);
+#else
+                        i0 = (int)(t0 * 1023.0 + 0.5);
+                        i1 = (int)(t1 * 1023.0 + 0.5);
+                        i2 = (int)(t2 * 1023.0 + 0.5);
+                        i3 = (int)(t3 * 1023.0 + 0.5);
+#endif
+                    } else {
+                        i0 = gradient_index(t0);
+                        i1 = gradient_index(t1);
+                        i2 = gradient_index(t2);
+                        i3 = gradient_index(t3);
+                    }
                     gradient_store4_src_over_scaled(
                         row + j,
-                        lut[gradient_index(t0)], lut[gradient_index(t1)],
-                        lut[gradient_index(t2)], lut[gradient_index(t3)],
+                        lut[i0], lut[i1], lut[i2], lut[i3],
                         255, cov, 0, 1
                     );
                 }
@@ -1987,6 +2136,8 @@ static FL_ALWAYS_INLINE void gradient_radial_src_over_impl(
 #pragma clang fp contract(off)
 #endif
     uint32_t tmp_stack[4096];
+    uint32_t half_colors[2048];
+    uint32_t scaled_lut[1024];
     const double gx = ex - sx, gy = ey - sy;
     const double radius = sqrt(gx * gx + gy * gy);
     const double inv = 1.0 / (radius > .001 ? radius : .001);
@@ -1996,11 +2147,23 @@ static FL_ALWAYS_INLINE void gradient_radial_src_over_impl(
     const double nid = id * inv;
     const double nitx = (itx - sx) * inv;
     const double nity = (ity - sy) * inv;
-    const int full_opacity = (opacity == 255);
+    int full_opacity = (opacity == 255);
     const int opaque_lut = full_opacity && (opaque_hint >= 0 ? opaque_hint : fl_lut_is_opaque(lut));
+    if (!full_opacity && count >= 16) {
+        fl_prescale_lut(lut, scaled_lut, opacity);
+        lut = scaled_lut;
+        opacity = 255;
+        full_opacity = 1;
+    }
     const uint32_t c_end_raw = lut[1023];
+    const uint32_t c_end_op = full_opacity ? c_end_raw : scale_premul_255(c_end_raw, opacity);
+    const int axis_x = (nib == 0.0);
 
-    for (int i = 0; i < count * 2; i += 2) {
+    // Centered radial rows can reuse reflected rows (vertical) and mirrored
+    // halves (horizontal) whenever normalized coordinates match IEEE-754 exact.
+    int limit = count * 2;
+    const int can_reflect = !masked && axis_x && nic == 0.0;
+    for (int i = 0; i < limit; i += 2) {
         const uint32_t xy = (uint32_t)spans[i], run = (uint32_t)spans[i + 1];
         const int x = xy & 65535, y = xy >> 16;
         const int len = run >> 8;
@@ -2025,30 +2188,349 @@ static FL_ALWAYS_INLINE void gradient_radial_src_over_impl(
         const double px = x + 0.5, py = y + 0.5;
         double dx = nia * px + nic * py + nitx;
         double dy = nib * px + nid * py + nity;
+        const uint32_t eff_end = cov == 256 ? c_end_op : scale_premul(c_end_op, cov);
+
+        // Fast-path: axis-aligned radial (nib == 0) with analytic circle bounds
+        // and exact horizontal + vertical 4-quadrant source-color reuse.
+        if (axis_x && nia != 0.0) {
+            const double dy2 = dy * dy;
+            if (!(dy2 < 1.0)) {
+                fill_solid_run(row, len, eff_end);
+                if (can_reflect && cov == 256 && i + 2 < limit &&
+                    x >= ox && x - ox + len <= stride &&
+                    (i == 0 || ((uint32_t)spans[i - 2] >> 16) < (uint32_t)y) &&
+                    ((uint32_t)spans[i + 2] >> 16) > (uint32_t)y) {
+                    const uint32_t other = (uint32_t)spans[limit - 2];
+                    const int other_y = other >> 16;
+                    if (other_y > y && (other & 65535) == (uint32_t)x &&
+                        spans[limit - 1] == (int32_t)run &&
+                        (limit - 2 == i + 2 ||
+                         ((uint32_t)spans[limit - 4] >> 16) < (uint32_t)other_y)) {
+                        const double other_dy = nid * (other_y + 0.5) + nity;
+                        const int64_t other_off = (int64_t)(other_y - oy) * stride + x - ox;
+                        if ((other_dy == dy || other_dy == -dy) &&
+                            other_off >= row_off + len && other_off + len <= dst_len) {
+                            fill_solid_run(dst + other_off, len, eff_end);
+                            limit -= 2;
+                        }
+                    }
+                }
+                if (masked) {
+                    fl_simd_copy_dirty_span(dst_row, row, x, y, len, dirty_bits, dirty_words);
+                    if (heap_tmp) free(heap_tmp);
+                }
+                continue;
+            }
+            const double hx = sqrt(1.0 - dy2);
+            const double t_a = (-hx - dx) / nia;
+            const double t_b = (hx - dx) / nia;
+            const double t_lo = t_a < t_b ? t_a : t_b;
+            const double t_hi = t_a > t_b ? t_a : t_b;
+            int j_left = 0;
+            int j_right = len;
+            if (t_lo > 2.0) {
+                j_left = (int)floor(t_lo) - 2;
+                if (j_left > len) j_left = len;
+            }
+            if (t_hi < (double)len - 2.0) {
+                j_right = (int)ceil(t_hi) + 2;
+                if (j_right < j_left) j_right = j_left;
+                if (j_right > len) j_right = len;
+            }
+            // Check exact horizontal symmetry: dx(j_sum - j) == -dx(j).
+            int has_hmirror = 0;
+            int j_sum = 0;
+            int mid = 0;
+            int m_end = 0;
+            if (len >= 16 && j_left < j_right) {
+                const double sum_d = (-2.0 * dx) / nia;
+                if (fabs(sum_d) < 1e9) {
+                    const int js = (int)llround(sum_d);
+                    const int m = (js + 1) / 2;
+                    const int me = (js + 2) / 2;
+                    // Verify exact negation at span endpoints and ensure full mirror fits.
+                    if (js >= 0 && m > j_left && me <= j_right &&
+                        (js - j_left) < len && (js - j_left) >= j_right - 1 &&
+                        (dx + (double)js * nia) == -dx &&
+                        (dx + (double)(js - 1) * nia) == -(dx + nia)) {
+                        // Align j_right symmetrically to j_sum - j_left + 1.
+                        j_right = js - j_left + 1;
+                        j_sum = js;
+                        mid = m;
+                        m_end = me;
+                        has_hmirror = 1;
+                    }
+                }
+            }
+            // Verify j_left is strictly outside the unit circle (preserving exactness).
+            if (j_left > 0) {
+                // Only skip prefix when dx + j_left * nia matches or is strictly outside.
+                while (j_left > 0) {
+                    const double dchk = dx + (double)(j_left - 1) * nia;
+                    if (dchk * dchk + dy2 >= 1.0) break;
+                    j_left--;
+                    if (has_hmirror) {
+                        if (j_sum - j_left < len) {
+                            j_right = j_sum - j_left + 1;
+                        } else {
+                            has_hmirror = 0;
+                        }
+                    }
+                }
+            }
+            if (j_left > 0) fill_solid_run(row, j_left, eff_end);
+            if (j_right < len) fill_solid_run(row + j_right, len - j_right, eff_end);
+
+            // Check if this span pairs with a vertically reflected bottom row.
+            int reflect_matched = 0;
+            int64_t other_off = 0;
+            if (can_reflect && cov == 256 && i + 2 < limit &&
+                x >= ox && x - ox + len <= stride &&
+                (i == 0 || ((uint32_t)spans[i - 2] >> 16) < (uint32_t)y) &&
+                ((uint32_t)spans[i + 2] >> 16) > (uint32_t)y) {
+                const uint32_t other = (uint32_t)spans[limit - 2];
+                const int other_y = other >> 16;
+                if (other_y > y && (other & 65535) == (uint32_t)x &&
+                    spans[limit - 1] == (int32_t)run &&
+                    (limit - 2 == i + 2 ||
+                     ((uint32_t)spans[limit - 4] >> 16) < (uint32_t)other_y)) {
+                    const double other_dy = nid * (other_y + 0.5) + nity;
+                    const int64_t ooff = (int64_t)(other_y - oy) * stride + x - ox;
+                    if ((other_dy == dy || other_dy == -dy) &&
+                        ooff >= row_off + len && ooff + len <= dst_len) {
+                        reflect_matched = 1;
+                        other_off = ooff;
+                    }
+                }
+            }
+
+            if (j_left < j_right) {
+                double dx_cur = dx + (double)j_left * nia;
+                const int eval_end = has_hmirror ? m_end : j_right;
+                const int eval_count = eval_end - j_left;
+                if (opaque_lut && cov == 256) {
+                    uint32_t* out = row + j_left;
+                    int k = 0;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+                    const float32x4_t v1f = vdupq_n_f32(1.0f);
+                    const float64x2_t v1023 = vdupq_n_f64(1023.0);
+                    const float64x2_t vhalf = vdupq_n_f64(0.5);
+                    const float64x2_t vdy2 = vdupq_n_f64(dy2);
+                    const float64x2_t v4nia = vdupq_n_f64(4.0 * nia);
+                    float64x2_t vdx01 = {dx_cur, dx_cur + nia};
+                    float64x2_t vdx23 = {dx_cur + 2.0 * nia, dx_cur + 3.0 * nia};
+                    const int vec_end = eval_count & ~3;
+                    for (; k < vec_end; k += 4) {
+                        const float64x2_t vs01 = vaddq_f64(vmulq_f64(vdx01, vdx01), vdy2);
+                        const float64x2_t vs23 = vaddq_f64(vmulq_f64(vdx23, vdx23), vdy2);
+                        vdx01 = vaddq_f64(vdx01, v4nia);
+                        vdx23 = vaddq_f64(vdx23, v4nia);
+                        const float32x4_t q4 = vcvt_high_f32_f64(vcvt_f32_f64(vs01), vs23);
+                        const float32x4_t t4 = vsqrtq_f32(q4);
+                        const float32x4_t tc = vbslq_f32(vcltq_f32(t4, v1f), t4, v1f);
+                        const float64x2_t d01 = vcvt_f64_f32(vget_low_f32(tc));
+                        const float64x2_t d23 = vcvt_high_f64_f32(tc);
+                        const int64x2_t i01 = vcvtq_s64_f64(vaddq_f64(vmulq_f64(d01, v1023), vhalf));
+                        const int64x2_t i23 = vcvtq_s64_f64(vaddq_f64(vmulq_f64(d23, v1023), vhalf));
+                        out[k + 0] = lut[(int)vgetq_lane_s64(i01, 0)];
+                        out[k + 1] = lut[(int)vgetq_lane_s64(i01, 1)];
+                        out[k + 2] = lut[(int)vgetq_lane_s64(i23, 0)];
+                        out[k + 3] = lut[(int)vgetq_lane_s64(i23, 1)];
+                    }
+                    dx_cur = vgetq_lane_f64(vdx01, 0);
+#else
+                    const int vec_end = eval_count & ~3;
+                    for (; k < vec_end; k += 4) {
+                        const double s0 = dx_cur * dx_cur + dy2; dx_cur += nia;
+                        const double s1 = dx_cur * dx_cur + dy2; dx_cur += nia;
+                        const double s2 = dx_cur * dx_cur + dy2; dx_cur += nia;
+                        const double s3 = dx_cur * dx_cur + dy2; dx_cur += nia;
+                        float t4[4];
+                        gradient_sqrt4(s0, s1, s2, s3, t4);
+                        out[k + 0] = lut[gradient_index_f32(t4[0])];
+                        out[k + 1] = lut[gradient_index_f32(t4[1])];
+                        out[k + 2] = lut[gradient_index_f32(t4[2])];
+                        out[k + 3] = lut[gradient_index_f32(t4[3])];
+                    }
+#endif
+                    for (; k < eval_count; ++k) {
+                        const double q = dx_cur * dx_cur + dy2;
+                        out[k] = lut[!(q < 1.0) ? 1023 : gradient_index(sqrt(q))];
+                        dx_cur += nia;
+                    }
+                    if (has_hmirror) {
+                        const int mir_len = mid - j_left;
+                        fl_copy_reverse_u32(row + (j_sum - mid + 1), row + j_left, mir_len);
+                    }
+                    if (reflect_matched) {
+                        memcpy(dst + other_off, row, (size_t)len * sizeof(uint32_t));
+                        limit -= 2;
+                    }
+                } else if (full_opacity && cov == 256 && (has_hmirror || reflect_matched) && eval_count <= 2048) {
+                    // Compute source colors once into L1-resident half_colors,
+                    // then blend into all 2 or 4 symmetric quadrants!
+                    int k = 0;
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+                    const float32x4_t v1f = vdupq_n_f32(1.0f);
+                    const float64x2_t v1023 = vdupq_n_f64(1023.0);
+                    const float64x2_t vhalf = vdupq_n_f64(0.5);
+                    const float64x2_t vdy2 = vdupq_n_f64(dy2);
+                    const float64x2_t v4nia = vdupq_n_f64(4.0 * nia);
+                    float64x2_t vdx01 = {dx_cur, dx_cur + nia};
+                    float64x2_t vdx23 = {dx_cur + 2.0 * nia, dx_cur + 3.0 * nia};
+                    const int vec_end = eval_count & ~3;
+                    for (; k < vec_end; k += 4) {
+                        const float64x2_t vs01 = vaddq_f64(vmulq_f64(vdx01, vdx01), vdy2);
+                        const float64x2_t vs23 = vaddq_f64(vmulq_f64(vdx23, vdx23), vdy2);
+                        vdx01 = vaddq_f64(vdx01, v4nia);
+                        vdx23 = vaddq_f64(vdx23, v4nia);
+                        const float32x4_t q4 = vcvt_high_f32_f64(vcvt_f32_f64(vs01), vs23);
+                        const float32x4_t t4 = vsqrtq_f32(q4);
+                        const float32x4_t tc = vbslq_f32(vcltq_f32(t4, v1f), t4, v1f);
+                        const float64x2_t d01 = vcvt_f64_f32(vget_low_f32(tc));
+                        const float64x2_t d23 = vcvt_high_f64_f32(tc);
+                        const int64x2_t i01 = vcvtq_s64_f64(vaddq_f64(vmulq_f64(d01, v1023), vhalf));
+                        const int64x2_t i23 = vcvtq_s64_f64(vaddq_f64(vmulq_f64(d23, v1023), vhalf));
+                        half_colors[k + 0] = lut[(int)vgetq_lane_s64(i01, 0)];
+                        half_colors[k + 1] = lut[(int)vgetq_lane_s64(i01, 1)];
+                        half_colors[k + 2] = lut[(int)vgetq_lane_s64(i23, 0)];
+                        half_colors[k + 3] = lut[(int)vgetq_lane_s64(i23, 1)];
+                    }
+                    dx_cur = vgetq_lane_f64(vdx01, 0);
+#else
+                    const int vec_end = eval_count & ~3;
+                    for (; k < vec_end; k += 4) {
+                        const double s0 = dx_cur * dx_cur + dy2; dx_cur += nia;
+                        const double s1 = dx_cur * dx_cur + dy2; dx_cur += nia;
+                        const double s2 = dx_cur * dx_cur + dy2; dx_cur += nia;
+                        const double s3 = dx_cur * dx_cur + dy2; dx_cur += nia;
+                        float t4[4];
+                        gradient_sqrt4(s0, s1, s2, s3, t4);
+                        half_colors[k + 0] = lut[gradient_index_f32(t4[0])];
+                        half_colors[k + 1] = lut[gradient_index_f32(t4[1])];
+                        half_colors[k + 2] = lut[gradient_index_f32(t4[2])];
+                        half_colors[k + 3] = lut[gradient_index_f32(t4[3])];
+                    }
+#endif
+                    for (; k < eval_count; ++k) {
+                        const double q = dx_cur * dx_cur + dy2;
+                        half_colors[k] = lut[!(q < 1.0) ? 1023 : gradient_index(sqrt(q))];
+                        dx_cur += nia;
+                    }
+                    fl_blend_forward_u32(row + j_left, half_colors, eval_count);
+                    const int mir_len = has_hmirror ? (mid - j_left) : 0;
+                    const int mir_dst = j_sum - mid + 1;
+                    if (has_hmirror) {
+                        fl_blend_reverse_u32(row + mir_dst, half_colors, mir_len);
+                    }
+                    if (reflect_matched) {
+                        uint32_t* orow = dst + other_off;
+                        if (j_left > 0) fill_solid_run(orow, j_left, eff_end);
+                        if (j_right < len) fill_solid_run(orow + j_right, len - j_right, eff_end);
+                        fl_blend_forward_u32(orow + j_left, half_colors, eval_count);
+                        if (has_hmirror) {
+                            fl_blend_reverse_u32(orow + mir_dst, half_colors, mir_len);
+                        }
+                        limit -= 2;
+                    }
+                } else {
+                    const int has_op = !full_opacity;
+                    const int has_cov = (cov != 256);
+                    int j = j_left;
+                    const int vec_end = j_left + ((j_right - j_left) & ~3);
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+                    const float32x4_t v1f = vdupq_n_f32(1.0f);
+                    const float64x2_t v1023 = vdupq_n_f64(1023.0);
+                    const float64x2_t vhalf = vdupq_n_f64(0.5);
+                    const float64x2_t vdy2 = vdupq_n_f64(dy2);
+                    const float64x2_t v4nia = vdupq_n_f64(4.0 * nia);
+                    float64x2_t vdx01 = {dx_cur, dx_cur + nia};
+                    float64x2_t vdx23 = {dx_cur + 2.0 * nia, dx_cur + 3.0 * nia};
+                    for (; j < vec_end; j += 4) {
+                        const float64x2_t vs01 = vaddq_f64(vmulq_f64(vdx01, vdx01), vdy2);
+                        const float64x2_t vs23 = vaddq_f64(vmulq_f64(vdx23, vdx23), vdy2);
+                        vdx01 = vaddq_f64(vdx01, v4nia);
+                        vdx23 = vaddq_f64(vdx23, v4nia);
+                        const float32x4_t q4 = vcvt_high_f32_f64(vcvt_f32_f64(vs01), vs23);
+                        const float32x4_t t4 = vsqrtq_f32(q4);
+                        const float32x4_t tc = vbslq_f32(vcltq_f32(t4, v1f), t4, v1f);
+                        const float64x2_t d01 = vcvt_f64_f32(vget_low_f32(tc));
+                        const float64x2_t d23 = vcvt_high_f64_f32(tc);
+                        const int64x2_t i01 = vcvtq_s64_f64(vaddq_f64(vmulq_f64(d01, v1023), vhalf));
+                        const int64x2_t i23 = vcvtq_s64_f64(vaddq_f64(vmulq_f64(d23, v1023), vhalf));
+                        const uint32_t c0 = lut[(int)vgetq_lane_s64(i01, 0)];
+                        const uint32_t c1 = lut[(int)vgetq_lane_s64(i01, 1)];
+                        const uint32_t c2 = lut[(int)vgetq_lane_s64(i23, 0)];
+                        const uint32_t c3 = lut[(int)vgetq_lane_s64(i23, 1)];
+                        if (!has_op && !has_cov) {
+                            gradient_store4_src_over_unscaled(row + j, c0, c1, c2, c3);
+                        } else {
+                            gradient_store4_src_over_scaled(row + j, c0, c1, c2, c3, opacity, cov, has_op, has_cov);
+                        }
+                    }
+                    dx_cur = vgetq_lane_f64(vdx01, 0);
+#else
+                    for (; j < vec_end; j += 4) {
+                        const double s0 = dx_cur * dx_cur + dy2; dx_cur += nia;
+                        const double s1 = dx_cur * dx_cur + dy2; dx_cur += nia;
+                        const double s2 = dx_cur * dx_cur + dy2; dx_cur += nia;
+                        const double s3 = dx_cur * dx_cur + dy2; dx_cur += nia;
+                        float t4[4];
+                        gradient_sqrt4(s0, s1, s2, s3, t4);
+                        const uint32_t c0 = lut[gradient_index_f32(t4[0])];
+                        const uint32_t c1 = lut[gradient_index_f32(t4[1])];
+                        const uint32_t c2 = lut[gradient_index_f32(t4[2])];
+                        const uint32_t c3 = lut[gradient_index_f32(t4[3])];
+                        if (!has_op && !has_cov) {
+                            gradient_store4_src_over_unscaled(row + j, c0, c1, c2, c3);
+                        } else {
+                            gradient_store4_src_over_scaled(row + j, c0, c1, c2, c3, opacity, cov, has_op, has_cov);
+                        }
+                    }
+#endif
+                    for (; j < j_right; ++j) {
+                        const double q = dx_cur * dx_cur + dy2;
+                        uint32_t c = lut[!(q < 1.0) ? 1023 : gradient_index(sqrt(q))];
+                        if (has_op) c = scale_premul_255(c, opacity);
+                        if (has_cov) c = scale_premul(c, cov);
+                        store_src_over(row + j, c);
+                        dx_cur += nia;
+                    }
+                }
+            }
+            if (masked) {
+                fl_simd_copy_dirty_span(dst_row, row, x, y, len, dirty_bits, dirty_words);
+                if (heap_tmp) free(heap_tmp);
+            }
+            continue;
+        }
+
         const int vector_end = len & ~3;
         int j = 0;
 
         if (len >= 8 && ((fabs(dy) >= 1.0 && dy * nib >= 0.0) ||
                          (fabs(dx) >= 1.0 && dx * nia >= 0.0))) {
             // At least one component stays outside the unit circle.
-            uint32_t c = full_opacity ? c_end_raw : scale_premul_255(c_end_raw, opacity);
-            gradient_fill_solid_run(row, len, cov == 256 ? c : scale_premul(c, cov));
+            fill_solid_run(row, len, eff_end);
         } else if (opaque_lut && cov == 256) {
 #if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
             const float32x4_t v1f = vdupq_n_f32(1.0f);
             const float64x2_t v1023 = vdupq_n_f64(1023.0);
             const float64x2_t vhalf = vdupq_n_f64(0.5);
             const uint32x4_t vend4 = vdupq_n_u32(c_end_raw);
+            const float64x2_t v4nia = vdupq_n_f64(4.0 * nia);
+            const float64x2_t v4nib = vdupq_n_f64(4.0 * nib);
+            float64x2_t vdx01 = {dx, dx + nia};
+            float64x2_t vdx23 = {dx + 2.0 * nia, dx + 3.0 * nia};
+            float64x2_t vdy01 = {dy, dy + nib};
+            float64x2_t vdy23 = {dy + 2.0 * nib, dy + 3.0 * nib};
             for (; j < vector_end; j += 4) {
-                const double dx0 = dx, dy0 = dy;
-                const double dx1 = dx0 + nia, dy1 = dy0 + nib;
-                const double dx2 = dx1 + nia, dy2 = dy1 + nib;
-                const double dx3 = dx2 + nia, dy3 = dy2 + nib;
-                dx = dx3 + nia; dy = dy3 + nib;
-                const float64x2_t vdx01 = {dx0, dx1}, vdy01 = {dy0, dy1};
-                const float64x2_t vdx23 = {dx2, dx3}, vdy23 = {dy2, dy3};
                 const float64x2_t vs01 = vaddq_f64(vmulq_f64(vdx01, vdx01), vmulq_f64(vdy01, vdy01));
                 const float64x2_t vs23 = vaddq_f64(vmulq_f64(vdx23, vdx23), vmulq_f64(vdy23, vdy23));
+                vdx01 = vaddq_f64(vdx01, v4nia);
+                vdx23 = vaddq_f64(vdx23, v4nia);
+                vdy01 = vaddq_f64(vdy01, v4nib);
+                vdy23 = vaddq_f64(vdy23, v4nib);
                 if (vgetq_lane_f64(vs01, 0) >= 1.0 && vgetq_lane_f64(vs01, 1) >= 1.0 &&
                     vgetq_lane_f64(vs23, 0) >= 1.0 && vgetq_lane_f64(vs23, 1) >= 1.0) {
                     vst1q_u32(row + j, vend4);
@@ -2066,6 +2548,8 @@ static FL_ALWAYS_INLINE void gradient_radial_src_over_impl(
                     row[j + 3] = lut[(int)vgetq_lane_s64(i23, 1)];
                 }
             }
+            dx = vgetq_lane_f64(vdx01, 0);
+            dy = vgetq_lane_f64(vdy01, 0);
 #else
             for (; j < vector_end; j += 4) {
                 const double s0 = dx * dx + dy * dy; dx += nia; dy += nib;
@@ -2096,27 +2580,26 @@ static FL_ALWAYS_INLINE void gradient_radial_src_over_impl(
             const float32x4_t v1f = vdupq_n_f32(1.0f);
             const float64x2_t v1023 = vdupq_n_f64(1023.0);
             const float64x2_t vhalf = vdupq_n_f64(0.5);
-            const float64x2_t vstep = {nia, nib};
-            float64x2_t vd = {dx, dy};
+            const float64x2_t v4nia = vdupq_n_f64(4.0 * nia);
+            const float64x2_t v4nib = vdupq_n_f64(4.0 * nib);
+            float64x2_t vdx01 = {dx, dx + nia};
+            float64x2_t vdx23 = {dx + 2.0 * nia, dx + 3.0 * nia};
+            float64x2_t vdy01 = {dy, dy + nib};
+            float64x2_t vdy23 = {dy + 2.0 * nib, dy + 3.0 * nib};
             for (; j < vector_end; j += 4) {
-                const float64x2_t sq0 = vmulq_f64(vd, vd);
-                const double s0 = vgetq_lane_f64(sq0, 0) + vgetq_lane_f64(sq0, 1);
-                vd = vaddq_f64(vd, vstep);
-                const float64x2_t sq1 = vmulq_f64(vd, vd);
-                const double s1 = vgetq_lane_f64(sq1, 0) + vgetq_lane_f64(sq1, 1);
-                vd = vaddq_f64(vd, vstep);
-                const float64x2_t sq2 = vmulq_f64(vd, vd);
-                const double s2 = vgetq_lane_f64(sq2, 0) + vgetq_lane_f64(sq2, 1);
-                vd = vaddq_f64(vd, vstep);
-                const float64x2_t sq3 = vmulq_f64(vd, vd);
-                const double s3 = vgetq_lane_f64(sq3, 0) + vgetq_lane_f64(sq3, 1);
-                vd = vaddq_f64(vd, vstep);
-                if (s0 >= 1.0 && s1 >= 1.0 && s2 >= 1.0 && s3 >= 1.0) {
+                const float64x2_t vs01 = vaddq_f64(vmulq_f64(vdx01, vdx01), vmulq_f64(vdy01, vdy01));
+                const float64x2_t vs23 = vaddq_f64(vmulq_f64(vdx23, vdx23), vmulq_f64(vdy23, vdy23));
+                vdx01 = vaddq_f64(vdx01, v4nia);
+                vdx23 = vaddq_f64(vdx23, v4nia);
+                vdy01 = vaddq_f64(vdy01, v4nib);
+                vdy23 = vaddq_f64(vdy23, v4nib);
+                if (vgetq_lane_f64(vs01, 0) >= 1.0 && vgetq_lane_f64(vs01, 1) >= 1.0 &&
+                    vgetq_lane_f64(vs23, 0) >= 1.0 && vgetq_lane_f64(vs23, 1) >= 1.0) {
                     gradient_store4_src_over_unscaled(
                         row + j, c_end_raw, c_end_raw, c_end_raw, c_end_raw
                     );
                 } else {
-                    const float32x4_t q4 = {(float)s0, (float)s1, (float)s2, (float)s3};
+                    const float32x4_t q4 = vcvt_high_f32_f64(vcvt_f32_f64(vs01), vs23);
                     const float32x4_t t4 = vsqrtq_f32(q4);
                     const float32x4_t tc = vbslq_f32(vcltq_f32(t4, v1f), t4, v1f);
                     const float64x2_t d01 = vcvt_f64_f32(vget_low_f32(tc));
@@ -2132,8 +2615,8 @@ static FL_ALWAYS_INLINE void gradient_radial_src_over_impl(
                     );
                 }
             }
-            dx = vgetq_lane_f64(vd, 0);
-            dy = vgetq_lane_f64(vd, 1);
+            dx = vgetq_lane_f64(vdx01, 0);
+            dy = vgetq_lane_f64(vdy01, 0);
 #else
             for (; j < vector_end; j += 4) {
                 const double s0 = dx * dx + dy * dy; dx += nia; dy += nib;
@@ -2171,26 +2654,25 @@ static FL_ALWAYS_INLINE void gradient_radial_src_over_impl(
             const float32x4_t v1f = vdupq_n_f32(1.0f);
             const float64x2_t v1023 = vdupq_n_f64(1023.0);
             const float64x2_t vhalf = vdupq_n_f64(0.5);
-            const float64x2_t vstep = {nia, nib};
-            float64x2_t vd = {dx, dy};
+            const float64x2_t v4nia = vdupq_n_f64(4.0 * nia);
+            const float64x2_t v4nib = vdupq_n_f64(4.0 * nib);
+            float64x2_t vdx01 = {dx, dx + nia};
+            float64x2_t vdx23 = {dx + 2.0 * nia, dx + 3.0 * nia};
+            float64x2_t vdy01 = {dy, dy + nib};
+            float64x2_t vdy23 = {dy + 2.0 * nib, dy + 3.0 * nib};
             for (; j < vector_end; j += 4) {
-                const float64x2_t sq0 = vmulq_f64(vd, vd);
-                const double s0 = vgetq_lane_f64(sq0, 0) + vgetq_lane_f64(sq0, 1);
-                vd = vaddq_f64(vd, vstep);
-                const float64x2_t sq1 = vmulq_f64(vd, vd);
-                const double s1 = vgetq_lane_f64(sq1, 0) + vgetq_lane_f64(sq1, 1);
-                vd = vaddq_f64(vd, vstep);
-                const float64x2_t sq2 = vmulq_f64(vd, vd);
-                const double s2 = vgetq_lane_f64(sq2, 0) + vgetq_lane_f64(sq2, 1);
-                vd = vaddq_f64(vd, vstep);
-                const float64x2_t sq3 = vmulq_f64(vd, vd);
-                const double s3 = vgetq_lane_f64(sq3, 0) + vgetq_lane_f64(sq3, 1);
-                vd = vaddq_f64(vd, vstep);
+                const float64x2_t vs01 = vaddq_f64(vmulq_f64(vdx01, vdx01), vmulq_f64(vdy01, vdy01));
+                const float64x2_t vs23 = vaddq_f64(vmulq_f64(vdx23, vdx23), vmulq_f64(vdy23, vdy23));
+                vdx01 = vaddq_f64(vdx01, v4nia);
+                vdx23 = vaddq_f64(vdx23, v4nia);
+                vdy01 = vaddq_f64(vdy01, v4nib);
+                vdy23 = vaddq_f64(vdy23, v4nib);
                 uint32_t c0, c1, c2, c3;
-                if (s0 >= 1.0 && s1 >= 1.0 && s2 >= 1.0 && s3 >= 1.0) {
+                if (vgetq_lane_f64(vs01, 0) >= 1.0 && vgetq_lane_f64(vs01, 1) >= 1.0 &&
+                    vgetq_lane_f64(vs23, 0) >= 1.0 && vgetq_lane_f64(vs23, 1) >= 1.0) {
                     c0 = c1 = c2 = c3 = c_end_raw;
                 } else {
-                    const float32x4_t q4 = {(float)s0, (float)s1, (float)s2, (float)s3};
+                    const float32x4_t q4 = vcvt_high_f32_f64(vcvt_f32_f64(vs01), vs23);
                     const float32x4_t t4 = vsqrtq_f32(q4);
                     const float32x4_t tc = vbslq_f32(vcltq_f32(t4, v1f), t4, v1f);
                     const float64x2_t d01 = vcvt_f64_f32(vget_low_f32(tc));
@@ -2206,8 +2688,8 @@ static FL_ALWAYS_INLINE void gradient_radial_src_over_impl(
                     row + j, c0, c1, c2, c3, opacity, cov, has_op, has_cov
                 );
             }
-            dx = vgetq_lane_f64(vd, 0);
-            dy = vgetq_lane_f64(vd, 1);
+            dx = vgetq_lane_f64(vdx01, 0);
+            dy = vgetq_lane_f64(vdy01, 0);
 #else
             for (; j < vector_end; j += 4) {
                 const double s0 = dx * dx + dy * dy; dx += nia; dy += nib;
@@ -2244,6 +2726,138 @@ static FL_ALWAYS_INLINE void gradient_radial_src_over_impl(
         if (masked) {
             fl_simd_copy_dirty_span(dst_row, row, x, y, len, dirty_bits, dirty_words);
             if (heap_tmp) free(heap_tmp);
+        }
+    }
+}
+
+FL_EXPORT void fastlottie_focal_gradient_spans(
+    uint32_t *dst, int32_t dst_len, int32_t ox, int32_t oy, int32_t stride,
+    const int32_t *spans, int32_t count, const uint32_t *lut,
+    uint32_t opacity, int32_t opaque_hint,
+    double ia, double ib, double ic, double id, double itx, double ity,
+    double cx, double cy, double radius, double focal_x, double focal_y
+) {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+    if (!dst || dst_len <= 0 || stride <= 0 || !spans || !lut || count <= 0 || opacity == 0) return;
+    if (!(radius > 0.0) || !isfinite(radius)) return;
+    const double fx = (focal_x - cx) / radius;
+    const double fy = (focal_y - cy) / radius;
+    const double k = 1.0 - fx * fx - fy * fy;
+    if (!(k > 1e-12)) return;
+    if (opacity > 255) opacity = 255;
+
+    uint32_t scaled_lut[1024];
+    int full_opacity = (opacity == 255);
+    const int opaque_lut = full_opacity && (opaque_hint >= 0 ? opaque_hint : fl_lut_is_opaque(lut));
+    if (!full_opacity && count >= 16) {
+        fl_prescale_lut(lut, scaled_lut, opacity);
+        lut = scaled_lut;
+        opacity = 255;
+        full_opacity = 1;
+    }
+    const double inv_r = 1.0 / radius;
+    const double step_u = ia * inv_r;
+    const double step_v = ib * inv_r;
+    const double inv_k = 1.0 / k;
+
+    for (int i = 0; i < count * 2; i += 2) {
+        const uint32_t xy = (uint32_t)spans[i], run = (uint32_t)spans[i + 1];
+        const int x = xy & 65535, y = xy >> 16;
+        const int len = run >> 8;
+        const uint32_t cov = (run & 255) + 1;
+        const int64_t row_off = (int64_t)(y - oy) * stride + x - ox;
+        if (len <= 0 || row_off < 0 || row_off + len > dst_len) continue;
+        uint32_t* row = dst + row_off;
+        const double px = x + 0.5, py = y + 0.5;
+        const double lx0 = ia * px + ic * py + itx;
+        const double ly0 = ib * px + id * py + ity;
+        double u = (lx0 - focal_x) * inv_r;
+        double v = (ly0 - focal_y) * inv_r;
+        int j = 0;
+        const int vec_end = len & ~3;
+        const int has_op = !full_opacity;
+        const int has_cov = (cov != 256);
+
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
+        const float64x2_t vfx = vdupq_n_f64(fx);
+        const float64x2_t vfy = vdupq_n_f64(fy);
+        const float64x2_t vk = vdupq_n_f64(k);
+        const float64x2_t vinvk = vdupq_n_f64(inv_k);
+        const float64x2_t vzero = vdupq_n_f64(0.0);
+        const float64x2_t vone = vdupq_n_f64(1.0);
+        const float64x2_t v1023 = vdupq_n_f64(1023.0);
+        const float64x2_t vhalf = vdupq_n_f64(0.5);
+        const float64x2_t v4su = vdupq_n_f64(4.0 * step_u);
+        const float64x2_t v4sv = vdupq_n_f64(4.0 * step_v);
+        float64x2_t vu01 = {u, u + step_u};
+        float64x2_t vu23 = {u + 2.0 * step_u, u + 3.0 * step_u};
+        float64x2_t vv01 = {v, v + step_v};
+        float64x2_t vv23 = {v + 2.0 * step_v, v + 3.0 * step_v};
+
+        for (; j < vec_end; j += 4) {
+            const float64x2_t dot01 = vaddq_f64(vmulq_f64(vu01, vfx), vmulq_f64(vv01, vfy));
+            const float64x2_t dot23 = vaddq_f64(vmulq_f64(vu23, vfx), vmulq_f64(vv23, vfy));
+            const float64x2_t dist01 = vaddq_f64(vmulq_f64(vu01, vu01), vmulq_f64(vv01, vv01));
+            const float64x2_t dist23 = vaddq_f64(vmulq_f64(vu23, vu23), vmulq_f64(vv23, vv23));
+            vu01 = vaddq_f64(vu01, v4su);
+            vu23 = vaddq_f64(vu23, v4su);
+            vv01 = vaddq_f64(vv01, v4sv);
+            vv23 = vaddq_f64(vv23, v4sv);
+            const float64x2_t disc01 = vmaxq_f64(vaddq_f64(vmulq_f64(dot01, dot01), vmulq_f64(vk, dist01)), vzero);
+            const float64x2_t disc23 = vmaxq_f64(vaddq_f64(vmulq_f64(dot23, dot23), vmulq_f64(vk, dist23)), vzero);
+            const float64x2_t root01 = vsqrtq_f64(disc01);
+            const float64x2_t root23 = vsqrtq_f64(disc23);
+            const float64x2_t tpos01 = vmulq_f64(vaddq_f64(dot01, root01), vinvk);
+            const float64x2_t tpos23 = vmulq_f64(vaddq_f64(dot23, root23), vinvk);
+            const float64x2_t tneg01 = vdivq_f64(dist01, vsubq_f64(root01, dot01));
+            const float64x2_t tneg23 = vdivq_f64(dist23, vsubq_f64(root23, dot23));
+            float64x2_t t01 = vbslq_f64(vcgeq_f64(dot01, vzero), tpos01, tneg01);
+            float64x2_t t23 = vbslq_f64(vcgeq_f64(dot23, vzero), tpos23, tneg23);
+            t01 = vbslq_f64(vceqq_f64(dist01, vzero), vzero, t01);
+            t23 = vbslq_f64(vceqq_f64(dist23, vzero), vzero, t23);
+            t01 = vminq_f64(vmaxq_f64(t01, vzero), vone);
+            t23 = vminq_f64(vmaxq_f64(t23, vzero), vone);
+            const int64x2_t i01 = vcvtq_s64_f64(vaddq_f64(vmulq_f64(t01, v1023), vhalf));
+            const int64x2_t i23 = vcvtq_s64_f64(vaddq_f64(vmulq_f64(t23, v1023), vhalf));
+            const uint32_t c0 = lut[(int)vgetq_lane_s64(i01, 0)];
+            const uint32_t c1 = lut[(int)vgetq_lane_s64(i01, 1)];
+            const uint32_t c2 = lut[(int)vgetq_lane_s64(i23, 0)];
+            const uint32_t c3 = lut[(int)vgetq_lane_s64(i23, 1)];
+            if (opaque_lut && !has_cov) {
+                row[j + 0] = c0;
+                row[j + 1] = c1;
+                row[j + 2] = c2;
+                row[j + 3] = c3;
+            } else if (!has_op && !has_cov) {
+                gradient_store4_src_over_unscaled(row + j, c0, c1, c2, c3);
+            } else {
+                gradient_store4_src_over_scaled(row + j, c0, c1, c2, c3, opacity, cov, has_op, has_cov);
+            }
+        }
+        u = vgetq_lane_f64(vu01, 0);
+        v = vgetq_lane_f64(vv01, 0);
+#endif
+        for (; j < len; ++j) {
+            const double dot = u * fx + v * fy;
+            const double dist = u * u + v * v;
+            const double disc = dot * dot + k * dist;
+            double t = 0.0;
+            if (dist != 0.0 && disc >= 0.0) {
+                const double root = sqrt(disc);
+                t = dot >= 0.0 ? (dot + root) * inv_k : dist / (root - dot);
+            }
+            uint32_t c = lut[gradient_index(t)];
+            if (has_op) c = scale_premul_255(c, opacity);
+            if (has_cov) c = scale_premul(c, cov);
+            if (opaque_lut && !has_cov) {
+                row[j] = c;
+            } else {
+                store_src_over(row + j, c);
+            }
+            u += step_u;
+            v += step_v;
         }
     }
 }
@@ -2817,41 +3431,12 @@ static inline void blur_pass_swar(
     }
 }
 
-#if defined(__wasm__)
-#define FL_BLUR_TLS static
-#elif defined(_MSC_VER)
-#define FL_BLUR_TLS static __declspec(thread)
-#else
-#define FL_BLUR_TLS static __thread
-#endif
-
-FL_BLUR_TLS uint32_t* fl_blur_tls_a = NULL;
-FL_BLUR_TLS uint32_t* fl_blur_tls_b = NULL;
-FL_BLUR_TLS size_t fl_blur_tls_cap = 0;
-FL_BLUR_TLS uint32_t* fl_blur_tls_acc = NULL;
-FL_BLUR_TLS size_t fl_blur_tls_acc_cap = 0;
-
-static int fl_blur_ensure_tls(size_t need_px, size_t need_acc_u32) {
-    if (need_px > fl_blur_tls_cap) {
-        size_t cap = fl_blur_tls_cap ? fl_blur_tls_cap : 65536u;
-        while (cap < need_px) cap <<= 1;
-        uint32_t* na = (uint32_t*)realloc(fl_blur_tls_a, cap * sizeof(uint32_t));
-        if (!na) return 0;
-        fl_blur_tls_a = na;
-        uint32_t* nb = (uint32_t*)realloc(fl_blur_tls_b, cap * sizeof(uint32_t));
-        if (!nb) return 0;
-        fl_blur_tls_b = nb;
-        fl_blur_tls_cap = cap;
-    }
-    if (need_acc_u32 > fl_blur_tls_acc_cap) {
-        size_t cap = fl_blur_tls_acc_cap ? fl_blur_tls_acc_cap : 4096u;
-        while (cap < need_acc_u32) cap <<= 1;
-        uint32_t* nacc = (uint32_t*)realloc(fl_blur_tls_acc, cap * sizeof(uint32_t));
-        if (!nacc) return 0;
-        fl_blur_tls_acc = nacc;
-        fl_blur_tls_acc_cap = cap;
-    }
-    return 1;
+// Skip transparent blocks without reading across the logical row boundary.
+// Fixed-size reductions vectorize even when rows are not aligned.
+static inline uint32_t fl_or16(const uint32_t* row) {
+    uint32_t bits = 0;
+    for (int i = 0; i < 16; i++) bits |= row[i];
+    return bits;
 }
 
 static inline void fl_svg_box_params(double sigma, int32_t lo[3], int32_t hi[3], int32_t w[3]) {
@@ -3199,6 +3784,10 @@ FL_EXPORT int32_t fastlottie_blur_surface(
     int32_t* out_rect
 ) {
     if (!pixels || !out_rect || width <= 0 || height <= 0 || stride < width) return -1;
+    if (root_width <= 0 || root_height <= 0 ||
+        root_width > 65535 || root_height > 65535 || width > 65535 || height > 65535 ||
+        !isfinite(sigma_x) || !isfinite(sigma_y) || sigma_x < 0.0 || sigma_y < 0.0 ||
+        (size_t)stride > SIZE_MAX / sizeof(uint32_t) / (size_t)height) return -1;
     if (sigma_x == 0.0 && sigma_y == 0.0) {
         out_rect[0] = 0; out_rect[1] = 0; out_rect[2] = width; out_rect[3] = height;
         return 1;
@@ -3211,26 +3800,24 @@ FL_EXPORT int32_t fastlottie_blur_surface(
     for (int32_t y = 0; y < height; y++) {
         const uint32_t* row = pixels + (size_t)y * (size_t)stride;
         int32_t x = 0;
+        while (x <= width - 16 && !fl_or16(row + x)) x += 16;
         while (x < width && row[x] == 0) x++;
         if (x == width) continue;
         if (x < left) left = x;
         if (y < top) top = y;
         bottom = y + 1;
         int32_t end = width;
-        while (end > x && row[end - 1] == 0) end--;
+        while (end - right >= 16 && !fl_or16(row + end - 16)) end -= 16;
+        while (end > right && row[end - 1] == 0) end--;
         if (end > right) right = end;
-        if (rgb_or == 0) {
-            for (int32_t k = x; k < end; k++) {
-                rgb_or |= (row[k] & 0x00FFFFFFu);
-                if (rgb_or) break;
-            }
+        if (!rgb_or && (sigma_x >= 2.0 || sigma_y >= 2.0)) {
+            int32_t k = x;
+            while (k <= end - 16 && !(fl_or16(row + k) & 0x00ffffffu)) k += 16;
+            for (; k < end && !rgb_or; k++) rgb_or |= row[k] & 0x00ffffffu;
         }
     }
     if (right == 0) return 0;
 
-    if (!isfinite(sigma_x) || !isfinite(sigma_y) || sigma_x < 0.0 || sigma_y < 0.0) {
-        return -1;
-    }
     if (sigma_x > (double)root_width) sigma_x = (double)root_width;
     if (sigma_y > (double)root_height) sigma_y = (double)root_height;
 
@@ -3245,35 +3832,15 @@ FL_EXPORT int32_t fastlottie_blur_surface(
     int32_t ry = (int32_t)ceil(sy_r);
 
     int32_t x0 = left - rx; if (x0 < 0) x0 = 0;
-    int32_t x1 = right + rx; if (x1 > width) x1 = width;
+    int32_t x1 = rx > width - right ? width : right + rx;
     int32_t y0 = top - ry; if (y0 < 0) y0 = 0;
-    int32_t y1 = bottom + ry; if (y1 > height) y1 = height;
+    int32_t y1 = ry > height - bottom ? height : bottom + ry;
     int32_t sw = x1 - x0;
     int32_t active_h = bottom - top;
     int32_t out_h = y1 - y0;
     if (sw <= 0 || active_h <= 0 || out_h <= 0) return 0;
 
     const size_t need_px = (size_t)sw * (size_t)out_h;
-    const size_t need_acc = (size_t)sw * 4u;
-    uint32_t* buf_a = NULL;
-    uint32_t* buf_b = NULL;
-    uint32_t* acc = NULL;
-    int free_temp = 0;
-    if (need_px <= 1024u * 1024u && fl_blur_ensure_tls(need_px, need_acc)) {
-        buf_a = fl_blur_tls_a;
-        buf_b = fl_blur_tls_b;
-        acc = fl_blur_tls_acc;
-    } else {
-        buf_a = (uint32_t*)malloc(need_px * sizeof(uint32_t));
-        buf_b = (uint32_t*)malloc(need_px * sizeof(uint32_t));
-        acc = (uint32_t*)malloc(need_acc * sizeof(uint32_t));
-        free_temp = 1;
-        if (!buf_a || !buf_b || !acc) {
-            free(buf_a); free(buf_b); free(acc);
-            return -1;
-        }
-    }
-
     // W3C SVG 2 §15.17 3-pass sliding-window box blur: O(W*H) independent of
     // sigma! Used for sigma >= 2.0 on non-trivial regions (> 2500 px) where FIR
     // becomes O(W*H*sigma) bottleneck; exact FIR NEON is retained for tiny
@@ -3282,8 +3849,31 @@ FL_EXPORT int32_t fastlottie_blur_surface(
     const int use_box_x = allow_box && (sigma_x >= 2.0);
     const int use_box_y = allow_box && (sigma_y >= 2.0);
 
-    if ((use_box_x || sigma_x == 0.0) && (use_box_y || sigma_y == 0.0)) {
-        if (rgb_or == 0) {
+    const int box_only = (use_box_x || sigma_x == 0.0) && (use_box_y || sigma_y == 0.0);
+    const int alpha_only = box_only && !rgb_or;
+
+    // FIR needs only the active rows. A vertical box pass expands both
+    // planes into the halo and also needs a row of channel sums. Keep all
+    // scratch in one call-scoped allocation so retiring workers leave none.
+    const size_t plane_px = use_box_y ? need_px : (size_t)sw * active_h;
+    const size_t plane_words = alpha_only ? (plane_px + 3) / 4 : plane_px;
+    const size_t planes = (use_box_x || use_box_y) ? 2 : 1;
+    const size_t channels = alpha_only ? 1 : 4;
+    const size_t max_words = SIZE_MAX / sizeof(uint32_t);
+    if (use_box_y && (size_t)sw > max_words / channels) return -1;
+    const size_t acc_words = use_box_y ? (size_t)sw * channels : 0;
+    if (plane_words > (max_words - acc_words) / planes) return -1;
+    const size_t total_words = plane_words * planes + acc_words;
+    uint32_t stack_buf[2048];
+    uint32_t* buf_a = total_words <= 2048
+        ? stack_buf
+        : (uint32_t*)malloc(total_words * sizeof(uint32_t));
+    if (!buf_a) return -1;
+    uint32_t* buf_b = buf_a + plane_words;
+    uint32_t* acc = buf_a + plane_words * planes;
+
+    if (box_only) {
+        if (alpha_only) {
             // 1-channel alpha-only fast path (4x less memory bandwidth).
             uint8_t* a0 = (uint8_t*)buf_a;
             uint8_t* a1 = (uint8_t*)buf_b;
@@ -3350,19 +3940,21 @@ FL_EXPORT int32_t fastlottie_blur_surface(
                 }
             }
         }
-        if (free_temp) { free(buf_a); free(buf_b); free(acc); }
+        if (buf_a != stack_buf) free(buf_a);
         out_rect[0] = x0; out_rect[1] = y0; out_rect[2] = x1; out_rect[3] = y1;
         return 1;
     }
 
-    // Small-sigma exact FIR NEON path (zero malloc via TLS scratch).
-    int32_t max_r = rx > ry ? rx : ry;
+    // Small-sigma exact FIR path.
+    const int32_t fir_x = use_box_x ? 0 : rx;
+    const int32_t fir_y = use_box_y ? 0 : ry;
+    const int32_t max_r = fir_x > fir_y ? fir_x : fir_y;
     uint32_t stack_w[256];
-    uint32_t* w_q = (max_r + 1 <= 256)
+    uint32_t* w_q = (max_r < 256)
         ? stack_w
-        : (uint32_t*)malloc((size_t)(max_r + 1) * sizeof(uint32_t));
+        : (uint32_t*)malloc(((size_t)max_r + 1) * sizeof(uint32_t));
     if (!w_q) {
-        if (free_temp) { free(buf_a); free(buf_b); free(acc); }
+        if (buf_a != stack_buf) free(buf_a);
         return -1;
     }
 
@@ -3442,7 +4034,7 @@ FL_EXPORT int32_t fastlottie_blur_surface(
     }
 
     if (w_q != stack_w) free(w_q);
-    if (free_temp) { free(buf_a); free(buf_b); free(acc); }
+    if (buf_a != stack_buf) free(buf_a);
     out_rect[0] = x0;
     out_rect[1] = y0;
     out_rect[2] = x1;

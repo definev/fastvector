@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:fastvector/fastvector.dart';
+import 'package:fastvector/src/software/gradient_lut.dart';
 import 'package:test/test.dart';
 
 const _width = 41, _height = 26, _stride = 47;
@@ -222,6 +223,92 @@ void main() {
           VectorGradient.radial(center, .0001, _colors, _stops),
           VectorGradient.linear(Offset2D.zero, center, _colors, [0, .5, .5]),
         ]) {
+          expect(
+            _render(backend, g),
+            orderedEquals(_render(backend, g, reference: true)),
+          );
+        }
+      },
+    );
+
+    test(
+      'focal and symmetric radial gradients match reference across opacity, translucency, odd sizes and LUT eviction (native=$native)',
+      () {
+        final backend = SoftwareVectorBackend(preferNative: native);
+        addTearDown(backend.dispose);
+        const fadeColors = [Color32(0xff1090ff), Color32(0x00ff7010)];
+        const fadeStops = [0.0, 1.0];
+        const opaqueColors = [Color32(0xff1090ff), Color32(0xffff7010)];
+
+        for (final size in [(31, 29), (32, 30), (65, 63)]) {
+          final (w, h) = size;
+          final gradients = [
+            VectorGradient.radial(
+              Offset2D(w / 2, h / 2),
+              w / 3,
+              opaqueColors,
+              fadeStops,
+            ),
+            VectorGradient.radial(
+              Offset2D(w / 2, h / 2),
+              w / 3,
+              fadeColors,
+              fadeStops,
+            ),
+            VectorGradient.radial(
+              Offset2D(w / 2, h / 2),
+              w / 2.5,
+              opaqueColors,
+              fadeStops,
+              focal: Offset2D(w * 0.35, h * 0.42),
+            ),
+            VectorGradient.radial(
+              Offset2D(w / 2, h / 2),
+              w / 2.5,
+              fadeColors,
+              fadeStops,
+              focal: Offset2D(w * 0.65, h * 0.38),
+            ),
+          ];
+          for (final g in gradients) {
+            for (final alpha in [255, 173]) {
+              final surface = PixelBufferSurface(w, h);
+              surface.buffer.typedList.fillRange(0, w * h, 0xff223344);
+              final canvas = backend.openCanvas(surface);
+              final paint = VectorPaint()
+                ..color = Color32.fromARGB(alpha, 255, 255, 255)
+                ..shader = g;
+              canvas.drawRect(
+                Rect2D.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+                paint,
+              );
+              canvas.dispose();
+              final actual = Uint32List.fromList(surface.buffer.typedList);
+              surface.dispose();
+
+              // Compare against scalar sample() pixel-by-pixel.
+              final sampler = SoftwareGradientSampler(g);
+              final expected = Uint32List(w * h);
+              for (var y = 0; y < h; y++) {
+                for (var x = 0; x < w; x++) {
+                  var s = sampler.sample(x + 0.5, y + 0.5);
+                  if (alpha != 255) s = SwarBlender.scalePremul255(s, alpha);
+                  expected[y * w + x] = SwarBlender.blendSrcOver(s, 0xff223344);
+                }
+              }
+              expect(actual, orderedEquals(expected));
+            }
+          }
+        }
+
+        // Exercise >16 distinct gradients to verify multi-slot LUT cache eviction.
+        for (var i = 0; i < 24; i++) {
+          final g = VectorGradient.linear(
+            Offset2D.zero,
+            const Offset2D(24, 24),
+            [Color32.fromARGB(255, i * 10, 40, 200), const Color32(0xffffaa00)],
+            fadeStops,
+          );
           expect(
             _render(backend, g),
             orderedEquals(_render(backend, g, reference: true)),

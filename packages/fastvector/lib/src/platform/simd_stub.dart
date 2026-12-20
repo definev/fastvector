@@ -24,6 +24,30 @@ final class NativePixelBuffer {
   factory NativePixelBuffer.borrowed(Object address, int count) =>
       throw UnsupportedError('Borrowed pixels require dart:ffi');
   Uint32List typedList;
+  Int32x4List? _simdView;
+  Uint64List? _wordView;
+
+  Int32x4List? get simdView {
+    final cached = _simdView;
+    if (cached != null) return cached;
+    if ((typedList.offsetInBytes & 15) != 0) return null;
+    return _simdView = Int32x4List.view(
+      typedList.buffer,
+      typedList.offsetInBytes,
+      typedList.length >>> 2,
+    );
+  }
+
+  Uint64List? get wordView {
+    final cached = _wordView;
+    if (cached != null) return cached;
+    if ((typedList.offsetInBytes & 7) != 0) return null;
+    return _wordView = Uint64List.view(
+      typedList.buffer,
+      typedList.offsetInBytes,
+      typedList.length >>> 1,
+    );
+  }
 
   /// Raw native memory address of the backing off-heap buffer, or 0 if Dart heap.
   int get rawAddress => 0;
@@ -32,11 +56,16 @@ final class NativePixelBuffer {
     Uint32List.sublistView(typedList, start, start + count),
   );
   void reallocate(int newCount, int copyCount) {
+    _simdView = null;
+    _wordView = null;
     final next = Uint32List(newCount)..setRange(0, copyCount, typedList);
     typedList = next;
   }
 
-  void dispose() {}
+  void dispose() {
+    _simdView = null;
+    _wordView = null;
+  }
 }
 
 const int _zeroChunkPixels = 16384;
@@ -56,6 +85,15 @@ void simdClearPixels(NativePixelBuffer dst, int count) {
     offset = end;
   }
 }
+
+bool simdFillRect(
+  NativePixelBuffer dst,
+  int offset,
+  int stride,
+  int width,
+  int height,
+  int color,
+) => false;
 
 bool simdFillSolidSpans(
   NativePixelBuffer dst,
@@ -173,6 +211,18 @@ bool nativeImageSpans(
   int maxPixels = 16 * 1024 * 1024,
 }) => null;
 
+int nativeBlurSurfaceInto(
+  NativePixelBuffer pixels,
+  int width,
+  int height,
+  int stride,
+  double sigmaX,
+  double sigmaY,
+  int rootWidth,
+  int rootHeight,
+  Int32List outRect,
+) => -1;
+
 (int, int, int, int)? nativeBlurSurface(
   NativePixelBuffer pixels,
   int width,
@@ -223,8 +273,32 @@ bool nativeGradientSpans(
   double sx,
   double sy,
   double ex,
-  double ey,
-) => false;
+  double ey, {
+  int opaqueHint = -1,
+}) => false;
+
+bool nativeFocalGradientSpans(
+  NativePixelBuffer dst,
+  int ox,
+  int oy,
+  int stride,
+  NativeSpansBuffer spans,
+  int count,
+  NativePixelBuffer lut,
+  int opacity,
+  double ia,
+  double ib,
+  double ic,
+  double id,
+  double itx,
+  double ity,
+  double cx,
+  double cy,
+  double radius,
+  double focalX,
+  double focalY, {
+  int opaqueHint = -1,
+}) => false;
 
 abstract class NativeCoverageWorkspace {
   static NativeCoverageWorkspace? tryCreate() => null;
@@ -235,7 +309,7 @@ abstract class NativeCoverageWorkspace {
   int get copiedDraws => 0;
   Int64List? enableProfile({bool timing = false, bool stats = false}) => null;
   void disableProfile() {}
-  void trimIfOversized() {}
+  void trimIfOversized({bool aggressive = false}) {}
   void release() {}
   int raster(
     Float32List vx,
