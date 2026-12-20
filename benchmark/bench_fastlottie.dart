@@ -97,6 +97,8 @@ void main(List<String> args) {
   var warmup = 3;
   var rounds = 15;
   var loadRounds = 15;
+  var compileBytes = false;
+  var individualFrames = false;
   var verifySize = 256;
   var mode = 'ffi';
   var retainCoverage = false;
@@ -115,6 +117,10 @@ void main(List<String> args) {
       rounds = int.parse(arg.substring('--rounds='.length));
     } else if (arg.startsWith('--load-rounds=')) {
       loadRounds = int.parse(arg.substring('--load-rounds='.length));
+    } else if (arg == '--individual-frames') {
+      individualFrames = true;
+    } else if (arg == '--compile-bytes') {
+      compileBytes = true;
     } else if (arg.startsWith('--verify-size=')) {
       verifySize = int.parse(arg.substring('--verify-size='.length));
     } else if (arg.startsWith('--mode=')) {
@@ -146,21 +152,29 @@ void main(List<String> args) {
   final fixtureReports = <String, Object?>{};
 
   for (final fx in fixtures) {
-    final jsonStr = File(fx.jsonPath).readAsStringSync();
-
-    // Phase A: Load + JSON decode + RasterScene.compile (from RAM string)
+    // Read once outside the timer. --compile-bytes measures the production
+    // UTF-8 entry point, which combines parsing and compilation.
+    final file = File(fx.jsonPath);
+    final bytes = compileBytes ? file.readAsBytesSync() : null;
+    final jsonStr = compileBytes ? null : file.readAsStringSync();
     final loadUs = <double>[];
     final compileOnlyUs = <double>[];
     RasterScene? scene;
     for (var r = 0; r < loadRounds; r++) {
       final swTotal = Stopwatch()..start();
-      final doc = jsonDecode(jsonStr) as Map<String, dynamic>;
-      final swCompile = Stopwatch()..start();
-      final s = RasterScene.compile(doc, const FastLottieOptions());
-      swCompile.stop();
-      swTotal.stop();
+      final RasterScene s;
+      if (bytes != null) {
+        s = RasterScene.compileBytes(bytes, const FastLottieOptions());
+        swTotal.stop();
+      } else {
+        final doc = jsonDecode(jsonStr!) as Map<String, dynamic>;
+        final swCompile = Stopwatch()..start();
+        s = RasterScene.compile(doc, const FastLottieOptions());
+        swCompile.stop();
+        swTotal.stop();
+        compileOnlyUs.add(swCompile.elapsedMicroseconds.toDouble());
+      }
       loadUs.add(swTotal.elapsedMicroseconds.toDouble());
-      compileOnlyUs.add(swCompile.elapsedMicroseconds.toDouble());
       if (r + 1 == loadRounds) {
         scene = s;
       } else {
@@ -171,7 +185,6 @@ void main(List<String> args) {
     compileOnlyUs.sort();
     final loadMedian = loadUs[loadUs.length ~/ 2];
     final loadMean = loadUs.reduce((a, b) => a + b) / loadUs.length;
-    final compileMedian = compileOnlyUs[compileOnlyUs.length ~/ 2];
 
     final activeScene = scene!;
     final totalFrames = math.max(
@@ -251,10 +264,21 @@ void main(List<String> args) {
       // Timed rounds
       final perRoundUs = <double>[];
       final swFreq = Stopwatch().frequency;
+      final frameTicks = individualFrames
+          ? Int64List(rounds * frameValues.length)
+          : null;
+      var sample = 0;
+      final clock = Stopwatch()..start();
       for (var r = 0; r < rounds; r++) {
         final sw = Stopwatch()..start();
         for (final f in frameValues) {
-          renderSceneSoftware(activeScene, f, pixels, size, size, ws);
+          if (frameTicks == null) {
+            renderSceneSoftware(activeScene, f, pixels, size, size, ws);
+          } else {
+            final start = clock.elapsedTicks;
+            renderSceneSoftware(activeScene, f, pixels, size, size, ws);
+            frameTicks[sample++] = clock.elapsedTicks - start;
+          }
         }
         sw.stop();
         perRoundUs.add(sw.elapsedTicks * 1e6 / (swFreq * frameValues.length));
@@ -268,7 +292,20 @@ void main(List<String> args) {
       final maxUs = perRoundUs.last;
       final fpsMedian = medianUs > 0.0 ? 1e6 / medianUs : 0.0;
 
+      frameTicks?.sort();
       sizeReports['${size}x$size'] = {
+        if (frameTicks != null) ...{
+          'frame_p50_us':
+              frameTicks[(frameTicks.length - 1) ~/ 2] * 1e6 / swFreq,
+          'frame_p95_us':
+              frameTicks[((frameTicks.length - 1) * .95).round()] *
+              1e6 /
+              swFreq,
+          'frame_p99_us':
+              frameTicks[((frameTicks.length - 1) * .99).round()] *
+              1e6 /
+              swFreq,
+        },
         'median_us': double.parse(medianUs.toStringAsFixed(3)),
         'mean_us': double.parse(meanUs.toStringAsFixed(3)),
         'p95_us': double.parse(p95Us.toStringAsFixed(3)),
@@ -292,7 +329,8 @@ void main(List<String> args) {
       'sample_frames': fx.frames.length,
       'load_median_us': double.parse(loadMedian.toStringAsFixed(3)),
       'load_mean_us': double.parse(loadMean.toStringAsFixed(3)),
-      'compile_only_median_us': double.parse(compileMedian.toStringAsFixed(3)),
+      if (compileOnlyUs.isNotEmpty)
+        'compile_only_median_us': compileOnlyUs[compileOnlyUs.length ~/ 2],
       'sizes': sizeReports,
     };
   }
@@ -308,7 +346,9 @@ void main(List<String> args) {
       'threads': 1,
       'warmup': warmup,
       'rounds': rounds,
+      if (individualFrames) 'individual_frames': true,
       'load_rounds': loadRounds,
+      if (compileBytes) 'compile_bytes': true,
     },
     'fixtures': fixtureReports,
     'peak_rss_bytes': ProcessInfo.maxRss,
