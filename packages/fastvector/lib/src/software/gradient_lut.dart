@@ -4,14 +4,11 @@ import 'dart:typed_data';
 import '../core/paint.dart';
 import 'swar_blender.dart';
 
-final _gradientLuts = Expando<Uint32List>();
+final _gradientSamplers = Expando<SoftwareGradientSampler>();
 
 /// Samples a gradient's immutable stops into premultiplied BGRA8888.
 Uint32List buildGradientLut(VectorGradient gradient) =>
-    Uint32List.fromList(_gradientLut(gradient));
-
-Uint32List _gradientLut(VectorGradient gradient) =>
-    _gradientLuts[gradient] ??= _buildGradientLut(gradient);
+    Uint32List.fromList(SoftwareGradientSampler(gradient).lut);
 
 Uint32List _buildGradientLut(VectorGradient gradient) {
   final stops = gradient.stops;
@@ -52,8 +49,11 @@ int _interpolate(VectorGradient gradient, int left, double t) {
 
 /// Samples in the gradient's local coordinates.
 final class SoftwareGradientSampler {
-  SoftwareGradientSampler(this.gradient)
-    : _lut = _gradientLut(gradient),
+  factory SoftwareGradientSampler(VectorGradient gradient) =>
+      _gradientSamplers[gradient] ??= SoftwareGradientSampler._(gradient);
+
+  SoftwareGradientSampler._(this.gradient)
+    : _lut = _buildGradientLut(gradient),
       _dx = (gradient.end?.dx ?? gradient.start.dx) - gradient.start.dx,
       _dy = (gradient.end?.dy ?? gradient.start.dy) - gradient.start.dy;
 
@@ -94,7 +94,9 @@ final class SoftwareGradientSampler {
     return false;
   }
 
-  bool get supportsSpans {
+  late final bool supportsSpans = _computeSupportsSpans();
+
+  bool _computeSupportsSpans() {
     if (gradient.tileMode != TileMode2D.clamp ||
         gradient.focal != null ||
         gradient.focalRadius > 0.0) {
@@ -111,6 +113,39 @@ final class SoftwareGradientSampler {
     return radius >= .001 &&
         (radius * radius).isFinite &&
         ((x + radius) - x - radius).abs() <= radius * 1e-12;
+  }
+
+  /// Whether this focal radial gradient can run on the fast focal span kernel
+  /// (clamp tile mode, zero focalRadius, smooth stops, focal point strictly
+  /// inside the circle).
+  late final bool supportsFocalSpans = _computeSupportsFocalSpans();
+
+  bool _computeSupportsFocalSpans() {
+    if (gradient.tileMode != TileMode2D.clamp ||
+        gradient.focal == null ||
+        gradient.focalRadius > 0.0 ||
+        _needsExactStops) {
+      return false;
+    }
+    final radius = gradient.radius;
+    if (radius == null || !(radius >= .001) || !(radius * radius).isFinite) {
+      return false;
+    }
+    final focus = gradient.focal!;
+    final fx = (focus.dx - gradient.start.dx) / radius;
+    final fy = (focus.dy - gradient.start.dy) / radius;
+    return 1.0 - fx * fx - fy * fy > 1e-12;
+  }
+
+  /// Whether every stop color in [gradient] has alpha 255.
+  late final bool isOpaque = _computeIsOpaque();
+
+  bool _computeIsOpaque() {
+    final colors = gradient.colors;
+    for (var i = 0; i < colors.length; i++) {
+      if ((colors[i].argb >>> 24) != 255) return false;
+    }
+    return true;
   }
 
   final double _dx, _dy;

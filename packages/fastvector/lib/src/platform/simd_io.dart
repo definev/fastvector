@@ -320,6 +320,58 @@ external int _blurSurface(
 
 final _blurOutRect = calloc<ffi.Int32>(4);
 
+/// Runs native blur into [outRect] (`[x0, y0, x1, y1]`).
+/// Returns `1` if non-empty, `0` if transparent, or `-1` if unavailable.
+int nativeBlurSurfaceInto(
+  NativePixelBuffer pixels,
+  int width,
+  int height,
+  int stride,
+  double sigmaX,
+  double sigmaY,
+  int rootWidth,
+  int rootHeight,
+  Int32List outRect,
+) {
+  if (!isSimdSupported ||
+      pixels.ptr == null ||
+      width <= 0 ||
+      height <= 0 ||
+      stride < width ||
+      stride > 0x7fffffff ||
+      height > 65535 ||
+      width > 65535 ||
+      rootWidth <= 0 ||
+      rootHeight <= 0 ||
+      rootWidth > 65535 ||
+      rootHeight > 65535 ||
+      !sigmaX.isFinite ||
+      !sigmaY.isFinite ||
+      sigmaX < 0.0 ||
+      sigmaY < 0.0 ||
+      (height - 1) * stride + width > pixels.typedList.length) {
+    return -1;
+  }
+  final status = _blurSurface(
+    pixels.ptr!,
+    width,
+    height,
+    stride,
+    sigmaX,
+    sigmaY,
+    rootWidth,
+    rootHeight,
+    _blurOutRect,
+  );
+  if (status > 0) {
+    outRect[0] = _blurOutRect[0];
+    outRect[1] = _blurOutRect[1];
+    outRect[2] = _blurOutRect[2];
+    outRect[3] = _blurOutRect[3];
+  }
+  return status;
+}
+
 /// Returns the non-empty blurred pixel bounds, `(0, 0, 0, 0)` if all pixels
 /// were transparent, or `null` if native blur is unavailable.
 (int, int, int, int)? nativeBlurSurface(
@@ -337,6 +389,13 @@ final _blurOutRect = calloc<ffi.Int32>(4);
       width <= 0 ||
       height <= 0 ||
       stride < width ||
+      stride > 0x7fffffff ||
+      height > 65535 ||
+      width > 65535 ||
+      rootWidth <= 0 ||
+      rootHeight <= 0 ||
+      rootWidth > 65535 ||
+      rootHeight > 65535 ||
       !sigmaX.isFinite ||
       !sigmaY.isFinite ||
       sigmaX < 0.0 ||
@@ -362,6 +421,116 @@ final _blurOutRect = calloc<ffi.Int32>(4);
 
 bool get isNativeGradientSupported => isSimdSupported;
 
+@ffi.Native<
+  ffi.Void Function(
+    ffi.Pointer<ffi.Uint32>,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Pointer<ffi.Int32>,
+    ffi.Int32,
+    ffi.Pointer<ffi.Uint32>,
+    ffi.Uint32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Pointer<ffi.Uint64>,
+    ffi.Int32,
+  )
+>(
+  assetId: 'package:fastvector/fastvector_simd.dart',
+  symbol: 'fastlottie_gradient_spans_tile_v2',
+  isLeaf: true,
+)
+external void _gradientSpansTile(
+  ffi.Pointer<ffi.Uint32> dst,
+  int dstLen,
+  int ox,
+  int oy,
+  int stride,
+  ffi.Pointer<ffi.Int32> spans,
+  int count,
+  ffi.Pointer<ffi.Uint32> lut,
+  int opacity,
+  int radial,
+  int opaqueHint,
+  double ia,
+  double ib,
+  double ic,
+  double id,
+  double itx,
+  double ity,
+  double sx,
+  double sy,
+  double ex,
+  double ey,
+  ffi.Pointer<ffi.Uint64> dirtyBits,
+  int dirtyWords,
+);
+
+@ffi.Native<
+  ffi.Void Function(
+    ffi.Pointer<ffi.Uint32>,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Pointer<ffi.Int32>,
+    ffi.Int32,
+    ffi.Pointer<ffi.Uint32>,
+    ffi.Uint32,
+    ffi.Int32,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+    ffi.Double,
+  )
+>(
+  assetId: 'package:fastvector/fastvector_simd.dart',
+  symbol: 'fastlottie_focal_gradient_spans',
+  isLeaf: true,
+)
+external void _focalGradientSpans(
+  ffi.Pointer<ffi.Uint32> dst,
+  int dstLen,
+  int ox,
+  int oy,
+  int stride,
+  ffi.Pointer<ffi.Int32> spans,
+  int count,
+  ffi.Pointer<ffi.Uint32> lut,
+  int opacity,
+  int opaqueHint,
+  double ia,
+  double ib,
+  double ic,
+  double id,
+  double itx,
+  double ity,
+  double cx,
+  double cy,
+  double radius,
+  double focalX,
+  double focalY,
+);
+
 bool nativeGradientSpans(
   NativePixelBuffer dst,
   int ox,
@@ -382,8 +551,9 @@ bool nativeGradientSpans(
   double sx,
   double sy,
   double ex,
-  double ey,
-) {
+  double ey, {
+  int opaqueHint = -1,
+}) {
   if (!isSimdSupported ||
       dst.ptr == null ||
       spans.ptr == null ||
@@ -396,7 +566,96 @@ bool nativeGradientSpans(
   }
   if (count == 0 || opacity <= 0) return true;
   final clampedOpacity = opacity > 255 ? 255 : opacity;
-  _gradientSpans(
+  if (mode == 0 && opaqueHint >= 0) {
+    _gradientSpansTile(
+      dst.ptr!,
+      dst.typedList.length,
+      ox,
+      oy,
+      stride,
+      spans.ptr!,
+      count,
+      lut.ptr!,
+      clampedOpacity,
+      radial ? 1 : 0,
+      opaqueHint,
+      ia,
+      ib,
+      ic,
+      id,
+      itx,
+      ity,
+      sx,
+      sy,
+      ex,
+      ey,
+      ffi.nullptr,
+      0,
+    );
+  } else {
+    _gradientSpans(
+      dst.ptr!,
+      dst.typedList.length,
+      ox,
+      oy,
+      stride,
+      spans.ptr!,
+      count,
+      lut.ptr!,
+      clampedOpacity,
+      mode,
+      radial ? 1 : 0,
+      ia,
+      ib,
+      ic,
+      id,
+      itx,
+      ity,
+      sx,
+      sy,
+      ex,
+      ey,
+    );
+  }
+  if (fastlottieTelemetryEnabled) _kernelCalls++;
+  return true;
+}
+
+bool nativeFocalGradientSpans(
+  NativePixelBuffer dst,
+  int ox,
+  int oy,
+  int stride,
+  NativeSpansBuffer spans,
+  int count,
+  NativePixelBuffer lut,
+  int opacity,
+  double ia,
+  double ib,
+  double ic,
+  double id,
+  double itx,
+  double ity,
+  double cx,
+  double cy,
+  double radius,
+  double focalX,
+  double focalY, {
+  int opaqueHint = -1,
+}) {
+  if (!isSimdSupported ||
+      dst.ptr == null ||
+      spans.ptr == null ||
+      lut.ptr == null ||
+      stride <= 0 ||
+      count < 0 ||
+      count * 2 > spans.typedList.length ||
+      lut.typedList.length < 1024) {
+    return false;
+  }
+  if (count == 0 || opacity <= 0) return true;
+  final clampedOpacity = opacity > 255 ? 255 : opacity;
+  _focalGradientSpans(
     dst.ptr!,
     dst.typedList.length,
     ox,
@@ -406,18 +665,18 @@ bool nativeGradientSpans(
     count,
     lut.ptr!,
     clampedOpacity,
-    mode,
-    radial ? 1 : 0,
+    opaqueHint,
     ia,
     ib,
     ic,
     id,
     itx,
     ity,
-    sx,
-    sy,
-    ex,
-    ey,
+    cx,
+    cy,
+    radius,
+    focalX,
+    focalY,
   );
   if (fastlottieTelemetryEnabled) _kernelCalls++;
   return true;
@@ -852,7 +1111,35 @@ final class NativePixelBuffer {
   final bool _owned;
   ffi.Pointer<ffi.Uint32>? ptr;
   late Uint32List typedList;
+  Int32x4List? _simdView;
+  Uint64List? _wordView;
   bool _disposed = false;
+
+  /// Cached 16-byte aligned SIMD view for SWAR software fills, or null.
+  Int32x4List? get simdView {
+    if (_disposed) return null;
+    final cached = _simdView;
+    if (cached != null) return cached;
+    if ((typedList.offsetInBytes & 15) != 0) return null;
+    return _simdView = Int32x4List.view(
+      typedList.buffer,
+      typedList.offsetInBytes,
+      typedList.length >>> 2,
+    );
+  }
+
+  /// Cached 8-byte aligned 64-bit word view for SWAR software fills, or null.
+  Uint64List? get wordView {
+    if (_disposed) return null;
+    final cached = _wordView;
+    if (cached != null) return cached;
+    if ((typedList.offsetInBytes & 7) != 0) return null;
+    return _wordView = Uint64List.view(
+      typedList.buffer,
+      typedList.offsetInBytes,
+      typedList.length >>> 1,
+    );
+  }
 
   /// Raw native memory address of the backing off-heap buffer, or 0 if Dart heap.
   int get rawAddress => _disposed ? 0 : (ptr?.address ?? 0);
@@ -869,6 +1156,8 @@ final class NativePixelBuffer {
   void reallocate(int newCount, int copyCount) {
     if (_disposed) throw StateError('NativePixelBuffer has been disposed');
     if (!_owned) throw StateError('Cannot resize a borrowed pixel buffer');
+    _simdView = null;
+    _wordView = null;
     if (ptr != null) {
       final nextPtr = calloc<ffi.Uint32>(newCount);
       try {
@@ -891,6 +1180,8 @@ final class NativePixelBuffer {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _simdView = null;
+    _wordView = null;
     if (_owned && ptr != null) {
       calloc.free(ptr!);
       ptr = null;
@@ -911,6 +1202,53 @@ void simdClearPixels(NativePixelBuffer dst, int count) {
     return;
   }
   dst.typedList.fillRange(0, count, 0);
+}
+
+@ffi.Native<
+  ffi.Void Function(
+    ffi.Pointer<ffi.Uint32>,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Uint32,
+  )
+>(
+  assetId: 'package:fastvector/fastvector_simd.dart',
+  symbol: 'fastvector_fill_rect',
+  isLeaf: true,
+)
+external void _fillRect(
+  ffi.Pointer<ffi.Uint32> dst,
+  int stride,
+  int width,
+  int height,
+  int color,
+);
+
+bool simdFillRect(
+  NativePixelBuffer dst,
+  int offset,
+  int stride,
+  int width,
+  int height,
+  int color,
+) {
+  final ptr = dst.ptr;
+  if (ptr == null ||
+      offset < 0 ||
+      width <= 0 ||
+      height <= 0 ||
+      stride < width ||
+      stride > 0x7fffffff ||
+      height > 0x7fffffff ||
+      offset > dst.typedList.length ||
+      (height - 1) * stride + width > dst.typedList.length - offset ||
+      stride * height > 0x7fffffff) {
+    return false;
+  }
+  _fillRect(ptr + offset, stride, width, height, color);
+  if (fastlottieTelemetryEnabled) _kernelCalls++;
+  return true;
 }
 
 bool simdFillSolidSpans(
@@ -1596,30 +1934,29 @@ final class NativeCoverageWorkspace {
           if (cells > _borrowedCells) _borrowedCells = cells;
           if (words > _borrowedWords) _borrowedWords = words;
         }
-        int run() => _denseBorrowed(
-          _state,
-          vx.address,
-          vy.address,
-          s.address,
-          e.address,
-          nv,
-          nc,
-          x0,
-          y0,
-          x1,
-          y1,
-          odd ? 1 : 0,
-          out.ptr!,
-          out.typedList.length ~/ 2,
-          _bounds,
-        );
-        var n = run();
-        if (fastlottieTelemetryEnabled) _kernelCalls++;
-        while (n == -1) {
+        int n;
+        while (true) {
+          n = _denseBorrowed(
+            _state,
+            vx.address,
+            vy.address,
+            s.address,
+            e.address,
+            nv,
+            nc,
+            x0,
+            y0,
+            x1,
+            y1,
+            odd ? 1 : 0,
+            out.ptr!,
+            out.typedList.length ~/ 2,
+            _bounds,
+          );
+          if (fastlottieTelemetryEnabled) _kernelCalls++;
+          if (n != -1) break;
           final len = out.typedList.length;
           out.reallocate(len < 32 ? 32 : len * 2, 0);
-          n = run();
-          if (fastlottieTelemetryEnabled) _kernelCalls++;
         }
         if (n >= 0) {
           if (fastlottieTelemetryEnabled) borrowedDraws++;
@@ -1628,29 +1965,28 @@ final class NativeCoverageWorkspace {
       }
     }
     if (!_uploadCopied(vx, vy, s, e, nv, nc)) return -2;
-    int run() => _denseRaster(
-      _state,
-      _x,
-      _y,
-      _s,
-      _e,
-      nc,
-      x0,
-      y0,
-      x1,
-      y1,
-      odd ? 1 : 0,
-      out.ptr!,
-      out.typedList.length ~/ 2,
-      _bounds,
-    );
-    var n = run();
-    if (fastlottieTelemetryEnabled) _kernelCalls++;
-    while (n == -1) {
+    int n;
+    while (true) {
+      n = _denseRaster(
+        _state,
+        _x,
+        _y,
+        _s,
+        _e,
+        nc,
+        x0,
+        y0,
+        x1,
+        y1,
+        odd ? 1 : 0,
+        out.ptr!,
+        out.typedList.length ~/ 2,
+        _bounds,
+      );
+      if (fastlottieTelemetryEnabled) _kernelCalls++;
+      if (n != -1) break;
       final len = out.typedList.length;
       out.reallocate(len < 32 ? 32 : len * 2, 0);
-      n = run();
-      if (fastlottieTelemetryEnabled) _kernelCalls++;
     }
     return n;
   }
@@ -1717,13 +2053,50 @@ final class NativeCoverageWorkspace {
         x1 - x0 <= 384 &&
         y1 - y0 <= 384 &&
         nv * (x1 - x0 + y1 - y0 + 4) + cells <= 196608) {
-      int run() => _denseSolidBorrowed(
+      int n;
+      while (true) {
+        n = _denseSolidBorrowed(
+          _state,
+          vx.address,
+          vy.address,
+          s.address,
+          e.address,
+          nv,
+          nc,
+          x0,
+          y0,
+          x1,
+          y1,
+          odd ? 1 : 0,
+          out?.ptr ?? ffi.nullptr,
+          out == null ? 0 : out.typedList.length ~/ 2,
+          _bounds,
+          target,
+          dstLen,
+          originX,
+          originY,
+          stride,
+          color,
+        );
+        if (fastlottieTelemetryEnabled) _kernelCalls++;
+        if (out == null || n != -1) break;
+        final len = out.typedList.length;
+        out.reallocate(len < 32 ? 32 : len * 2, 0);
+      }
+      if (n >= 0) {
+        if (fastlottieTelemetryEnabled) borrowedDraws++;
+        return n;
+      }
+    }
+    if (!_uploadCopied(vx, vy, s, e, nv, nc)) return -2;
+    int n;
+    while (true) {
+      n = _denseSolid(
         _state,
-        vx.address,
-        vy.address,
-        s.address,
-        e.address,
-        nv,
+        _x,
+        _y,
+        _s,
+        _e,
         nc,
         x0,
         y0,
@@ -1740,49 +2113,10 @@ final class NativeCoverageWorkspace {
         stride,
         color,
       );
-      var n = run();
       if (fastlottieTelemetryEnabled) _kernelCalls++;
-      while (out != null && n == -1) {
-        final len = out.typedList.length;
-        out.reallocate(len < 32 ? 32 : len * 2, 0);
-        n = run();
-        if (fastlottieTelemetryEnabled) _kernelCalls++;
-      }
-      if (n >= 0) {
-        if (fastlottieTelemetryEnabled) borrowedDraws++;
-        return n;
-      }
-    }
-    if (!_uploadCopied(vx, vy, s, e, nv, nc)) return -2;
-    int runFallback() => _denseSolid(
-      _state,
-      _x,
-      _y,
-      _s,
-      _e,
-      nc,
-      x0,
-      y0,
-      x1,
-      y1,
-      odd ? 1 : 0,
-      out?.ptr ?? ffi.nullptr,
-      out == null ? 0 : out.typedList.length ~/ 2,
-      _bounds,
-      target,
-      dstLen,
-      originX,
-      originY,
-      stride,
-      color,
-    );
-    var n = runFallback();
-    if (fastlottieTelemetryEnabled) _kernelCalls++;
-    while (out != null && n == -1) {
+      if (out == null || n != -1) break;
       final len = out.typedList.length;
       out.reallocate(len < 32 ? 32 : len * 2, 0);
-      n = runFallback();
-      if (fastlottieTelemetryEnabled) _kernelCalls++;
     }
     return n;
   }
@@ -2136,14 +2470,16 @@ final class NativeCoverageWorkspace {
     return res;
   }
 
-  void trimIfOversized() {
-    const softCells = 256 * 256;
-    if (_peakCells > softCells) {
+  void trimIfOversized({bool aggressive = false}) {
+    // Tile replay can grow the shared plane entirely inside the C kernel.
+    // During an explicit purge the Dart high-water mark may still be zero.
+    final softCells = aggressive ? 0 : 256 * 256;
+    if (aggressive || _peakCells > softCells) {
       _denseTrim(_state, softCells);
       _peakCells = 0;
       _borrowedCells = _borrowedWords = 0;
     }
-    const softPoints = 8192;
+    final softPoints = aggressive ? 0 : 8192;
     if (_points > softPoints) {
       malloc.free(_x);
       malloc.free(_y);
@@ -2151,7 +2487,7 @@ final class NativeCoverageWorkspace {
       _x = ffi.nullptr;
       _y = ffi.nullptr;
     }
-    const softContours = 512;
+    final softContours = aggressive ? 0 : 512;
     if (_contours > softContours) {
       malloc.free(_s);
       malloc.free(_e);

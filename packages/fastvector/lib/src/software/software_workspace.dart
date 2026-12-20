@@ -72,7 +72,7 @@ final class SoftwareVectorWorkspace {
   void trimScratch({bool aggressive = false}) {
     final native = _coverage;
     if (native != null && (aggressive || native.hasOversizedScratch)) {
-      native.trimIfOversized();
+      native.trimIfOversized(aggressive: aggressive);
     }
     _tiles?.trimIfOversized(aggressive: aggressive);
     if (aggressive) {

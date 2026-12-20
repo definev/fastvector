@@ -33,10 +33,10 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
   PolylineSink? _pathSink;
   PolylineSink get _sink => _pathSink ??= PolylineSink();
   PolyPath? _transformed;
-  final _stroke = PolyPath();
-  late final _strokeScratch = StrokeScratch(workspace.nativeStroke);
-  NativePixelBuffer? _nativeLut;
-  VectorGradient? _lastGradient;
+  PolyPath? _stroke;
+  StrokeScratch? _strokeScratch;
+  static const _maxNativeLuts = 16;
+  final _nativeLuts = Map<VectorGradient, NativePixelBuffer>.identity();
   // Bounded LRU cache of pinned off-heap buffers for CPU-resident PixelVectorImages.
   static const _maxNativeImagePixels = 4 * 1024 * 1024; // 16 MiB
   final _nativeImages = <int, NativePixelBuffer>{};
@@ -257,7 +257,7 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
           0.5 *
           (math.sqrt((a + d) * (a + d) + (b - c) * (b - c)) +
               math.sqrt((a - d) * (a - d) + (b + c) * (b + c)));
-      _stroke.clear();
+      final stroke = (_stroke ??= PolyPath())..clear();
       expandStroke(
         path,
         paint.strokeWidth * .5,
@@ -265,10 +265,10 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
         paint.strokeJoin.index + 1,
         paint.strokeMiterLimit,
         .25 / math.max(1.0, scale),
-        _stroke,
-        _strokeScratch,
+        stroke,
+        _strokeScratch ??= StrokeScratch(workspace.nativeStroke),
       );
-      outline = _stroke;
+      outline = stroke;
       fillRule = FillRule2D.nonZero;
     }
     final fill = _fillOutline(outline, fillRule, cache: cacheFill);
@@ -289,12 +289,17 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
       if (_oversized(outline)) _transformed = null;
     }
 
-    // Fast clip culling & interior-opaque-rect promotion for non-rect clips
-    // (e.g. rounded-rect map frames wrapping thousands of interior shapes!).
+    // Restrict dense coverage storage to the intersection of the clip
+    // and the device outline. Keep large sparse draws on the sparse path.
     var effectiveClip = clip;
-    if (effectiveClip != null && !effectiveClip.isOpaqueRect) {
-      final vc = outline.vertexCount;
-      if (vc == 0) return;
+    final opaqueClip = clip != null && clip.isOpaqueRect;
+    var rx0 = opaqueClip ? clip.minX : 0, ry0 = opaqueClip ? clip.minY : 0;
+    var rx1 = opaqueClip ? clip.maxX : surface.width;
+    var ry1 = opaqueClip ? clip.maxY : surface.height;
+    final dense = !fill.needsWinding && (rx1 - rx0) * (ry1 - ry0) <= 262144;
+    final vc = outline.vertexCount;
+    if (vc == 0) return;
+    if (dense || (clip != null && !opaqueClip)) {
       final vx = outline.vx, vy = outline.vy;
       var minX = vx[0], maxX = minX;
       var minY = vy[0], maxY = minY;
@@ -305,18 +310,30 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
         if (y < minY) minY = y;
         if (y > maxY) maxY = y;
       }
-      if (maxX <= effectiveClip.minX ||
-          minX >= effectiveClip.maxX ||
-          maxY <= effectiveClip.minY ||
-          minY >= effectiveClip.maxY) {
-        return; // Completely outside clip bounds!
+      // A closed contour contributes only within its device-space hull.
+      // Clamp before rounding, including Float32 overflow in transforms.
+      if (minX.isFinite && maxX.isFinite && minY.isFinite && maxY.isFinite) {
+        if (maxX <= (clip?.minX ?? rx0) ||
+            minX >= (clip?.maxX ?? rx1) ||
+            maxY <= (clip?.minY ?? ry0) ||
+            minY >= (clip?.maxY ?? ry1)) {
+          return;
+        }
+        if (dense) {
+          if (minX > rx0) rx0 = minX.floor();
+          if (minY > ry0) ry0 = minY.floor();
+          if (maxX < rx1) rx1 = maxX.ceil();
+          if (maxY < ry1) ry1 = maxY.ceil();
+        }
       }
-      if (effectiveClip.hasInnerOpaqueRect &&
-          minX >= effectiveClip.inX0 &&
-          maxX <= effectiveClip.inX1 &&
-          minY >= effectiveClip.inY0 &&
-          maxY <= effectiveClip.inY1) {
-        effectiveClip = null; // Completely inside 100%-covered clip interior!
+      if (clip != null &&
+          !opaqueClip &&
+          clip.hasInnerOpaqueRect &&
+          minX >= clip.inX0 &&
+          maxX <= clip.inX1 &&
+          minY >= clip.inY0 &&
+          maxY <= clip.inY1) {
+        effectiveClip = null;
       }
     }
 
@@ -339,10 +356,6 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
     final rectClip = effectiveClip != null && effectiveClip.isOpaqueRect
         ? effectiveClip
         : null;
-    final rx0 = rectClip?.minX ?? 0;
-    final ry0 = rectClip?.minY ?? 0;
-    final rx1 = rectClip?.maxX ?? surface.width;
-    final ry1 = rectClip?.maxY ?? surface.height;
     if (rx0 >= rx1 || ry0 >= ry1) return;
 
     if (!fill.needsWinding &&
@@ -401,6 +414,8 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
         spans,
         color,
         workspace.preferNative ? pixels : null,
+        pixels.simdView,
+        pixels.wordView,
       );
       return;
     }
@@ -421,7 +436,7 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
         filter == null &&
         mode == BlendMode2D.srcOver &&
         antialias &&
-        gradientSampler.supportsSpans) {
+        (gradientSampler.supportsSpans || gradientSampler.supportsFocalSpans)) {
       _fillGradient(surface, spans, gradientSampler, inverse!, opacity);
       return;
     }
@@ -551,6 +566,21 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
     );
   }
 
+  NativePixelBuffer _obtainNativeLut(VectorGradient g, Uint32List lutData) {
+    final hit = _nativeLuts[g];
+    if (hit != null) return hit;
+    final NativePixelBuffer buf;
+    if (_nativeLuts.length >= _maxNativeLuts) {
+      final oldest = _nativeLuts.keys.first;
+      buf = _nativeLuts.remove(oldest)!;
+    } else {
+      buf = NativePixelBuffer(1024);
+    }
+    buf.typedList.setAll(0, lutData);
+    _nativeLuts[g] = buf;
+    return buf;
+  }
+
   void _fillGradient(
     PixelBufferSurface target,
     RleSpans spans,
@@ -561,20 +591,66 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
     if (opacity == 0 || spans.spanCount == 0) return;
     final g = sampler.gradient;
     final start = g.start;
+    final dst = target.buffer;
+    final stride = target.rowStride;
+    final focus = g.focal;
+    if (focus != null) {
+      final radius = g.radius!;
+      if (workspace.preferNative && isNativeGradientSupported) {
+        final lut = _obtainNativeLut(g, sampler.lut);
+        if (nativeFocalGradientSpans(
+          dst,
+          0,
+          0,
+          stride,
+          spans.buffer,
+          spans.spanCount,
+          lut,
+          opacity,
+          m.a,
+          m.b,
+          m.c,
+          m.d,
+          m.tx,
+          m.ty,
+          start.dx,
+          start.dy,
+          radius,
+          focus.dx,
+          focus.dy,
+          opaqueHint: sampler.isOpaque ? 1 : 0,
+        )) {
+          return;
+        }
+      }
+      SwarBlender.fillFocalGradientSpans(
+        dst.typedList,
+        0,
+        0,
+        stride,
+        spans,
+        sampler.lut,
+        opacity,
+        m.a,
+        m.b,
+        m.c,
+        m.d,
+        m.tx,
+        m.ty,
+        start.dx,
+        start.dy,
+        radius,
+        focus.dx,
+        focus.dy,
+      );
+      return;
+    }
     // Span kernels encode a centered radial gradient as two endpoints.
     final ex = g.end?.dx ?? start.dx + g.radius!;
     final ey = g.end?.dy ?? start.dy;
     final radial = g.radius != null;
-    final dst = target.buffer;
-    final stride = target.rowStride;
     if (workspace.preferNative && isNativeGradientSupported) {
-      // Keep a single upload buffer per backend. A Wasm allocation may grow
-      // memory, so fetch typed views only after allocating it.
-      final lut = _nativeLut ??= NativePixelBuffer(1024);
-      if (!identical(g, _lastGradient)) {
-        lut.typedList.setAll(0, sampler.lut);
-        _lastGradient = g;
-      }
+      final lut = _obtainNativeLut(g, sampler.lut);
       if (nativeGradientSpans(
         dst,
         0,
@@ -596,32 +672,56 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
         start.dy,
         ex,
         ey,
+        opaqueHint: sampler.isOpaque ? 1 : 0,
       )) {
         return;
       }
     }
-    final fill = radial
-        ? SwarBlender.fillRadialGradientSpans
-        : SwarBlender.fillLinearGradientSpans;
-    fill(
-      dst.typedList,
-      0,
-      0,
-      stride,
-      spans,
-      sampler.lut,
-      opacity,
-      m.a,
-      m.b,
-      m.c,
-      m.d,
-      m.tx,
-      m.ty,
-      start.dx,
-      start.dy,
-      ex,
-      ey,
-    );
+    if (radial) {
+      SwarBlender.fillRadialGradientSpans(
+        dst.typedList,
+        0,
+        0,
+        stride,
+        spans,
+        sampler.lut,
+        opacity,
+        m.a,
+        m.b,
+        m.c,
+        m.d,
+        m.tx,
+        m.ty,
+        start.dx,
+        start.dy,
+        ex,
+        ey,
+        dst4: dst.simdView,
+        dst64: dst.wordView,
+      );
+    } else {
+      SwarBlender.fillLinearGradientSpans(
+        dst.typedList,
+        0,
+        0,
+        stride,
+        spans,
+        sampler.lut,
+        opacity,
+        m.a,
+        m.b,
+        m.c,
+        m.d,
+        m.tx,
+        m.ty,
+        start.dx,
+        start.dy,
+        ex,
+        ey,
+        dst4: dst.simdView,
+        dst64: dst.wordView,
+      );
+    }
   }
 
   RleSpans _thresholdGeometry() {
@@ -652,15 +752,19 @@ final class SoftwareVectorBackend implements VectorBackend<PixelBufferSurface> {
     _layerBufPool.clear();
     _pooledPixels = 0;
     _blurScratch = null;
-    _nativeLut?.dispose();
-    _nativeLut = null;
-    _lastGradient = null;
+    for (final buf in _nativeLuts.values) {
+      buf.dispose();
+    }
+    _nativeLuts.clear();
     for (final buf in _nativeImages.values) {
       buf.dispose();
     }
     _nativeImages.clear();
     _nativeImagePixels = 0;
     _pathSink = null;
+    _booleanScratch = null;
+    _stroke = null;
+    _strokeScratch = null;
     _transformed = null;
     workspace.dispose();
     _spans.dispose();
@@ -687,11 +791,13 @@ final class SoftwareVectorCanvas
   void _releaseLayer(PixelBufferSurface surface) =>
       _backend._releaseLayer(surface);
 
-  Uint32List _scratch(int count) => _backend._acquireBlurScratch(count);
-
   final SoftwareVectorBackend _backend;
   PixelBufferSurface _target;
   final _stack = <_SavedCanvas>[];
+  int _stackDepth = 0;
+  final Int32List _regionOut = Int32List(4);
+  final Float64List _blurWeights = Float64List(64);
+  late final Uint32List Function(int) _scratchFn = _backend._acquireBlurScratch;
   _SoftwareClip? _clip;
   Affine2D _transform = Affine2D.identity;
   bool _disposed = false;
@@ -702,10 +808,21 @@ final class SoftwareVectorCanvas
   @override
   VectorPathFactory get paths => const DartVectorPathFactory();
 
+  _SavedCanvas _pushFrame() {
+    final depth = _stackDepth++;
+    if (depth < _stack.length) return _stack[depth];
+    final frame = _SavedCanvas();
+    _stack.add(frame);
+    return frame;
+  }
+
   @override
   void save() {
     _checkAlive();
-    _stack.add(_SavedCanvas(_transform, _clip));
+    final frame = _pushFrame();
+    frame.transform = _transform;
+    frame.clip = _clip;
+    frame.hasLayer = false;
   }
 
   void _checkAlive() {
@@ -714,8 +831,15 @@ final class SoftwareVectorCanvas
   }
 
   @override
-  void saveLayer(Rect2D? bounds, VectorPaint paint) =>
-      _saveLayer(bounds, paint);
+  void saveLayer(Rect2D? bounds, VectorPaint paint) => _saveLayer(
+    bounds,
+    paint.blendMode,
+    paint.color.argb >>> 24,
+    paint.colorFilter,
+    false,
+    0.0,
+    0.0,
+  );
 
   @override
   void saveBlurLayer(
@@ -731,15 +855,23 @@ final class SoftwareVectorCanvas
     final cy = _transform.c * sigmaY, dy = _transform.d * sigmaY;
     final deviceSigmaX = math.sqrt(ax * ax + cy * cy);
     final deviceSigmaY = math.sqrt(bx * bx + dy * dy);
-    final paint = VectorPaint();
-    if (colorFilter != null) paint.colorFilter = colorFilter;
-    _saveLayer(bounds, paint, (deviceSigmaX, deviceSigmaY));
+    _saveLayer(
+      bounds,
+      BlendMode2D.srcOver,
+      255,
+      colorFilter,
+      true,
+      deviceSigmaX,
+      deviceSigmaY,
+    );
   }
 
   /// Maps a local-space [bounds] rectangle to clamped device pixel bounds
   /// `(left, top, right, bottom)` relative to the current canvas target.
-  (int, int, int, int) mapBoundsToDevice(Rect2D bounds) =>
-      _layerRegion(bounds, null);
+  (int, int, int, int) mapBoundsToDevice(Rect2D bounds) {
+    _layerRegionInto(bounds, false, 0.0, 0.0, _regionOut);
+    return (_regionOut[0], _regionOut[1], _regionOut[2], _regionOut[3]);
+  }
 
   /// Current local-to-device transform on this software canvas.
   Affine2D get currentTransform => _transform;
@@ -810,7 +942,15 @@ final class SoftwareVectorCanvas
     _checkAlive();
     _compositeLayer(
       source,
-      _SoftwareLayer(_target, left, top, paint ?? VectorPaint(), null, false),
+      left,
+      top,
+      paint?.blendMode ?? BlendMode2D.srcOver,
+      paint == null ? 255 : (paint.color.argb >>> 24),
+      paint?.colorFilter,
+      false,
+      0.0,
+      0.0,
+      false,
     );
   }
 
@@ -825,7 +965,7 @@ final class SoftwareVectorCanvas
     deviceSigmaY,
     _rootWidth,
     _rootHeight,
-    _scratch,
+    _scratchFn,
     preferNative: _backend.workspace.preferNative,
   );
 
@@ -857,17 +997,15 @@ final class SoftwareVectorCanvas
     try {
       _compositeLayer(
         src,
-        _SoftwareLayer(
-          dst,
-          dstX - srcX,
-          dstY - srcY,
-          VectorPaint()
-            ..blendMode = mode
-            ..color = Color32.fromARGB(clampedOpacity, 0, 0, 0)
-            ..colorFilter = colorFilter,
-          null,
-          false,
-        ),
+        dstX - srcX,
+        dstY - srcY,
+        mode,
+        clampedOpacity,
+        colorFilter,
+        false,
+        0.0,
+        0.0,
+        false,
       );
     } finally {
       _target = savedTarget;
@@ -875,30 +1013,53 @@ final class SoftwareVectorCanvas
     }
   }
 
-  void _saveLayer(Rect2D? bounds, VectorPaint paint, [(double, double)? blur]) {
+  void _saveLayer(
+    Rect2D? bounds,
+    BlendMode2D blendMode,
+    int opacity,
+    VectorColorFilter? colorFilter,
+    bool hasBlur,
+    double blurX,
+    double blurY,
+  ) {
     _checkAlive();
-    var (left, top, right, bottom) = _layerRegion(bounds, blur);
+    _layerRegionInto(bounds, hasBlur, blurX, blurY, _regionOut);
+    var left = _regionOut[0];
+    var top = _regionOut[1];
+    final right = _regionOut[2];
+    final bottom = _regionOut[3];
     // An inherited clip applies once on restore. It may exclude pixels
     // needed by a blur nested inside an otherwise ordinary layer.
     final empty = left >= right || top >= bottom || (_clip?.isEmpty ?? false);
     if (empty) {
-      left = top = right = bottom = 0;
+      left = top = 0;
     }
-    final layer = _SoftwareLayer(_target, left, top, paint.copy(), blur, empty);
     // Avoid zero-length native allocations on empty clips.
     final buffer = _acquireLayer(
       empty ? 1 : right - left,
       empty ? 1 : bottom - top,
     );
-    _stack.add(_SavedCanvas(_transform, _clip, layer));
+    final frame = _pushFrame();
+    frame.transform = _transform;
+    frame.clip = _clip;
+    frame.hasLayer = true;
+    frame.layerParent = _target;
+    frame.layerLeft = left;
+    frame.layerTop = top;
+    frame.layerBlendMode = blendMode;
+    frame.layerOpacity = opacity;
+    frame.layerColorFilter = colorFilter;
+    frame.hasBlur = hasBlur;
+    frame.blurSigmaX = blurX;
+    frame.blurSigmaY = blurY;
+    frame.layerEmpty = empty;
     _target = buffer;
     // Keep subsequent geometry, gradients and local clips in layer pixels.
     if (left != 0 || top != 0) {
       _originX += left;
       _originY += top;
-      _transform = _transform.translateAfter(
-        Offset2D(-left.toDouble(), -top.toDouble()),
-      );
+      final m = _transform;
+      _transform = Affine2D(m.a, m.b, m.c, m.d, m.tx - left, m.ty - top);
     }
     // Apply the inherited coverage once, when the isolated layer is restored.
     _clip = null;
@@ -906,19 +1067,43 @@ final class SoftwareVectorCanvas
 
   @override
   void restore() {
-    if (_stack.isEmpty) return;
-    final state = _stack.removeLast();
-    if (!identical(_clip, state.clip)) _clip?.release();
-    _clip = state.clip;
+    if (_stackDepth == 0) return;
+    final state = _stack[--_stackDepth];
+    final savedClip = state.clip;
+    if (!identical(_clip, savedClip)) _clip?.release();
+    _clip = savedClip;
     _transform = state.transform;
-    final layer = state.layer;
-    if (layer == null) return;
+    state.clip = null;
+    if (!state.hasLayer) return;
     final source = _target;
-    _target = layer.parent;
-    _originX -= layer.left;
-    _originY -= layer.top;
+    final left = state.layerLeft;
+    final top = state.layerTop;
+    final blendMode = state.layerBlendMode;
+    final opacity = state.layerOpacity;
+    final colorFilter = state.layerColorFilter;
+    final hasBlur = state.hasBlur;
+    final blurX = state.blurSigmaX;
+    final blurY = state.blurSigmaY;
+    final empty = state.layerEmpty;
+    _target = state.layerParent!;
+    state.hasLayer = false;
+    state.layerParent = null;
+    state.layerColorFilter = null;
+    _originX -= left;
+    _originY -= top;
     try {
-      _compositeLayer(source, layer);
+      _compositeLayer(
+        source,
+        left,
+        top,
+        blendMode,
+        opacity,
+        colorFilter,
+        hasBlur,
+        blurX,
+        blurY,
+        empty,
+      );
     } finally {
       _releaseLayer(source);
     }
@@ -942,9 +1127,9 @@ final class SoftwareVectorCanvas
     if (rect.isEmpty) {
       final parent = _clip;
       if (parent != null &&
-          (_stack.isEmpty ||
-              !identical(parent, _stack.last.clip) ||
-              _stack.last.layer != null)) {
+          (_stackDepth == 0 ||
+              !identical(parent, _stack[_stackDepth - 1].clip) ||
+              _stack[_stackDepth - 1].hasLayer)) {
         parent.release();
       }
       _clip = _SoftwareClip.rect(0, 0, 0, 0);
@@ -993,9 +1178,9 @@ final class SoftwareVectorCanvas
               ny1 == parent.maxY) {
             return;
           }
-          if (_stack.isEmpty ||
-              !identical(parent, _stack.last.clip) ||
-              _stack.last.layer != null) {
+          if (_stackDepth == 0 ||
+              !identical(parent, _stack[_stackDepth - 1].clip) ||
+              _stack[_stackDepth - 1].hasLayer) {
             parent.release();
           }
           _clip = _SoftwareClip.rect(nx0, ny0, nx1, ny1);
@@ -1050,17 +1235,17 @@ final class SoftwareVectorCanvas
       final intersection = RleSpans(initialSpans: 0);
       RleSpans.intersect(parent.spans!, spans, intersection);
       spans.dispose();
-      if (_stack.isEmpty ||
-          !identical(parent, _stack.last.clip) ||
-          _stack.last.layer != null) {
+      if (_stackDepth == 0 ||
+          !identical(parent, _stack[_stackDepth - 1].clip) ||
+          _stack[_stackDepth - 1].hasLayer) {
         parent.release();
       }
       _clip = _SoftwareClip.fromSpans(intersection);
     } else {
       if (parent != null &&
-          (_stack.isEmpty ||
-              !identical(parent, _stack.last.clip) ||
-              _stack.last.layer != null)) {
+          (_stackDepth == 0 ||
+              !identical(parent, _stack[_stackDepth - 1].clip) ||
+              _stack[_stackDepth - 1].hasLayer)) {
         parent.release();
       }
       _clip = _SoftwareClip.fromSpans(spans);
@@ -1082,7 +1267,7 @@ final class SoftwareVectorCanvas
     final savedClip = _clip;
     final savedOriginX = _originX;
     final savedOriginY = _originY;
-    final savedStackLen = _stack.length;
+    final savedStackLen = _stackDepth;
     try {
       _target = surface;
       _transform = Affine2D.identity;
@@ -1090,19 +1275,22 @@ final class SoftwareVectorCanvas
       _originX = 0;
       _originY = 0;
       draw(this);
-      while (_stack.length > savedStackLen) {
+      while (_stackDepth > savedStackLen) {
         restore();
       }
       return PixelVectorImage.fromSurface(surface);
     } finally {
-      while (_stack.length > savedStackLen) {
-        final state = _stack.removeLast();
+      while (_stackDepth > savedStackLen) {
+        final state = _stack[--_stackDepth];
         if (!identical(_clip, state.clip)) _clip?.release();
         _clip = state.clip;
-        final layer = state.layer;
-        if (layer != null) {
+        state.clip = null;
+        if (state.hasLayer) {
           final source = _target;
-          _target = layer.parent;
+          _target = state.layerParent!;
+          state.hasLayer = false;
+          state.layerParent = null;
+          state.layerColorFilter = null;
           _releaseLayer(source);
         }
       }
@@ -1379,6 +1567,15 @@ final class SoftwareVectorCanvas
     if (rect.isEmpty) return;
     _checkAlive();
     final fill = paint.style != VectorStyle.stroke;
+    final clip = _clip;
+    if (clip != null && clip.isEmpty) return;
+    if (fill &&
+        (clip == null || clip.isOpaqueRect) &&
+        paint.colorFilter == null &&
+        paint.blendMode == BlendMode2D.srcOver &&
+        _fillAlignedRect(rect, paint, clip)) {
+      return;
+    }
     final outline = _backend._sink.rectangle(
       rect,
       fill ? _transform : Affine2D.identity,
@@ -1393,6 +1590,78 @@ final class SoftwareVectorCanvas
       pathInDeviceSpace: fill,
     );
   }
+
+  // A pixel-aligned fill has no fractional edge coverage. Round only
+  // after confirming exact device integers and preserve path semantics
+  // for coordinates beyond the scan converter's fixed-point range.
+  bool _fillAlignedRect(Rect2D rect, VectorPaint paint, _SoftwareClip? clip) {
+    final shader = paint.shader;
+    if (shader != null && shader is! VectorGradient) return false;
+    // RLE packs each coordinate into 16 bits. Keep the generic path for
+    // larger surfaces and gradients with no exact span representation.
+    if (shader != null && (_target.width > 65535 || _target.height > 65535)) {
+      return false;
+    }
+    final m = _transform;
+    if (m.b != 0 || m.c != 0) return false;
+    final x0 = m.a * rect.left + m.tx, x1 = m.a * rect.right + m.tx;
+    final y0 = m.d * rect.top + m.ty, y1 = m.d * rect.bottom + m.ty;
+    if (!_exactPixel(x0) ||
+        !_exactPixel(x1) ||
+        !_exactPixel(y0) ||
+        !_exactPixel(y1)) {
+      return false;
+    }
+    final left = math.max(clip?.minX ?? 0, math.min(x0, x1).toInt());
+    final top = math.max(clip?.minY ?? 0, math.min(y0, y1).toInt());
+    final right = math.min(
+      clip?.maxX ?? _target.width,
+      math.max(x0, x1).toInt(),
+    );
+    final bottom = math.min(
+      clip?.maxY ?? _target.height,
+      math.max(y0, y1).toInt(),
+    );
+    if (left >= right || top >= bottom) return true;
+    if (shader is VectorGradient) {
+      final inverse =
+          (shader.transform == null ? m : m * shader.transform!).inverse;
+      if (inverse == null) return true;
+      final sampler = SoftwareGradientSampler(shader);
+      if (!sampler.supportsSpans && !sampler.supportsFocalSpans) return false;
+      final opacity = paint.color.argb >>> 24;
+      if (opacity == 0) return true;
+      final spans = _backend._spans..clear();
+      for (var y = top; y < bottom; y++) {
+        spans.addSpan(y, left, right - left, 256);
+      }
+      _backend._fillGradient(_target, spans, sampler, inverse, opacity);
+      return true;
+    }
+    final src = premultiplyColor(paint.color);
+    if (src == 0) return true;
+    final pixels = _target.buffer;
+    final stride = _target.rowStride;
+    final offset = top * stride + left;
+    final w = right - left, h = bottom - top;
+    if (!_backend.workspace.preferNative ||
+        !simdFillRect(pixels, offset, stride, w, h, src)) {
+      SwarBlender.fillSolidRect(
+        pixels.typedList,
+        offset,
+        stride,
+        w,
+        h,
+        src,
+        dst4: pixels.simdView,
+        dst64: pixels.wordView,
+      );
+    }
+    return true;
+  }
+
+  static bool _exactPixel(double v) =>
+      v.abs() <= 1048576 && v == v.truncateToDouble();
 
   @override
   void drawRoundedRect(
@@ -1629,89 +1898,134 @@ final class SoftwareVectorCanvas
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    while (_stack.isNotEmpty) {
-      final state = _stack.removeLast();
+    while (_stackDepth > 0) {
+      final state = _stack[--_stackDepth];
       if (!identical(_clip, state.clip)) _clip?.release();
       _clip = state.clip;
-      if (state.layer case final layer?) {
+      state.clip = null;
+      if (state.hasLayer) {
         _backend._releaseLayer(_target);
-        _target = layer.parent;
+        _target = state.layerParent!;
+        state.hasLayer = false;
+        state.layerParent = null;
+        state.layerColorFilter = null;
       }
     }
+    _stack.clear();
     _clip?.release();
     _clip = null;
   }
 
-  (int, int, int, int) _layerRegion(Rect2D? bounds, (double, double)? blur) {
+  void _layerRegionInto(
+    Rect2D? bounds,
+    bool hasBlur,
+    double blurX,
+    double blurY,
+    Int32List out,
+  ) {
     final width = _target.width, height = _target.height;
-    if (blur == null && bounds == null) return (0, 0, width, height);
-    final rx = blur == null ? 0 : blurRadius(blur.$1, _rootWidth);
-    final ry = blur == null ? 0 : blurRadius(blur.$2, _rootHeight);
+    if (!hasBlur && bounds == null) {
+      out[0] = 0;
+      out[1] = 0;
+      out[2] = width;
+      out[3] = height;
+      return;
+    }
+    final rx = !hasBlur ? 0 : blurRadius(blurX, _rootWidth);
+    final ry = !hasBlur ? 0 : blurRadius(blurY, _rootHeight);
     // A nested blur may read outside its cropped parent. Allow one kernel
     // radius on each side, but never sample beyond the original surface.
     final x0 = -math.min(rx, _originX), y0 = -math.min(ry, _originY);
     final x1 = math.min(width + rx, _rootWidth - _originX);
     final y1 = math.min(height + ry, _rootHeight - _originY);
-    if (bounds == null) return (x0, y0, x1, y1);
-    if (bounds.isEmpty) return (0, 0, 0, 0);
+    if (bounds == null) {
+      out[0] = x0;
+      out[1] = y0;
+      out[2] = x1;
+      out[3] = y1;
+      return;
+    }
+    if (bounds.isEmpty) {
+      out[0] = 0;
+      out[1] = 0;
+      out[2] = 0;
+      out[3] = 0;
+      return;
+    }
     final m = _transform;
-    final a = m.transformPoint(Offset2D(bounds.left, bounds.top));
-    final b = m.transformPoint(Offset2D(bounds.right, bounds.top));
-    final c = m.transformPoint(Offset2D(bounds.left, bounds.bottom));
-    final d = m.transformPoint(Offset2D(bounds.right, bounds.bottom));
-    final left = math.min(math.min(a.dx, b.dx), math.min(c.dx, d.dx));
-    final top = math.min(math.min(a.dy, b.dy), math.min(c.dy, d.dy));
-    final right = math.max(math.max(a.dx, b.dx), math.max(c.dx, d.dx));
-    final bottom = math.max(math.max(a.dy, b.dy), math.max(c.dy, d.dy));
+    final ma = m.a, mb = m.b, mc = m.c, md = m.d, mtx = m.tx, mty = m.ty;
+    final bl = bounds.left,
+        bt = bounds.top,
+        br = bounds.right,
+        bb = bounds.bottom;
+    final ax = ma * bl + mc * bt + mtx, ay = mb * bl + md * bt + mty;
+    final bx = ma * br + mc * bt + mtx, by = mb * br + md * bt + mty;
+    final cx = ma * bl + mc * bb + mtx, cy = mb * bl + md * bb + mty;
+    final dx = ma * br + mc * bb + mtx, dy = mb * br + md * bb + mty;
+    final left = math.min(math.min(ax, bx), math.min(cx, dx));
+    final top = math.min(math.min(ay, by), math.min(cy, dy));
+    final right = math.max(math.max(ax, bx), math.max(cx, dx));
+    final bottom = math.max(math.max(ay, by), math.max(cy, dy));
     if (!(left < x1 &&
         top < y1 &&
         right > x0 &&
         bottom > y0 &&
         left < right &&
         top < bottom)) {
-      return (0, 0, 0, 0);
+      out[0] = 0;
+      out[1] = 0;
+      out[2] = 0;
+      out[3] = 0;
+      return;
     }
     // Reserve the blur output halo around the transformed input bounds.
-    return (
-      (left - rx).clamp(x0, x1).floor(),
-      (top - ry).clamp(y0, y1).floor(),
-      (right + rx).clamp(x0, x1).ceil(),
-      (bottom + ry).clamp(y0, y1).ceil(),
-    );
+    out[0] = (left - rx).clamp(x0, x1).floor();
+    out[1] = (top - ry).clamp(y0, y1).floor();
+    out[2] = (right + rx).clamp(x0, x1).ceil();
+    out[3] = (bottom + ry).clamp(y0, y1).ceil();
   }
 
-  void _compositeLayer(PixelBufferSurface source, _SoftwareLayer layer) {
-    if (layer.empty) return;
-    var x0 = math.max(0, layer.left);
-    var y0 = math.max(0, layer.top);
-    var x1 = math.min(_target.width, layer.left + source.width);
-    var y1 = math.min(_target.height, layer.top + source.height);
-    if (layer.blur case (final x, final y)) {
-      final area = blurSurface(
+  void _compositeLayer(
+    PixelBufferSurface source,
+    int layerLeft,
+    int layerTop,
+    BlendMode2D mode,
+    int opacity,
+    VectorColorFilter? filter,
+    bool hasBlur,
+    double blurX,
+    double blurY,
+    bool empty,
+  ) {
+    if (empty) return;
+    var x0 = math.max(0, layerLeft);
+    var y0 = math.max(0, layerTop);
+    var x1 = math.min(_target.width, layerLeft + source.width);
+    var y1 = math.min(_target.height, layerTop + source.height);
+    if (hasBlur) {
+      if (!blurSurfaceInto(
         source,
-        x,
-        y,
+        blurX,
+        blurY,
         _rootWidth,
         _rootHeight,
-        _scratch,
+        _scratchFn,
+        _regionOut,
         preferNative: _backend.workspace.preferNative,
-      );
-      if (area == null) return;
-      x0 = math.max(0, layer.left + area.$1);
-      y0 = math.max(0, layer.top + area.$2);
-      x1 = math.min(_target.width, layer.left + area.$3);
-      y1 = math.min(_target.height, layer.top + area.$4);
+        weightScratch: _blurWeights,
+      )) {
+        return;
+      }
+      x0 = math.max(0, layerLeft + _regionOut[0]);
+      y0 = math.max(0, layerTop + _regionOut[1]);
+      x1 = math.min(_target.width, layerLeft + _regionOut[2]);
+      y1 = math.min(_target.height, layerTop + _regionOut[3]);
     }
     if (x0 >= x1 || y0 >= y1) return;
     final src = source.buffer.typedList;
     final dst = _target.buffer.typedList;
-    final mode = layer.paint.blendMode;
-    final filter = layer.paint.colorFilter;
-    final opacity = layer.paint.color.argb >>> 24;
     final srcStride = source.rowStride;
     final dstStride = _target.rowStride;
-    final layerLeft = layer.left;
-    final layerTop = layer.top;
     final clipObj = _clip;
     // If the active clip is an opaque integer rect (e.g. viewport clip or
     // filterRegion clipRect), clamping (x0, y0, x1, y1) is mathematically
@@ -2270,24 +2584,15 @@ final class _SoftwareClip {
 }
 
 final class _SavedCanvas {
-  _SavedCanvas(this.transform, this.clip, [this.layer]);
-  final Affine2D transform;
-  final _SoftwareClip? clip;
-  final _SoftwareLayer? layer;
-}
-
-final class _SoftwareLayer {
-  _SoftwareLayer(
-    this.parent,
-    this.left,
-    this.top,
-    this.paint,
-    this.blur,
-    this.empty,
-  );
-  final PixelBufferSurface parent;
-  final int left, top;
-  final VectorPaint paint;
-  final (double, double)? blur;
-  final bool empty;
+  Affine2D transform = Affine2D.identity;
+  _SoftwareClip? clip;
+  bool hasLayer = false;
+  PixelBufferSurface? layerParent;
+  int layerLeft = 0, layerTop = 0;
+  BlendMode2D layerBlendMode = BlendMode2D.srcOver;
+  int layerOpacity = 255;
+  VectorColorFilter? layerColorFilter;
+  bool hasBlur = false;
+  double blurSigmaX = 0.0, blurSigmaY = 0.0;
+  bool layerEmpty = false;
 }

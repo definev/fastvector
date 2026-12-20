@@ -44,6 +44,41 @@ int _impulse(int d, double sigma, int value, int limit) {
 }
 
 void main() {
+  test('alpha blur matches RGBA across halos, padding and scalar tails', () {
+    final backend = SoftwareVectorBackend(preferNative: false);
+    final alpha = PixelBufferSurface(_w, _h, rowStride: _stride);
+    final rgba = PixelBufferSurface(_w, _h, rowStride: _stride);
+    final canvas = backend.openCanvas(alpha);
+    addTearDown(backend.dispose);
+    addTearDown(alpha.dispose);
+    addTearDown(rgba.dispose);
+    addTearDown(canvas.dispose);
+    final mask = alpha.buffer.typedList, color = rgba.buffer.typedList;
+    for (final (sx, sy) in [
+      (1.2, 1.2),
+      (1.1, 1.3),
+      (0.0, 2.0),
+      (2.0, 0.0),
+      (16.0, 3.0),
+    ]) {
+      for (var y = 0; y < _h; y++) {
+        for (var x = 0; x < _stride; x++) {
+          final i = y * _stride + x;
+          final a = x < 3 || x > 37 || y < 5 || y > 23 ? 0 : i % 256;
+          mask[i] = x < _w ? a << 24 : _guard;
+          color[i] = x < _w ? a * 0x01010101 : _guard;
+        }
+      }
+      expect(
+        canvas.blurScratchSurface(alpha, sx, sy),
+        canvas.blurScratchSurface(rgba, sx, sy),
+      );
+      for (var i = 0; i < mask.length; i++) {
+        expect(mask[i], i % _stride < _w ? color[i] & 0xff000000 : _guard);
+      }
+    }
+  });
+
   for (final native in [false, true]) {
     group('native=$native', () {
       test(
