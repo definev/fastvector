@@ -188,7 +188,7 @@ bool _scanQuotesSwarUnchecked(
   return false;
 }
 
-bool _scanBytesForStringExpression(Uint8List b) {
+bool scanBytesForStringExpression(Uint8List b) {
   final n = b.length;
   final limit = n - 4;
   if (limit <= 0) return false;
@@ -222,8 +222,19 @@ bool _scanBytesForStringExpression(Uint8List b) {
 Map<String, dynamic> parseLottieJsonBytes(
   Uint8List bytes, {
   bool skipUnusedNames = false,
+}) => parseScannedLottieJsonBytes(
+  bytes,
+  skipUnusedNames: skipUnusedNames,
+  mayExpr: scanBytesForStringExpression(bytes),
+);
+
+/// Internal entry for the streaming fallback. The hint must come from
+/// [scanBytesForStringExpression] on the same, unchanged input.
+Map<String, dynamic> parseScannedLottieJsonBytes(
+  Uint8List bytes, {
+  required bool skipUnusedNames,
+  required bool mayExpr,
 }) {
-  final mayExpr = _scanBytesForStringExpression(bytes);
   final parser = _LottieUtf8JsonParser(
     bytes,
     skipNames: skipUnusedNames && !mayExpr,
