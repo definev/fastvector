@@ -1,6 +1,12 @@
 ## 2.1.1
 
-### Changes
+### Performance
+- Optimized the UTF-8 streaming compiler and `O(1)` track sampling (#112).
+- Optimized scene graph layout, DOM compiler, visibility intervals, scene forking, and the software renderer (#111).
+
+### Bug Fixes & Dependencies
+- Preserved input paths when a `MergePaths` modifier is hidden (#90).
+- Validated and expanded 3-digit / malformed solid-layer hex colors (#91).
 - Updated `fastvector` dependency to `^0.2.0` and adapted scene gradient dispatch to `sealed class VectorShader`.
 
 ## 2.1.0

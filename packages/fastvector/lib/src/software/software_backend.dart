@@ -888,7 +888,7 @@ final class SoftwareVectorCanvas
       _backend._acquireLayer(width, height);
 
   /// Returns a scratch surface acquired via [acquireScratchSurface] or
-  /// [captureLocalRegion] back to the backend pool.
+  /// [captureDeviceRegion] back to the backend pool.
   void releaseScratchSurface(PixelBufferSurface surface) =>
       _backend._releaseLayer(surface);
 

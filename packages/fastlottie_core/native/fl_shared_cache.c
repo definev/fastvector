@@ -24,7 +24,6 @@
 #define FL_EXPORT __declspec(dllexport)
 typedef CRITICAL_SECTION fl_mutex_t;
 static inline void fl_mutex_init(fl_mutex_t *m) { InitializeCriticalSection(m); }
-static inline void fl_mutex_destroy(fl_mutex_t *m) { DeleteCriticalSection(m); }
 static inline void fl_mutex_lock(fl_mutex_t *m) { EnterCriticalSection(m); }
 static inline void fl_mutex_unlock(fl_mutex_t *m) { LeaveCriticalSection(m); }
 #else
@@ -32,7 +31,6 @@ static inline void fl_mutex_unlock(fl_mutex_t *m) { LeaveCriticalSection(m); }
 #define FL_EXPORT __attribute__((visibility("default")))
 typedef pthread_mutex_t fl_mutex_t;
 static inline void fl_mutex_init(fl_mutex_t *m) { pthread_mutex_init(m, NULL); }
-static inline void fl_mutex_destroy(fl_mutex_t *m) { pthread_mutex_destroy(m); }
 static inline void fl_mutex_lock(fl_mutex_t *m) { pthread_mutex_lock(m); }
 static inline void fl_mutex_unlock(fl_mutex_t *m) { pthread_mutex_unlock(m); }
 #endif

@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'fastlottie'
-  s.version          = '2.1.0'
+  s.version          = '2.1.1'
   s.summary          = 'Zero-copy CVPixelBuffer/IOSurface FlutterTexture bridge for FastLottie on iOS.'
   s.description      = <<-DESC
     Provides a synchronous C FFI backed FlutterTexture bridge using a 3-slot

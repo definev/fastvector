@@ -307,4 +307,4 @@ The square changes its corner radius. The wheel rotates as one layer with 12 fix
 
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE).
+Licensed under the [Apache License 2.0](https://github.com/definev/fastvector/blob/main/LICENSE).

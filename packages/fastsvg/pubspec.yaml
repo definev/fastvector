@@ -3,6 +3,12 @@ description: High-performance SVG widgets and Flutter renderer powered by fastsv
 version: 0.1.0
 repository: https://github.com/definev/fastvector/tree/main/packages/fastsvg
 issue_tracker: https://github.com/definev/fastvector/issues
+topics:
+  - svg
+  - vector-graphics
+  - flutter
+  - rendering
+  - graphics
 
 resolution: workspace
 

@@ -9,5 +9,5 @@
 
 ### Highlights
 - Initial release of `fastsvg`, powered by `fastsvg_core` and `fastvector_flutter`.
-- Delivers smooth 90–120 FPS on-screen pan/zoom rendering on macOS and Android with zero per-frame Impeller path tessellation in `raster` mode, while maintaining CPU ↔ Flutter parity across gradients, masks, filters, `<image>`, and `<pattern>`.
+- Delivers smooth 90–120 FPS on-screen pan/zoom rendering on macOS and Android with zero per-frame Impeller path tessellation in `raster` mode, synchronized worker scene caches (#99), and accurate hit-testing for resolved images without explicit dimensions (#98), while maintaining CPU ↔ Flutter parity across gradients, masks, filters, `<image>`, and `<pattern>`.
 - Automatic accessibility label extraction from root `<title>` and `<desc>` elements, overridable via `semanticsLabel` and `excludeFromSemantics`.
