@@ -1,3 +1,18 @@
+## 2.1.1 (Workspace Release: `fastvector 0.2.0`, `fastvector_flutter 0.2.0`, `fastlottie_core 2.1.1`, `fastlottie 2.1.1`, `fastsvg_core 0.1.0`, `fastsvg 0.1.0`)
+
+### New Packages
+- **`fastsvg_core` (`0.1.0`) & `fastsvg` (`0.1.0`):** Pure-Dart SVG parser, Secure Static Mode sandbox, immutable scene compiler, Filter DAG, runtime styling (`FastSvgController`, CSS `var(--token)` tokens, SF-Symbols-inspired palettes, `#id`/`.class` overrides), vector hit-testing (`onTapNode`), and Flutter widgets with off-UI SIMD raster and direct vector modes (#84–#88, #96–#99, #107).
+
+### FastVector (`0.2.0`) & FastVector Flutter (`0.2.0`)
+- Changed `VectorPaint.shader` to `sealed class VectorShader?` (`VectorGradient` and `VectorImageShader`), added `VectorImage`, `PixelVectorImage`, `FlutterVectorImage`, `FlutterVectorImageCache`, packed SoA `DartVectorPath`, BT.709 SVG luminance matte, and full Porter-Duff blend modes (#83).
+- Accelerated solid-rectangle fills, Gaussian blur, pooled scratch layers, NEON/SWAR gradients, polygon booleans, path buffer growth, `RleSpans.intersect`, and native coverage/tile buffers (#109, #110).
+- Hardened contour range validation, software draw clipping, and failed image decode / offscreen recording cleanup (#94, #95), and refreshed the bundled `fastlottie_simd.wasm` asset.
+
+### FastLottie (`2.1.1`) & FastLottie Core (`2.1.1`)
+- Optimized UTF-8 streaming compilation, `O(1)` track sampling, scene graph layout, DOM compiler, visibility intervals, scene forking, and the software renderer (#111, #112).
+- Fixed hidden `MergePaths` path preservation, solid-layer hex color validation/expansion, separate hardware surface job recovery, and deferred eviction repaints with evicted raster request redispatch (#90–#93).
+- Refreshed interactive gallery showcase, benchmarks, and the bundled `fastlottie_worker.js` Web Worker asset (#100–#108).
+
 ## 2.1.0
 
 ### New APIs

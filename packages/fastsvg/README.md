@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="example/README.md"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/bento-wide.png" alt="FastSVG for Flutter — tap a petal, switch between day and night, and restyle icons" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/README.md"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/bento-wide.png" alt="FastSVG for Flutter — tap a petal, switch between day and night, and restyle icons" /></a>
 </p>
 
 <h1 align="center">FastSVG</h1>
@@ -10,10 +10,10 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
-  <a href="example/README.md">Interactive gallery</a> ·
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/README.md">Interactive gallery</a> ·
   <a href="#measured-performance">Benchmarks</a> ·
   <a href="#svg-effects-and-images">SVG effects</a> ·
-  <a href="doc/migrating-from-flutter-svg.md">Migrate from <code>flutter_svg</code></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/doc/migrating-from-flutter-svg.md">Migrate from <code>flutter_svg</code></a>
 </p>
 
 ## Why FastSVG?
@@ -100,7 +100,7 @@ class _SunsetState extends State<Sunset> {
 }
 ```
 
-`setTokens` sends one notification. The renderer repaints directly, so the parent widget can stay out of the update loop. See the [animated landscape](example/lib/demos/landscape.dart) for a version driven by a Flutter animation.
+`setTokens` sends one notification. The renderer repaints directly, so the parent widget can stay out of the update loop. See the [animated landscape](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/landscape.dart) for a version driven by a Flutter animation.
 
 ## Load once, reuse anywhere
 
@@ -192,7 +192,7 @@ import 'package:fastvector/fastvector.dart';
 ### CSS variables
 
 <p align="center">
-  <a href="example/lib/demos/landscape.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/tokens.gif" alt="Four CSS token sets recolor the same mountain lake at dawn, noon, sunset and night." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/landscape.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/tokens.gif" alt="Four CSS token sets recolor the same mountain lake at dawn, noon, sunset and night." width="486" /></a>
 </p>
 
 Give a paint a fallback in the SVG. You can also use variables in gradient stops and filter flood colors.
@@ -217,7 +217,7 @@ controller.removeToken('sky'); // Restore the fallback.
 ### Theme color, tint and stroke weight
 
 <p align="center">
-  <a href="example/lib/demos/icons.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/stroke.gif" alt="Compare a selective currentColor change, a whole-icon tint and a change in stroke weight." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/icons.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/stroke.gif" alt="Compare a selective currentColor change, a whole-icon tint and a change in stroke weight." width="486" /></a>
 </p>
 
 Use `currentColor` for selected paints. Without an explicit color, FastSVG reads the nearest `IconTheme`. Use `tint` to recolor the composited result, including fixed colors.
@@ -240,7 +240,7 @@ FastSvg.string(icon, strokeWidthScale: 1.5);                // Both strokes.
 ### Icon palettes
 
 <p align="center">
-  <a href="example/lib/data/symbols.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/palette.gif" alt="The same layered icons in monochrome, hierarchical and three-color palettes." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/data/symbols.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/palette.gif" alt="The same layered icons in monochrome, hierarchical and three-color palettes." width="486" /></a>
 </p>
 
 Mark layers with `data-role="primary"`, `"secondary"` or `"tertiary"`, or use the corresponding class names. Without a role, FastSVG uses paint order. The first shape is primary, the second secondary and the rest tertiary.
@@ -259,7 +259,7 @@ Row(children: [
 ]);
 ```
 
-Monochrome gives every shape the same color. Hierarchical varies the opacity by role. The explicit palette assigns independent colors, with an optional `tertiary` for a third layer. [Browse all 24 layered icons](example/lib/data/symbols.dart).
+Monochrome gives every shape the same color. Hierarchical varies the opacity by role. The explicit palette assigns independent colors, with an optional `tertiary` for a third layer. [Browse all 24 layered icons](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/data/symbols.dart).
 
 To connect a color picker or slider to an icon, attach a controller and update it from the control's callback.
 
@@ -274,10 +274,10 @@ To connect a color picker or slider to an icon, attach a controller and update i
 ### Change one element or a whole class
 
 <p align="center">
-  <a href="example/lib/demos/experiments.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/overrides.gif" alt="An ID colors just petal-2 on the left. A class colors every petal on the right." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/experiments.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/overrides.gif" alt="An ID colors just petal-2 on the left. A class colors every petal on the right." width="486" /></a>
 </p>
 
-Pass names without `#` or `.`. Try either line on the [gallery flower](example/lib/data/prints.dart). An ID override takes precedence over class paint values.
+Pass names without `#` or `.`. Try either line on the [gallery flower](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/data/prints.dart). An ID override takes precedence over class paint values.
 
 ```dart
 const paint = FastSvgNodeOverride(fill: Color32(0xFFFF542F));
@@ -312,7 +312,7 @@ controller.removeClassOverride('hill');
 ### Animate a layer
 
 <p align="center">
-  <a href="example/lib/demos/landscape.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/motion.gif" alt="A slider moves the sun behind the mountains as the sky darkens and the stars appear." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/landscape.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/motion.gif" alt="A slider moves the sun behind the mountains as the sky darkens and the stars appear." width="486" /></a>
 </p>
 
 Call this function from a slider or an `AnimationController` listener with a value from 0 to 1. The sun moves in SVG units, so the motion scales with the illustration.
@@ -334,12 +334,12 @@ void setSunset(double t) {
 ## Tap individual shapes
 
 <p align="center">
-  <a href="example/lib/demos/experiments.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/hit-test.gif" alt="Tapping each petal reveals its SVG ID and changes only that petal’s fill." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/experiments.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/hit-test.gif" alt="Tapping each petal reveals its SVG ID and changes only that petal’s fill." width="486" /></a>
 </p>
 
 `onTapNode` returns the topmost hit, even in raster mode. Hit testing uses the vector geometry, including transforms, clips, fill rules, strokes and active overrides. Set `pointer-events="none"` on decorative overlays to let taps through.
 
-Use the [flower SVG](example/lib/data/prints.dart) to paint one petal at a time. The same callback works on the sun and hills in the quick start if you give each shape an ID.
+Use the [flower SVG](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/data/prints.dart) to paint one petal at a time. The same callback works on the sun and hills in the quick start if you give each shape an ID.
 
 ```dart
 FastSvg.scene(
@@ -356,7 +356,7 @@ FastSvg.scene(
 );
 ```
 
-Use `hit.nodeId` for the shape itself or `hit.nearestId` to fall back to its closest named group. `hit.localPoint` is in the element's own coordinates. [Try painting individual petals](example/lib/demos/experiments.dart).
+Use `hit.nodeId` for the shape itself or `hit.nearestId` to fall back to its closest named group. `hit.localPoint` is in the element's own coordinates. [Try painting individual petals](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/experiments.dart).
 
 For custom gestures, query the scene directly. The unmodified sunset has a 160 × 100 viewport.
 
@@ -381,7 +381,7 @@ debugPrint(hit?.nearestId);
 ## Rendering and performance
 
 <p align="center">
-  <a href="example/lib/demos/archive.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/zoom.gif" alt="Zooming in on the tiger’s eye compares a fixed-size raster texture with vector paths." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/archive.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/zoom.gif" alt="Zooming in on the tiger’s eye compares a fixed-size raster texture with vector paths." width="486" /></a>
 </p>
 
 | Mode | Best fit | What gets reused |
@@ -404,10 +404,10 @@ Native raster mode uses background isolates and FastVector's software renderer w
 ### Warm the raster cache
 
 <p align="center">
-  <a href="example/lib/demos/wave.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/cache.gif" alt="The gallery animates 24 pre-rendered icons by scaling and rotating their cached textures." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/wave.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/cache.gif" alt="The gallery animates 24 pre-rendered icons by scaling and rotating their cached textures." width="486" /></a>
 </p>
 
-The [icon wave](example/lib/demos/wave.dart) scales and rotates cached icons. Prefetch at the size and device pixel ratio you intend to display. If the SVG uses `currentColor`, pass the matching `Color32` to `prefetch` too.
+The [icon wave](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/wave.dart) scales and rotates cached icons. Prefetch at the size and device pixel ratio you intend to display. If the SVG uses `currentColor`, pass the matching `Color32` to `prefetch` too.
 
 ```dart
 final cache = FastSvgRasterCache(maxBytes: 8 * 1024 * 1024);
@@ -438,16 +438,16 @@ In the **six-SVG pan and zoom** benchmark, cached raster draws had lower frame t
 
 FastSVG 0.1.0 on Impeller. The pan and zoom runs used a 2-second warmup and 6-second sample. Cold launch used three fresh processes per mode. Results depend on device and artwork.
 
-The [Flutter regression test](test/fastsvg_flutter_parity_test.dart) also checks that **1,000 redraws create zero additional paths** after warmup when changing one icon's `currentColor` across three sizes.
+The [Flutter regression test](https://github.com/definev/fastvector/blob/main/packages/fastsvg/test/fastsvg_flutter_parity_test.dart) also checks that **1,000 redraws create zero additional paths** after warmup when changing one icon's `currentColor` across three sizes.
 
 ## SVG effects and images
 
-Click a GIF for the full gallery artwork. Try the smaller examples below inside the quick start’s `<svg viewBox="0 0 160 100">` or in the [XML playground](example/lib/demos/editor.dart).
+Click a GIF for the full gallery artwork. Try the smaller examples below inside the quick start’s `<svg viewBox="0 0 160 100">` or in the [XML playground](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/editor.dart).
 
 ### Reuse geometry and blend layers
 
 <p align="center">
-  <a href="example/lib/data/prints.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/blend.gif" alt="Overlapping gradient discs reveal the difference between Multiply, Screen and Difference." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/data/prints.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/blend.gif" alt="Overlapping gradient discs reveal the difference between Multiply, Screen and Difference." width="486" /></a>
 </p>
 
 ```xml
@@ -463,7 +463,7 @@ Each `<use>` supplies a different fill. Isolation keeps the blend inside the gro
 ### Gradients and filters
 
 <p align="center">
-  <a href="example/lib/data/prints.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/filter.gif" alt="A gradient ribbon cycles through its original colors, a drop shadow, hue rotation and blur." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/data/prints.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/filter.gif" alt="A gradient ribbon cycles through its original colors, a drop shadow, hue rotation and blur." width="486" /></a>
 </p>
 
 ```xml
@@ -479,12 +479,12 @@ Each `<use>` supplies a different fill. Isolation keeps the blend inside the gro
 <circle cx="80" cy="50" r="32" fill="url(#glow)" filter="url(#shadow)"/>
 ```
 
-Combine linear or radial gradients with `feGaussianBlur`, `feDropShadow`, `feOffset`, `feFlood`, `feComposite`, `feMerge`, `feColorMatrix` and `feBlend`. See the [ribbon and blend examples](example/lib/data/prints.dart).
+Combine linear or radial gradients with `feGaussianBlur`, `feDropShadow`, `feOffset`, `feFlood`, `feComposite`, `feMerge`, `feColorMatrix` and `feBlend`. See the [ribbon and blend examples](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/data/prints.dart).
 
 ### Patterns, clips and masks
 
 <p align="center">
-  <a href="example/lib/data/prints.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/pattern.gif" alt="The same tile repeats across a rectangle, a hard clip and a soft luminance mask." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/data/prints.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/pattern.gif" alt="The same tile repeats across a rectangle, a hard clip and a soft luminance mask." width="486" /></a>
 </p>
 
 ```xml
@@ -506,7 +506,7 @@ Use a clip for a hard edge and an alpha or luminance mask for transparency. Patt
 ### Markers and non-scaling strokes
 
 <p align="center">
-  <a href="example/lib/data/prints.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/markers.gif" alt="Dashes travel along seven curves while the arrowheads follow the stroke color and direction." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/data/prints.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/markers.gif" alt="Dashes travel along seven curves while the arrowheads follow the stroke color and direction." width="486" /></a>
 </p>
 
 ```xml
@@ -525,7 +525,7 @@ Use a clip for a hard edge and an alpha or luminance mask for transparency. Patt
 ### Embedded and external images
 
 <p align="center">
-  <a href="example/lib/demos/postcard.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/postcard.gif" alt="Two stamps show a nested SVG sailboat and a low-resolution PNG supplied by the image resolver." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/postcard.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/postcard.gif" alt="Two stamps show a nested SVG sailboat and a low-resolution PNG supplied by the image resolver." width="486" /></a>
 </p>
 
 Embedded raster data and nested `data:image/svg+xml` images work directly. External `<image>` references are blocked by default. To supply a local PNG, enable references at compile time and return bytes only for the expected name.
@@ -542,7 +542,7 @@ FastSvg.string(
 );
 ```
 
-Import `rootBundle` from `package:flutter/services.dart` and declare `assets/boat.png` in your Flutter assets. The resolver can also return a decoded `VectorImage`. [See the postcard demo](example/lib/demos/postcard.dart) for both image sources.
+Import `rootBundle` from `package:flutter/services.dart` and declare `assets/boat.png` in your Flutter assets. The resolver can also return a decoded `VectorImage`. [See the postcard demo](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/postcard.dart) for both image sources.
 
 ## Accessibility and localization
 
@@ -572,10 +572,10 @@ FastSvg.string(
 ## Diagnostics and limits
 
 <p align="center">
-  <a href="example/lib/demos/editor.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/diagnostics.gif" alt="Tolerant mode draws the supported circle. Strict mode rejects the script and external image reference." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/editor.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/diagnostics.gif" alt="Tolerant mode draws the supported circle. Strict mode rejects the script and external image reference." width="486" /></a>
 </p>
 
-The [gallery sample](example/lib/data/prints.dart) includes a circle, a script and an external image. The default **tolerant** mode renders supported content and records diagnostics. Scripts and inline event handlers never run. Malformed XML, DTD declarations and oversized input can throw `SvgParseException` even in tolerant mode.
+The [gallery sample](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/data/prints.dart) includes a circle, a script and an external image. The default **tolerant** mode renders supported content and records diagnostics. Scripts and inline event handlers never run. Malformed XML, DTD declarations and oversized input can throw `SvgParseException` even in tolerant mode.
 
 ```dart
 const sample = '''<svg viewBox="0 0 80 80">
@@ -614,7 +614,7 @@ try {
 ## Draw on a custom canvas
 
 <p align="center">
-  <a href="example/lib/demos/landscape.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/canvas.gif" alt="The same landscape fits a changing canvas viewport while retaining its aspect ratio." width="486" /></a>
+  <a href="https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/landscape.dart"><img src="https://raw.githubusercontent.com/definev/fastvector/main/doc/assets/fastsvg/demos/canvas.gif" alt="The same landscape fits a changing canvas viewport while retaining its aspect ratio." width="486" /></a>
 </p>
 
 For a chart or a custom painter, add `fastvector_flutter` with `flutter pub add fastvector_flutter`. Use the controller as your `CustomPainter`'s `repaint` listenable, then call this helper from `paint`.
@@ -676,7 +676,7 @@ Uint8List thumbnailPixels(String xml) {
 
 ## Interactive gallery
 
-Run the [example app](example/README.md) from the repository root.
+Run the [example app](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/README.md) from the repository root.
 
 ```sh
 cd packages/fastsvg/example
@@ -686,9 +686,9 @@ flutter run
 
 | Explore | Try it |
 | --- | --- |
-| [Gallery](example/lib/demos/landscape.dart) | Scrub through sunset, move the clouds or hide the tower. |
-| [Icons](example/lib/demos/icons.dart) | Switch palettes and stroke weights, then try the [icon wave](example/lib/demos/wave.dart). |
-| [Archive](example/lib/demos/archive.dart) | Drag the divider to compare raster and vector at the same zoom. |
-| [Playground](example/lib/demos/editor.dart) | Paste your own SVG, turn on strict mode and inspect diagnostics. |
+| [Gallery](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/landscape.dart) | Scrub through sunset, move the clouds or hide the tower. |
+| [Icons](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/icons.dart) | Switch palettes and stroke weights, then try the [icon wave](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/wave.dart). |
+| [Archive](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/archive.dart) | Drag the divider to compare raster and vector at the same zoom. |
+| [Playground](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/editor.dart) | Paste your own SVG, turn on strict mode and inspect diagnostics. |
 
-[Migration guide](doc/migrating-from-flutter-svg.md) · [Architecture and benchmarks (Vietnamese)](https://github.com/definev/fastvector/blob/main/doc/fastsvg.md) · [Apache 2.0 license](LICENSE)
+[Migration guide](https://github.com/definev/fastvector/blob/main/packages/fastsvg/doc/migrating-from-flutter-svg.md) · [Architecture and benchmarks (Vietnamese)](https://github.com/definev/fastvector/blob/main/doc/fastsvg.md) · [Apache 2.0 license](https://github.com/definev/fastvector/blob/main/LICENSE)

@@ -3,6 +3,12 @@ description: Headless Lottie JSON, dotLottie v1/v2, and Telegram sticker (TGS) c
 version: 2.1.1
 repository: https://github.com/definev/fastvector/tree/main/packages/fastlottie_core
 issue_tracker: https://github.com/definev/fastvector/issues
+topics:
+  - lottie
+  - dotlottie
+  - animation
+  - tgs
+  - vector-graphics
 
 environment:
   sdk: ^3.14.0

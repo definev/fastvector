@@ -4,6 +4,10 @@
 - **Image & pattern bridge:** `FlutterVectorImage` and `FlutterVectorImageCache` (bounded LRU GPU texture cache with pin/unpin lifecycle and deferred post-frame disposal).
 - **`FlutterVectorCanvas` parity:** Implemented `drawImageRect`, `renderOffscreenImage`, `VectorImageShader` (`ui.ImageShader`), `VectorGradient.transform` / `focalRadius`, BT.709 SVG luminance matte, and full Porter-Duff blend modes.
 
+### Bug Fixes & Assets
+- Released failed async image decodes and offscreen `PictureRecorder` recordings cleanly, and made encoded image cache keys use JS-safe 32-bit FNV-1a multiplication (#95).
+- Rebuilt the bundled `fastlottie_simd.wasm` WebAssembly SIMD kernel to include the `fastvector 0.2.0` C kernel optimizations.
+
 ### Dependencies
 - Updated `fastvector` constraint to `^0.2.0`.
 

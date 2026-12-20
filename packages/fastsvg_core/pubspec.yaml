@@ -3,6 +3,12 @@ description: Pure-Dart SVG parser, security sandbox, static scene compiler, and 
 version: 0.1.0
 repository: https://github.com/definev/fastvector/tree/main/packages/fastsvg_core
 issue_tracker: https://github.com/definev/fastvector/issues
+topics:
+  - svg
+  - vector-graphics
+  - rendering
+  - graphics
+  - parser
 
 resolution: workspace
 
@@ -15,4 +21,4 @@ dependencies:
 
 dev_dependencies:
   lints: ^6.0.0
-  test: ^1.25.0
+  test: ^1.33.0

@@ -71,7 +71,7 @@ melos:
     test:dart:
       description: Run pure-Dart package tests.
       exec:
-        command: dart test
+        command: flutter test
         concurrency: 1
       packageFilters:
         flutter: false
@@ -80,7 +80,9 @@ melos:
 
     test:flutter:
       description: Run Flutter package tests (excluding example).
-      exec: flutter test
+      exec:
+        command: flutter test
+        concurrency: 1
       packageFilters:
         flutter: true
         noPrivate: true
@@ -124,5 +126,9 @@ melos:
         - test
 
     publish:dry-run:
-      description: Validate all publishable packages with pub publish --dry-run.
-      run: dart run melos publish --dry-run
+      description: Validate all publishable packages with flutter pub publish --dry-run.
+      exec:
+        command: flutter pub publish --dry-run
+        concurrency: 1
+      packageFilters:
+        noPrivate: true

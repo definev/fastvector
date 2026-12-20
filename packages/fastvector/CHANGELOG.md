@@ -10,7 +10,8 @@
 
 ### Improvements
 - Added native C11 `fastvector_image_spans_v2` (with ARM NEON RGBA→BGRA swizzling in `fastvector_decode_image`), NEON 4-pixel exact Gaussian blur, `nativeBlendSubrectAlpha`, and exact sweep-line `winding_rasterizer` fallback when polygon boolean normalization exceeds split/coordinate budgets.
-- Fixed steep/discontinuous gradient stops on wide spans and enabled native stroke expansion by default in `SoftwareVectorBackend`.
+- Accelerated solid-rectangle fills, Gaussian blur, pooled scratch layers, NEON/SWAR gradient shading, polygon boolean operations, path buffer growth, `RleSpans.intersect`, and native coverage/tile buffers (#109, #110).
+- Hardened contour range validation and software draw clipping (#94), fixed steep/discontinuous gradient stops on wide spans, and enabled native stroke expansion by default in `SoftwareVectorBackend`.
 
 ## 0.1.0
 

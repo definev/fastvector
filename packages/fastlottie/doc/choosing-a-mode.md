@@ -11,7 +11,7 @@ changing your animation assets.
 | **General UI, feeds, chat, sticker grids** *(default)* | `FastLottie(...)` or `mode: FastLottieRenderMode.raster()` | Bounded GPU cache (default `32 MiB`) plus compressed RAM and optional disk cache | Renders off the UI thread and deduplicates identical assets. |
 | **Static grid thumbnails that animate on focus** | `mode: FastLottieRenderMode.poster()` | 1 image per visible poster | Holds the first source frame. Switch to `.raster()` when focused. |
 | **Hero / zoomed / crisp resizing, or subframe scrubbing** | `mode: FastLottieRenderMode.vector()` | Vector display lists (`ui.Picture`), zero pixel buffers | Resolution-independent at any scale. Supports `useFrameRate: false` for arbitrary subframes. |
-| **Tight, fixed-size short loops with zero per-frame draw latency** | `FastLottiePlayer.prepareRaster(...)` + `FastLottieView` | Upfront uncompressed RGBA frames (`w × h × frames × 4`) | Pre-renders all frames once; highest RAM usage at high DPR if unscaled. |
+| **Tight, fixed-size short loops with zero per-frame draw latency** | `FastLottiePlayer.prepareRaster(...)` + `FastLottieView` | Upfront uncompressed RGBA frames (`w × h × frames × 4`) | Prepares one image per run of unchanged frames. Large loops can use substantial memory at high DPR. |
 | **Custom `CustomPainter`, overlays, or game canvases** | `FastLottiePlayer.draw(...)` | Vector or attached `rasterCache` | Full control over `Canvas`, rect, `BoxFit`, `FilterQuality`, and `devicePixelRatio`. |
 
 ---
@@ -124,13 +124,18 @@ FastLottieView(
 player.dispose();
 ```
 
-Watch the memory math before choosing `prepareRaster`:
+At authored FPS, consecutive source frames that the compiler proves unchanged
+share one picture or prepared image. The animation keeps its original duration
+and frame count. Subframe rendering and the shared worker schedule retain
+their own sampling rules.
+
+Use the source frame count as an upper bound on RGBA storage before scaling.
 
 ```text
-RGBA bytes = ceil(width × dpr) × ceil(height × dpr) × frameCount × 4
+RGBA bytes ≤ ceil(width × dpr) × ceil(height × dpr) × frameCount × 4
 ```
 
-- At `256 × 256` logical pixels and `60` frames: `15 MiB` at DPR 1, `60 MiB` at DPR 2, `135 MiB` at DPR 3 (excluding GPU/engine overhead).
+- At `256 × 256` logical pixels and `60` distinct frames, the payload is `15 MiB` at DPR 1, `60 MiB` at DPR 2, `135 MiB` at DPR 3 (excluding GPU/engine overhead).
 - If `prepareRaster` exceeds your budget without `fitBudget: true`, it throws `ArgumentError`.
 - For large sizes or longer clips, prefer the shared `FastLottieRasterCache` (or call `await player.prewarmCache(...)` on a player attached to a `FastLottieRasterCache`) instead of pre-rendering the entire loop into uncompressed GPU textures.
 

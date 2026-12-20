@@ -3,6 +3,12 @@ description: Flutter Canvas, Picture, and ui.Image adapters plus bundled Wasm SI
 version: 0.2.0
 repository: https://github.com/definev/fastvector/tree/main/packages/fastvector_flutter
 issue_tracker: https://github.com/definev/fastvector/issues
+topics:
+  - vector-graphics
+  - flutter
+  - canvas
+  - rendering
+  - wasm
 
 environment:
   sdk: ^3.14.0

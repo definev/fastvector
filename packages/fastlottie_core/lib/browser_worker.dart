@@ -1,4 +1,9 @@
 /// Browser worker entry point support.
+///
+/// Re-exports the web worker protocol alongside the worker runtime helpers
+/// canonically documented in `package:fastlottie_core/workers.dart`.
+///
+/// @nodoc
 library;
 
 export 'src/platform/isolate_stub.dart';

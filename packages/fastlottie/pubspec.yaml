@@ -3,6 +3,12 @@ description: "Faster than native — the Lottie renderer Flutter deserves. High-
 version: 2.1.1
 repository: https://github.com/definev/fastvector/tree/main/packages/fastlottie
 issue_tracker: https://github.com/definev/fastvector/issues
+topics:
+  - lottie
+  - dotlottie
+  - animation
+  - tgs
+  - flutter
 
 environment:
   sdk: ^3.14.0

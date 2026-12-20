@@ -1,7 +1,12 @@
 ## 2.1.1
 
-### Changes
-- Updated dependencies to `fastlottie_core: ^2.1.1`, `fastvector: ^0.2.0`, and `fastvector_flutter: ^0.2.0`, and refreshed the bundled Web Worker asset.
+### Bug Fixes
+- Recovered hardware surface render jobs separately from raster strip failures so surface errors fall back cleanly (#92).
+- Deferred eviction repaints out of active build/paint frames and redispatched evicted raster requests (#93).
+
+### Performance & Dependencies
+- Picks up `fastlottie_core 2.1.1` and `fastvector 0.2.0` optimizations across UTF-8 streaming compilation, `O(1)` track sampling, scene graph evaluation, blur, gradients, and polygon booleans (#109–#112).
+- Updated dependencies to `fastlottie_core: ^2.1.1`, `fastvector: ^0.2.0`, and `fastvector_flutter: ^0.2.0`, synced iOS/Android plugin versions, and refreshed the bundled Web Worker asset.
 
 ## 2.1.0
 

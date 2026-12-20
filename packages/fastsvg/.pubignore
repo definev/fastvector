@@ -14,17 +14,9 @@
 /coverage/
 /doc/api/
 
-# Example build and IDE artifacts
-example/.dart_tool/
-example/.idea/
-example/build/
-example/pubspec.lock
-example/android/.gradle/
-example/android/.kotlin/
-example/android/local.properties
-example/ios/Flutter/ephemeral/
-example/macos/Flutter/ephemeral/
-example/test/
+# Keep the self-contained pub.dev example; exclude the full showcase gallery app & assets
+/example/*
+!/example/main.dart
 
 # Workspace-level shared test fixtures live outside this package
 /test/
