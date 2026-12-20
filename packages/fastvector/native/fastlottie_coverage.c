@@ -239,6 +239,12 @@ FL_EXPORT void fl_dense_trim(void *s, int32_t max_cells) {
     r->ymin = 1;
     r->ymax = 0;
   }
+  if (max_cells == 0) {
+    free(r->xform_vx);
+    free(r->xform_vy);
+    r->xform_vx = r->xform_vy = NULL;
+    r->xform_cap = 0;
+  }
   if ((int64_t)r->cell_cap > max_cells) {
     free(r->cells);
     r->cells = NULL;
@@ -303,7 +309,11 @@ static inline void fl_advance(FLStep *s) {
   }
 }
 
-// Multi-column scanline segment (ex1 != ex2) on pre-resolved row pointers.
+// Keep clipping and wide spans out of the common one/two-cell row kernel.
+// Inlining this loop there also gives short edges its larger stack frame.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
 static void fl_row_wide_ptr(FLDense *r, uint64_t *row_used, FLCell *row_cells,
                             int x1, int y1, int x2, int y2,
                             int ex1, int ex2, int delta) {
@@ -1472,6 +1482,20 @@ static inline void fl_store_opaque_neon(uint32_t *p_dst, int32_t len, uint32_t c
 #endif
 }
 
+// Pack RB and AG as four 16-bit lanes. The largest channel product
+// plus rounding bias fits in one lane, including the /255 correction.
+static inline uint32_t fl_opaque_cell(uint64_t channels, uint32_t dst, uint32_t cov) {
+  const uint64_t mask = UINT64_C(0x00ff00ff00ff00ff);
+  const uint64_t bias = UINT64_C(0x0080008000800080);
+  const uint64_t src = ((channels * cov + bias) >> 8) & mask;
+  const uint32_t pixel = (uint32_t)src | (uint32_t)(src >> 24);
+  if (!dst) return pixel;
+  const uint64_t d = (dst | ((uint64_t)dst << 24)) & mask;
+  const uint64_t scaled = d * (255u - (pixel >> 24)) + bias;
+  const uint64_t contribution = ((scaled + ((scaled >> 8) & mask)) >> 8) & mask;
+  return pixel + ((uint32_t)contribution | (uint32_t)(contribution >> 24));
+}
+
 static void fl_dense_sweep_solid_direct(
     FLDense *r, int32_t odd, uint32_t *dst, int32_t dst_len,
     int32_t origin_x, int32_t origin_y, int32_t stride, uint32_t color) {
@@ -1487,6 +1511,7 @@ static void fl_dense_sweep_solid_direct(
     // AOT-specialized opaque NonZero direct sweep (84.9% of solid draws).
     const uint32_t c_rb = color & 0x00FF00FFu;
     const uint32_t c_ag = (color >> 8) & 0x00FF00FFu;
+    const uint64_t channels = c_rb | ((uint64_t)c_ag << 32);
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
     const uint32x4_t val4 = vdupq_n_u32(color);
 #elif defined(__SSE2__) || defined(_M_X64)
@@ -1527,28 +1552,8 @@ static void fl_dense_sweep_solid_direct(
           row[ix].cover = 0;
           row[ix].area = 0;
           cover += cc;
-          {
-            const int cov = fl_cov(cover * 512 - ca, 0);
-            if (cov >= 256) {
-              dst_row[cx] = color;
-            } else if (cov > 0) {
-              const uint32_t f = (uint32_t)cov;
-              const uint32_t rb = (((c_rb * f) + 0x00800080u) >> 8) & 0x00FF00FFu;
-              const uint32_t ag = ((c_ag * f) + 0x00800080u) & 0xFF00FF00u;
-              const uint32_t src = rb | ag;
-              const uint32_t d = dst_row[cx];
-              if (!d) {
-                dst_row[cx] = src;
-              } else {
-                const uint32_t inv = 255u - (src >> 24);
-                uint32_t drb0 = (d & 0x00FF00FFu) * inv + 0x00800080u;
-                uint32_t drb = ((drb0 + ((drb0 >> 8) & 0x00FF00FFu)) >> 8) & 0x00FF00FFu;
-                uint32_t dag0 = ((d >> 8) & 0x00FF00FFu) * inv + 0x00800080u;
-                uint32_t dag = (dag0 + ((dag0 >> 8) & 0x00FF00FFu)) & 0xFF00FF00u;
-                dst_row[cx] = src + (drb | dag);
-              }
-            }
-          }
+          dst_row[cx] = fl_opaque_cell(channels, dst_row[cx],
+                                       fl_cov(cover * 512 - ca, 0));
           col = cx + 1;
         } while (word);
         if (cover && col < x1) {
@@ -1602,28 +1607,8 @@ static void fl_dense_sweep_solid_direct(
           row[ix].cover = 0;
           row[ix].area = 0;
           cover += cc;
-          {
-            const int cov = fl_cov(cover * 512 - ca, 0);
-            if (cov >= 256) {
-              dst_row[cx] = color;
-            } else if (cov > 0) {
-              const uint32_t f = (uint32_t)cov;
-              const uint32_t rb = (((c_rb * f) + 0x00800080u) >> 8) & 0x00FF00FFu;
-              const uint32_t ag = ((c_ag * f) + 0x00800080u) & 0xFF00FF00u;
-              const uint32_t src = rb | ag;
-              const uint32_t d = dst_row[cx];
-              if (!d) {
-                dst_row[cx] = src;
-              } else {
-                const uint32_t inv = 255u - (src >> 24);
-                uint32_t drb0 = (d & 0x00FF00FFu) * inv + 0x00800080u;
-                uint32_t drb = ((drb0 + ((drb0 >> 8) & 0x00FF00FFu)) >> 8) & 0x00FF00FFu;
-                uint32_t dag0 = ((d >> 8) & 0x00FF00FFu) * inv + 0x00800080u;
-                uint32_t dag = (dag0 + ((dag0 >> 8) & 0x00FF00FFu)) & 0xFF00FF00u;
-                dst_row[cx] = src + (drb | dag);
-              }
-            }
-          }
+          dst_row[cx] = fl_opaque_cell(channels, dst_row[cx],
+                                       fl_cov(cover * 512 - ca, 0));
           col = cx + 1;
         }
       }
@@ -2942,6 +2927,15 @@ static void fl_dense_sweep_src_over_masked(
   if (cleared_all) r->used_dirty = 0;
 }
 
+// Match the workspace's 256x256 soft limit on ordinary tile draws.
+// Keep the larger budget on wide surfaces to bound repeated edge walks.
+// Round down to complete 8-row tiles, with at least one tile per strip.
+static inline int32_t fl_tile_strip_height(int32_t width) {
+  const int32_t cells = width <= 512 ? 65536 : 262144;
+  const int32_t rows = (cells / width) & ~7;
+  return rows < 8 ? 8 : rows;
+}
+
 FL_EXPORT int32_t fl_dense_exec_poly_xform(
     void *dense_state, const float *x, const float *y,
     const int32_t *start, const int32_t *end, int32_t contours,
@@ -2987,8 +2981,7 @@ FL_EXPORT int32_t fl_dense_exec_poly_xform(
     if (do_time) *out_edge_ns += (fl_now_ns() - t_pre);
 
     const int32_t w = x1 - x0;
-    int32_t strip_h = (262144 / w) & ~7;
-    if (strip_h < 8) strip_h = 8;
+    const int32_t strip_h = fl_tile_strip_height(w);
     for (int32_t sy0 = y0; sy0 < y1; sy0 += strip_h) {
       int32_t sy1 = sy0 + strip_h;
       if (sy1 > y1) sy1 = y1;
@@ -3013,8 +3006,7 @@ FL_EXPORT int32_t fl_dense_exec_poly_xform(
   }
 
   const int32_t w = x1 - x0;
-  int32_t strip_h = (262144 / w) & ~7;
-  if (strip_h < 8) strip_h = 8;
+  const int32_t strip_h = fl_tile_strip_height(w);
 
   for (int32_t sy0 = y0; sy0 < y1; sy0 += strip_h) {
     int32_t sy1 = sy0 + strip_h;
@@ -3071,8 +3063,7 @@ FL_EXPORT int32_t fl_dense_exec_poly(
   for (int k = 0; k < contours; ++k) {
     if (start[k] < 0 || end[k] < start[k]) return -2;
   }
-  int32_t strip_h = (262144 / w) & ~7;
-  if (strip_h < 8) strip_h = 8;
+  const int32_t strip_h = fl_tile_strip_height(w);
 
   for (int32_t sy0 = y0; sy0 < y1; sy0 += strip_h) {
     int32_t sy1 = sy0 + strip_h;
@@ -3155,8 +3146,7 @@ FL_EXPORT int32_t fl_dense_exec_bezier(
   if (x0 >= x1 || y0 >= y1) return 0;
 
   const int32_t w = x1 - x0;
-  int32_t strip_h = (262144 / w) & ~7;
-  if (strip_h < 8) strip_h = 8;
+  const int32_t strip_h = fl_tile_strip_height(w);
 
   for (int32_t sy0 = y0; sy0 < y1; sy0 += strip_h) {
     int32_t sy1 = sy0 + strip_h;
@@ -3329,8 +3319,7 @@ FL_EXPORT int32_t fl_dense_exec_poly_gradient(
   const int32_t w = x1 - x0;
   if (!r || !lut || opacity == 0 || w <= 0 || y0 >= y1) return 0;
 
-  int32_t strip_h = (262144 / w) & ~7;
-  if (strip_h < 8) strip_h = 8;
+  const int32_t strip_h = fl_tile_strip_height(w);
 
   FLSpanVec full_spans = {*span_buf_io, 0, *span_cap_io};
   int32_t partial_stack[1024 * 2];

@@ -249,6 +249,8 @@ final class RleSpans {
     return lo * 2;
   }
 
+  static final Int32List _intersectState = Int32List(8);
+
   /// Intersects [a] and [clip] sorted RLE spans into [out], multiplying coverage.
   static void intersect(RleSpans a, RleSpans clip, RleSpans out) {
     out.clear();
@@ -256,17 +258,79 @@ final class RleSpans {
     if (!a.overlaps(clip)) return;
     final na = a.spanCount * 2;
     final nc = clip.spanCount * 2;
+    final maxYLimit = math.min(a.maxY, clip.maxY);
     var da = a.data;
     var dc = clip.data;
-    var ia = _firstRow(da, a.spanCount, clip.minY);
-    var ic = _firstRow(dc, clip.spanCount, a.minY);
+    if (na > da.length || nc > dc.length) return;
+    final state = _intersectState;
+    state[0] = _firstRow(da, a.spanCount, clip.minY); // ia
+    state[1] = _firstRow(dc, clip.spanCount, a.minY); // ic
+    state[2] = 0; // write
+    state[3] = 0x7fffffff; // minX
+    state[4] = 0; // maxX
+    state[5] = -1; // lastY
+    state[6] = -1; // lastEnd
+    state[7] = 0; // lastCov
     var dst = out.data;
-    var write = 0;
-    var minX = 0x7fffffff, maxX = 0;
-    var lastY = -1, lastEnd = -1, lastCov = 0;
+    while (state[0] < na && state[1] < nc) {
+      final dstCap = dst.length & ~1;
+      if (state[2] >= dstCap) {
+        out.spanCount = state[2] >> 1;
+        out._grow();
+        // Growing linear Wasm memory invalidates all three views.
+        da = a.data;
+        dc = clip.data;
+        dst = out.data;
+        if (na > da.length || nc > dc.length) return;
+      }
+      if (!_intersectChunkUnchecked(
+        da,
+        na,
+        dc,
+        nc,
+        dst,
+        dst.length & ~1,
+        maxYLimit,
+        state,
+      )) {
+        break;
+      }
+    }
+    final write = state[2];
+    if (write == 0) return;
+    out
+      ..spanCount = write >> 1
+      ..minX = state[3]
+      ..minY = _row(dst[0])
+      ..maxX = state[4]
+      ..maxY = state[5] + 1;
+  }
+
+  @pragma('vm:unsafe:no-bounds-checks')
+  @pragma('vm:unsafe:no-interrupts')
+  static bool _intersectChunkUnchecked(
+    Int32List da,
+    int na,
+    Int32List dc,
+    int nc,
+    Int32List dst,
+    int dstCap,
+    int maxYLimit,
+    Int32List state,
+  ) {
+    var ia = state[0];
+    var ic = state[1];
+    var write = state[2];
+    var minX = state[3];
+    var maxX = state[4];
+    var lastY = state[5];
+    var lastEnd = state[6];
+    var lastCov = state[7];
+    var needGrow = false;
     while (ia < na && ic < nc) {
       final a0 = da[ia], c0 = dc[ic];
-      final ay = _row(a0), cy = _row(c0);
+      final ay = (a0 >>> 16) & 65535;
+      final cy = (c0 >>> 16) & 65535;
       if (ay < cy) {
         ia += 2;
         continue;
@@ -275,6 +339,7 @@ final class RleSpans {
         ic += 2;
         continue;
       }
+      if (ay >= maxYLimit) break;
       final ax = a0 & 0xFFFF, cx = c0 & 0xFFFF;
       final a1 = da[ia + 1], c1 = dc[ic + 1];
       final axEnd = ax + (a1 >>> 8), cxEnd = cx + (c1 >>> 8);
@@ -285,22 +350,17 @@ final class RleSpans {
         final ccov = (c1 & 0xFF) + 1;
         final cov = (acov * ccov + 128) >> 8;
         if (cov > 0) {
-          // Rounding can make adjacent products equal. Preserve the same
-          // canonical runs as addSpan, publishing bounds only once.
           final length = (x1 - x0) << 8;
           if (lastY == ay && lastEnd == x0 && lastCov == cov) {
             dst[write - 1] += length;
           } else {
-            if (write == dst.length) {
-              out.spanCount = write >> 1;
-              out._grow();
-              // Growing linear Wasm memory invalidates all three views.
-              da = a.data;
-              dc = clip.data;
-              dst = out.data;
+            if (write >= dstCap) {
+              needGrow = true;
+              break;
             }
-            dst[write++] = (ay << 16) | x0;
-            dst[write++] = length | (cov - 1);
+            dst[write] = (ay << 16) | x0;
+            dst[write + 1] = length | (cov - 1);
+            write += 2;
             if (x0 < minX) minX = x0;
             lastY = ay;
             lastCov = cov;
@@ -312,13 +372,15 @@ final class RleSpans {
       if (axEnd <= cxEnd) ia += 2;
       if (cxEnd <= axEnd) ic += 2;
     }
-    if (write == 0) return;
-    out
-      ..spanCount = write >> 1
-      ..minX = minX
-      ..minY = _row(dst[0])
-      ..maxX = maxX
-      ..maxY = lastY + 1;
+    state[0] = ia;
+    state[1] = ic;
+    state[2] = write;
+    state[3] = minX;
+    state[4] = maxX;
+    state[5] = lastY;
+    state[6] = lastEnd;
+    state[7] = lastCov;
+    return needGrow;
   }
 }
 

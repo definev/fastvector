@@ -55,10 +55,13 @@ typedef struct {
   uint8_t _pad[6];
 } FLGradPayload;
 
+// Every command passes fl_clip_bbox before recording. Both the stream
+// and its temporal signatures only store coordinates in [0, 4096].
+// Keep the external batch format and all geometry arithmetic full width.
 typedef struct {
   uint64_t h0;
   uint64_t h1;
-  int32_t x0, y0, x1, y1;
+  uint16_t x0, y0, x1, y1;
 } FLCmdSig;
 
 typedef struct {
@@ -67,7 +70,7 @@ typedef struct {
   uint8_t closing;
   uint8_t cap_join; // low nibble: cap, high nibble: join
   uint32_t color;
-  int32_t x0, y0, x1, y1;
+  uint16_t x0, y0, x1, y1;
   int32_t vertices;
   int32_t contours;
   uint32_t data_off; // byte offset in arena (8-byte aligned)
@@ -109,8 +112,7 @@ typedef struct {
   int32_t prev_fb_cap;
 
   // Reusable native scratch buffers for deferred stroke expansion.
-  float *stroke_in_x;
-  float *stroke_in_y;
+  float *stroke_in; // One allocation for both 1024-element columns.
   double *stroke_scratch;
   int32_t stroke_scratch_cap;
   float *stroke_out_x;

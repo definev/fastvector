@@ -96,13 +96,16 @@ final class PolyPath {
 
   /// Ensures capacity before a kernel borrows the coordinate columns.
   void ensureVertexCapacity(int minimum) {
-    while (vx.length < minimum) {
-      _growVertices();
-    }
+    if (vx.length < minimum) _growVertices(minimum);
   }
 
-  void _growVertices() {
-    final nextCap = math.max(1, vx.length * 2);
+  // Reserve once for appends and native kernels. Keep the same capacity
+  // sequence as repeated doubling without allocating intermediate arrays.
+  void _growVertices([int minimum = 0]) {
+    var nextCap = math.max(1, vx.length * 2);
+    while (nextCap < minimum) {
+      nextCap *= 2;
+    }
     final nx = Float32List(nextCap)..setRange(0, vertexCount, vx);
     final ny = Float32List(nextCap)..setRange(0, vertexCount, vy);
     vx = nx;
@@ -110,24 +113,25 @@ final class PolyPath {
   }
 
   void ensureContourCapacity(int minimum) {
-    while (contourStart.length < minimum) {
-      _growContours();
-    }
+    if (contourStart.length < minimum) _growContours(minimum);
   }
 
-  void _growContours() {
-    final nextCap = math.max(1, contourStart.length * 2);
-    contourStart = Int32List(nextCap)..setRange(0, contourCount, contourStart);
+  void _growContours([int minimum = 0]) {
+    var nextCap = math.max(1, contourStart.length * 2);
+    while (nextCap < minimum) {
+      nextCap *= 2;
+    }
+    final started = _inContour ? contourCount + 1 : contourCount;
+    contourStart = Int32List(nextCap)..setRange(0, started, contourStart);
     contourEnd = Int32List(nextCap)..setRange(0, contourCount, contourEnd);
-    contourClosed = Uint8List(nextCap)
-      ..setRange(0, contourCount, contourClosed);
+    contourClosed = Uint8List(nextCap)..setRange(0, started, contourClosed);
   }
 
   void beginContour(bool closed) {
     if (_inContour) endContour();
+    if (contourCount == contourStart.length) _growContours();
     _inContour = true;
     _activeStart = vertexCount;
-    if (contourCount == contourStart.length) _growContours();
     contourStart[contourCount] = _activeStart;
     contourClosed[contourCount] = closed ? 1 : 0;
   }

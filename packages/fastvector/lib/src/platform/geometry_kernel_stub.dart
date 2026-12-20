@@ -17,6 +17,23 @@ int flattenBezierNative(
   (double, double, double, double, double, double)? transform,
 ) => -2;
 
+int flattenBezierNativeScalar(
+  Float32List pts,
+  int count,
+  bool closingCurve,
+  Float32List x,
+  Float32List y,
+  int start,
+  double flatnessSq,
+  bool hasTransform,
+  double a,
+  double b,
+  double c,
+  double d,
+  double tx,
+  double ty,
+) => -2;
+
 const nativeStrokePointLimit = 1024, nativeStrokeContourLimit = 128;
 const nativeStrokeOutputLimit = 8192;
 

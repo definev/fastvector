@@ -64,6 +64,58 @@ int flattenBezierNative(
   double flatnessSq,
   (double, double, double, double, double, double)? transform,
 ) {
+  if (transform == null) {
+    return flattenBezierNativeScalar(
+      pts,
+      count,
+      closingCurve,
+      x,
+      y,
+      start,
+      flatnessSq,
+      false,
+      1.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+    );
+  }
+  return flattenBezierNativeScalar(
+    pts,
+    count,
+    closingCurve,
+    x,
+    y,
+    start,
+    flatnessSq,
+    true,
+    transform.$1,
+    transform.$2,
+    transform.$3,
+    transform.$4,
+    transform.$5,
+    transform.$6,
+  );
+}
+
+int flattenBezierNativeScalar(
+  Float32List pts,
+  int count,
+  bool closingCurve,
+  Float32List x,
+  Float32List y,
+  int start,
+  double flatnessSq,
+  bool hasTransform,
+  double a,
+  double b,
+  double c,
+  double d,
+  double tx,
+  double ty,
+) {
   if (!isSimdSupported ||
       count <= 0 ||
       count > 128 ||
@@ -79,7 +131,6 @@ int flattenBezierNative(
   }
   final available = x.length < y.length ? x.length : y.length;
   final capacity = available - start > 8192 ? start + 8192 : available;
-  final (a, b, c, d, tx, ty) = transform ?? (1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
   if (fastlottieTelemetryEnabled) _geometryFfiCalls++;
   final result = _flatten(
     pts.address,
@@ -90,7 +141,7 @@ int flattenBezierNative(
     start,
     capacity,
     flatnessSq,
-    transform == null ? 0 : 1,
+    hasTransform ? 1 : 0,
     a,
     b,
     c,
