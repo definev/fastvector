@@ -2,6 +2,56 @@ import 'package:fastvector/fastvector.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('reserving storage preserves a partially written contour', () {
+    final p = PolyPath(initialVertices: 0, initialContours: 0)
+      ..beginContour(false)
+      ..addVertex(2, 3)
+      ..addVertex(3, 4)
+      ..endContour()
+      ..beginContour(true)
+      ..addVertex(5, 6)
+      ..ensureContourCapacity(128)
+      ..ensureVertexCapacity(4096)
+      ..addVertex(7, 8)
+      ..addVertex(9, 8)
+      ..endContour();
+    expect(p.contourStart.take(2), [0, 2]);
+    expect(p.contourEnd.take(2), [2, 5]);
+    expect(p.contourClosed.take(2), [0, 1]);
+    expect(p.vx.take(5), [2, 3, 5, 7, 9]);
+  });
+
+  test('cached outlines grow from small paths without losing contours', () {
+    final path = DartVectorPath()..addRect(const Rect2D.fromLTWH(0, 0, 8, 8));
+    final small = path.flattenCached();
+    expect(small.vx.length, 4);
+    expect(small.contourStart.length, 1);
+    expect(identical(small, path.flattenCached()), isTrue);
+    for (var i = 0; i < 37; i++) {
+      path
+        ..moveTo(i.toDouble(), 0)
+        ..cubicTo(125, 250, -110, 98, 10, 11)
+        ..close();
+    }
+    final actual = path.flattenCached(tolerance: .05);
+    final expected = path.flatten(tolerance: .05);
+    expect(actual.vertexCount, greaterThan(PolyPath.defaultVertices));
+    expect(
+      actual.vx.take(actual.vertexCount),
+      expected.vx.take(expected.vertexCount),
+    );
+    expect(
+      actual.vy.take(actual.vertexCount),
+      expected.vy.take(expected.vertexCount),
+    );
+    expect(
+      actual.contourEnd.take(actual.contourCount),
+      expected.contourEnd.take(expected.contourCount),
+    );
+    expect(actual.contourClosed.take(actual.contourCount), everyElement(1));
+    expect(small.vertexCount, 4);
+  });
+
   test('flatten returns independent geometry after path edits', () {
     final path = DartVectorPath()..addRect(const Rect2D.fromLTWH(2, 3, 5, 7));
     final first = path.flatten();
@@ -17,6 +67,53 @@ void main() {
   });
 
   for (final native in [false, true]) {
+    test(
+      'solid rectangles match path coverage and preserve padding (native=$native)',
+      () {
+        final backend = SoftwareVectorBackend(preferNative: native);
+        addTearDown(backend.dispose);
+        for (final stride in [71, 76]) {
+          final a = PixelBufferSurface(71, 19, rowStride: stride);
+          final b = PixelBufferSurface(71, 19, rowStride: stride);
+          final direct = backend.openCanvas(a),
+              reference = backend.openCanvas(b);
+          addTearDown(a.dispose);
+          addTearDown(b.dispose);
+          addTearDown(direct.dispose);
+          addTearDown(reference.dispose);
+          for (final buf in [a.buffer, b.buffer]) {
+            buf.typedList.fillRange(0, stride * 19, 0x807f2412);
+          }
+          for (final alpha in [255, 127, 1, 254, 0]) {
+            final paint = VectorPaint()
+              ..color = Color32((alpha << 24) | 0x33ab77);
+            for (final w in [71, 1, 3, 4, 7, 8, 16, 17, 66]) {
+              final rect = Rect2D.fromLTWH(0, -3, w.toDouble(), 25);
+              for (final c in [direct, reference]) {
+                c.save();
+                if (w != 71) {
+                  c
+                    ..clipRect(const Rect2D.fromLTWH(5, 3, 63, 13))
+                    ..transform(const Affine2D(-1, 0, 0, 1, 68, 0));
+                }
+              }
+              direct
+                ..drawRect(rect, paint)
+                ..restore();
+              reference
+                ..drawBezierPath(DartVectorPath()..addRect(rect), paint)
+                ..restore();
+              expect(
+                a.buffer.typedList,
+                orderedEquals(b.buffer.typedList),
+                reason: 'stride=$stride width=$w alpha=$alpha',
+              );
+            }
+          }
+        }
+      },
+    );
+
     test(
       'rectangle and path agree across clips and transforms (native=$native)',
       () {

@@ -232,8 +232,7 @@ FL_EXPORT void fl_tile_free(void *state) {
   free(e->cur_sigs);
   free(e->prev_sigs);
   free(e->prev_fb);
-  free(e->stroke_in_x);
-  free(e->stroke_in_y);
+  free(e->stroke_in);
   free(e->stroke_scratch);
   free(e->stroke_out_x);
   free(e->stroke_out_y);
@@ -280,15 +279,13 @@ FL_EXPORT void fl_tile_trim(void *state, int32_t max_pixels, int32_t aggressive)
     free(e->dirty_bits);
     e->dirty_bits = NULL;
     e->bits_cap = 0;
-    free(e->stroke_in_x);
-    free(e->stroke_in_y);
+    free(e->stroke_in);
     free(e->stroke_scratch);
     free(e->stroke_out_x);
     free(e->stroke_out_y);
     free(e->stroke_out_s);
     free(e->stroke_out_e);
-    e->stroke_in_x = NULL;
-    e->stroke_in_y = NULL;
+    e->stroke_in = NULL;
     e->stroke_scratch = NULL;
     e->stroke_scratch_cap = 0;
     e->stroke_out_x = NULL;
@@ -339,7 +336,7 @@ FL_EXPORT void fl_tile_invalidate_temporal(void *state) {
 
 static inline int fl_tile_ensure_cmds(FLTileEngine *e, uint32_t extra) {
   if (FL_TILE_LIKELY(e->cmd_count + extra <= e->cmd_cap)) return 1;
-  uint32_t next = e->cmd_cap ? e->cmd_cap * 2 : 256;
+  uint32_t next = e->cmd_cap ? e->cmd_cap * 2 : 32;
   while (next < e->cmd_count + extra) next *= 2;
   FLStreamCmd *p = (FLStreamCmd *)realloc(e->cmds, (size_t)next * sizeof(FLStreamCmd));
   if (!p) return 0;
@@ -350,7 +347,7 @@ static inline int fl_tile_ensure_cmds(FLTileEngine *e, uint32_t extra) {
 
 static inline int fl_tile_ensure_sigs(FLTileEngine *e, uint32_t extra) {
   if (FL_TILE_LIKELY(e->cmd_count + extra <= e->cur_sig_cap)) return 1;
-  uint32_t next = e->cur_sig_cap ? e->cur_sig_cap * 2 : 256;
+  uint32_t next = e->cur_sig_cap ? e->cur_sig_cap * 2 : 32;
   while (next < e->cmd_count + extra) next *= 2;
   FLCmdSig *p = (FLCmdSig *)realloc(e->cur_sigs, (size_t)next * sizeof(FLCmdSig));
   if (!p) return 0;
@@ -1375,17 +1372,16 @@ static inline void fl_exec_cmd(
         dst, dst_len, origin_x, origin_y, stride, dirty_bits, dirty_words,
         edge_ns, sweep_ns, do_time);
   } else if (kind == FL_CMD_BEZIER_STROKE) {
-    if (!e->stroke_in_x) {
-      e->stroke_in_x = (float *)malloc(1024 * sizeof(float));
-      e->stroke_in_y = (float *)malloc(1024 * sizeof(float));
-      if (!e->stroke_in_x || !e->stroke_in_y) return;
+    if (!e->stroke_in) {
+      e->stroke_in = (float *)malloc(2 * 1024 * sizeof(float));
+      if (!e->stroke_in) return;
     }
     const int64_t ts0 = do_time ? fl_tile_now_ns() : 0;
     const float *pts = (const float *)base;
     const double flatness = c->param2;
     const int32_t nv = fl_flatten_bezier(
         pts, c->vertices, c->closing,
-        e->stroke_in_x, e->stroke_in_y, 0, 1024,
+        e->stroke_in, e->stroke_in + 1024, 0, 1024,
         flatness * flatness, 0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
     if (nv < 1 || nv > 1024) {
       if (do_time) *edge_ns += (fl_tile_now_ns() - ts0);
@@ -1399,7 +1395,7 @@ static inline void fl_exec_cmd(
     const int32_t e0 = nv;
     const uint8_t cl0 = c->closing;
     const int64_t packed = fl_expand_stroke(
-        e->stroke_in_x, e->stroke_in_y, nv, &s0, &e0, &cl0, 1,
+        e->stroke_in, e->stroke_in + 1024, nv, &s0, &e0, &cl0, 1,
         c->param0, c->cap_join & 0xF, (c->cap_join >> 4) & 0xF,
         c->param1, flatness, e->stroke_scratch,
         e->stroke_out_x, e->stroke_out_y, e->stroke_out_vcap,
@@ -1471,7 +1467,6 @@ FL_EXPORT void fl_tile_flush(
     if (use_temporal) {
       // --- PRE-RASTERIZATION SCENE-DIFF (128-bit command signatures) ---
       const int64_t td0 = do_time ? fl_tile_now_ns() : 0;
-      memset(e->dirty_bits, 0, (size_t)nwords * sizeof(uint64_t));
 
       const uint32_t prev_n = e->prev_sig_count;
       const uint32_t cur_n = e->cmd_count;
@@ -1510,6 +1505,7 @@ FL_EXPORT void fl_tile_flush(
         return;
       }
 
+      memset(e->dirty_bits, 0, (size_t)nwords * sizeof(uint64_t));
       if (prev_n == cur_n) {
         for (uint32_t i = p; i < cur_n - s; ++i) {
           if (ps[i].h0 != cs[i].h0 || ps[i].h1 != cs[i].h1) {

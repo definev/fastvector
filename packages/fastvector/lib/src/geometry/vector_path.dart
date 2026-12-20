@@ -258,11 +258,17 @@ final class DartVectorPath implements VectorPath {
         _cachedFlatTolerance <= tolerance) {
       return cached;
     }
-    final flat = PolylineSink().flatten(
-      this,
-      Affine2D.identity,
-      tolerance: tolerance,
-    );
+    // This buffer lives as long as the path. Start with one vertex per
+    // coordinate pair, rounded to a power of two so doubling never retains
+    // more than the default growth sequence, even on heavily curved paths.
+    final pairs = _coordCount ~/ 2;
+    final vertices = pairs >= PolyPath.defaultVertices
+        ? PolyPath.defaultVertices
+        : 1 << math.max(0, pairs - 1).bitLength;
+    final flat = PolylineSink(
+      initialVertices: vertices,
+      initialContours: 1,
+    ).flatten(this, Affine2D.identity, tolerance: tolerance);
     _cachedFlat = flat;
     _cachedFlatRevision = _revision;
     _cachedFlatTolerance = tolerance;
@@ -736,7 +742,15 @@ final class _PolylineMetric implements VectorPathMetric {
 /// synchronous draw. Public DartVectorPath.flatten uses a fresh sink.
 final class PolylineSink implements VectorPath {
   double _flatnessSq = 0;
-  final output = PolyPath();
+  PolylineSink({
+    int initialVertices = PolyPath.defaultVertices,
+    int initialContours = PolyPath.defaultContours,
+  }) : output = PolyPath(
+         initialVertices: initialVertices,
+         initialContours: initialContours,
+       );
+
+  final PolyPath output;
   double _x = 0, _y = 0, _startX = 0, _startY = 0;
   bool _active = false;
 

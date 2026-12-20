@@ -18,12 +18,62 @@ void flattenBezierContour(
   required bool useNativeBezier,
   (double, double, double, double, double, double)? transform,
 }) {
+  if (transform == null) {
+    flattenBezierContourScalar(
+      pts,
+      count,
+      closed,
+      closingCurve,
+      reverse,
+      flatnessSq,
+      out,
+      useNativeBezier: useNativeBezier,
+    );
+  } else {
+    flattenBezierContourScalar(
+      pts,
+      count,
+      closed,
+      closingCurve,
+      reverse,
+      flatnessSq,
+      out,
+      useNativeBezier: useNativeBezier,
+      hasTransform: true,
+      ma: transform.$1,
+      mb: transform.$2,
+      mc: transform.$3,
+      md: transform.$4,
+      mtx: transform.$5,
+      mty: transform.$6,
+    );
+  }
+}
+
+/// Zero-allocation scalar affine variant of [flattenBezierContour].
+void flattenBezierContourScalar(
+  Float32List pts,
+  int count,
+  bool closed,
+  bool closingCurve,
+  bool reverse,
+  double flatnessSq,
+  PolyPath out, {
+  required bool useNativeBezier,
+  bool hasTransform = false,
+  double ma = 1.0,
+  double mb = 0.0,
+  double mc = 0.0,
+  double md = 1.0,
+  double mtx = 0.0,
+  double mty = 0.0,
+}) {
   if (count == 0) return;
   out.beginContour(closed);
   if (useNativeBezier && !reverse) {
     final start = out.vertexCount;
     while (true) {
-      final countAfter = flattenBezierNative(
+      final countAfter = flattenBezierNativeScalar(
         pts,
         count,
         closingCurve,
@@ -31,7 +81,13 @@ void flattenBezierContour(
         out.vy,
         start,
         flatnessSq,
-        transform,
+        hasTransform,
+        ma,
+        mb,
+        mc,
+        md,
+        mtx,
+        mty,
       );
       if (countAfter >= 0) {
         out.vertexCount = countAfter;
@@ -44,8 +100,7 @@ void flattenBezierContour(
   }
   final limit = closingCurve ? count : count - 1;
   if (!reverse) {
-    if (transform != null) {
-      final (ma, mb, mc, md, mtx, mty) = transform;
+    if (hasTransform) {
       var lx = pts[0], ly = pts[1];
       out.addVertex(ma * lx + mc * ly + mtx, mb * lx + md * ly + mty);
       for (var step = 1; step <= limit; step++) {
@@ -108,8 +163,7 @@ void flattenBezierContour(
         ly = ny;
       }
     }
-  } else if (transform != null) {
-    final (ma, mb, mc, md, mtx, mty) = transform;
+  } else if (hasTransform) {
     final startIdx = closingCurve ? 0 : count - 1;
     var lx = pts[startIdx * 6], ly = pts[startIdx * 6 + 1];
     out.addVertex(ma * lx + mc * ly + mtx, mb * lx + md * ly + mty);

@@ -72,6 +72,9 @@ final class Affine2D {
       Affine2D(a, b, c, d, tx + offset.dx, ty + offset.dy);
 
   Affine2D? get inverse {
+    if (a == 1 && b == 0 && c == 0 && d == 1 && tx == 0 && ty == 0) {
+      return Affine2D.identity;
+    }
     final determinant = a * d - b * c;
     if (!determinant.isFinite || determinant == 0) return null;
     return Affine2D(

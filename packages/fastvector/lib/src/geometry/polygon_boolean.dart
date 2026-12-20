@@ -21,18 +21,35 @@ final class PolygonBooleanScratch {
   Float64List _by = Float64List(256);
   Float64List _minY = Float64List(256);
   Float64List _maxY = Float64List(256);
-  Float64List _startRank = Float64List(256);
-  Float64List _endRank = Float64List(256);
+  // Ranks advance once per input segment and once per nonempty contour.
+  // Only interpolated ranks at a split need floating-point storage.
+  Uint16List _startRank = Uint16List(256);
+  Uint16List _endRank = Uint16List(256);
   Int8List _dir = Int8List(256);
   Uint8List _isSubj = Uint8List(256);
   final _order = <int>[];
-  final _active = <int>[];
-  final _splitT = <List<double>>[];
+  Int32List _active = Int32List(256);
+  Float64List _inverseLength = Float64List(256);
+  // Most input edges have no interior intersections.
+  final _splitT = <List<double>?>[];
+
+  void _addSplit(int edge, double t) {
+    (_splitT[edge] ??= <double>[]).add(t);
+  }
 
   // Canonical snapped vertices and elementary non-overlapping segments.
-  final _vxList = <double>[];
-  final _vyList = <double>[];
-  final _vRankList = <double>[];
+  // Grow by actual unique vertices. Many coincident edges can produce
+  // thousands of split events at just one location.
+  Float64List _vxList = Float64List(0);
+  Float64List _vyList = Float64List(0);
+  Float64List _vRankList = Float64List(0);
+
+  void _growVertices() {
+    final n = _vxList.length, cap = math.max(16, n * 2);
+    _vxList = Float64List(cap)..setRange(0, n, _vxList);
+    _vyList = Float64List(cap)..setRange(0, n, _vyList);
+    _vRankList = Float64List(cap)..setRange(0, n, _vRankList);
+  }
 
   // Store one-based IDs in linear-probed tables. A zero slot ends a
   // search. No deletion occurs during a solve, preserving insertion order
@@ -49,15 +66,8 @@ final class PolygonBooleanScratch {
   final _yOrder = <int>[];
   final _qX = <int>[];
   final _qY = <int>[];
-  final _xAct = <int>[];
-  final _yAct = <int>[];
 
-  // Directed kept half-edges for ring chaining.
-  final _hu = <int>[];
-  final _hv = <int>[];
-  final _hVisited = <bool>[];
-  final _ringVerts = <int>[];
-  final _allRingVerts = <int>[];
+  // Canonical order of the output rings.
   final _ringStart = <int>[];
   final _ringEnd = <int>[];
   final _ringBest = <int>[];
@@ -100,18 +110,19 @@ final class PolygonBooleanScratch {
     _by = Float64List(cap)..setRange(0, _by.length, _by);
     _minY = Float64List(cap)..setRange(0, _minY.length, _minY);
     _maxY = Float64List(cap)..setRange(0, _maxY.length, _maxY);
-    _startRank = Float64List(cap)..setRange(0, _startRank.length, _startRank);
-    _endRank = Float64List(cap)..setRange(0, _endRank.length, _endRank);
+    _startRank = Uint16List(cap)..setRange(0, _startRank.length, _startRank);
+    _endRank = Uint16List(cap)..setRange(0, _endRank.length, _endRank);
+    _active = Int32List(cap);
+    _inverseLength = Float64List(cap);
     _dir = Int8List(cap)..setRange(0, _dir.length, _dir);
     _isSubj = Uint8List(cap)..setRange(0, _isSubj.length, _isSubj);
   }
 
   void trimIfOversized({bool aggressive = false}) {
     _order.clear();
-    _active.clear();
-    _vxList.clear();
-    _vyList.clear();
-    _vRankList.clear();
+    if (aggressive || _vxList.length > _softEdgeCap) {
+      _vxList = _vyList = _vRankList = Float64List(0);
+    }
     if (aggressive || _grid.length > 4 * _softEdgeCap) {
       _grid = Int32List(0);
       _gridKeys = Int32List(0);
@@ -125,14 +136,7 @@ final class PolygonBooleanScratch {
     _yOrder.clear();
     _qX.clear();
     _qY.clear();
-    _xAct.clear();
-    _yAct.clear();
 
-    _hu.clear();
-    _hv.clear();
-    _hVisited.clear();
-    _ringVerts.clear();
-    _allRingVerts.clear();
     _ringStart.clear();
     _ringEnd.clear();
     _ringBest.clear();
@@ -147,14 +151,16 @@ final class PolygonBooleanScratch {
       _by = Float64List(256);
       _minY = Float64List(256);
       _maxY = Float64List(256);
-      _startRank = Float64List(256);
-      _endRank = Float64List(256);
+      _startRank = Uint16List(256);
+      _endRank = Uint16List(256);
+      _active = Int32List(256);
+      _inverseLength = Float64List(256);
       _dir = Int8List(256);
       _isSubj = Uint8List(256);
       _splitT.clear();
     } else {
       for (final list in _splitT) {
-        list.clear();
+        list?.clear();
       }
     }
   }
@@ -295,7 +301,8 @@ bool _solvePlanarBoolean(
   bool rhsEvenOdd,
 ) {
   var edgeCount = 0;
-  var rankCursor = 0.0;
+  var rankCursor = 0;
+  assert(PolygonBooleanScratch.maxInputSegments * 2 <= 0xffff);
   s._order.clear();
 
   bool addPoly(PolyPath poly, int isSubj) {
@@ -343,9 +350,9 @@ bool _solvePlanarBoolean(
         localSeq++;
         s._isSubj[edgeCount] = isSubj;
         if (s._splitT.length <= edgeCount) {
-          s._splitT.add(<double>[]);
+          s._splitT.add(null);
         } else {
-          s._splitT[edgeCount].clear();
+          s._splitT[edgeCount]?.clear();
         }
         s._order.add(edgeCount);
         edgeCount++;
@@ -366,17 +373,45 @@ bool _solvePlanarBoolean(
   // Step 1: Sort input segments by canonical minX and sweep active X intervals
   // to collect every pairwise intersection and collinear/T-junction split.
   final order = s._order;
-  order.sort((a, b) {
-    final c = s._ax[a].compareTo(s._ax[b]);
-    if (c != 0) return c;
-    final cy = s._ay[a].compareTo(s._ay[b]);
-    return cy != 0 ? cy : a.compareTo(b);
-  });
+  final axList = s._ax, ayList = s._ay;
+  if (edgeCount <= 32) {
+    // IDs start in input order, so a stable sort also resolves exact ties.
+    for (var i = 1; i < edgeCount; i++) {
+      final x = axList[i], y = ayList[i];
+      var j = i;
+      while (j > 0) {
+        final prev = order[j - 1];
+        final cmp = axList[prev].compareTo(x);
+        if (cmp < 0 || (cmp == 0 && ayList[prev].compareTo(y) <= 0)) break;
+        order[j--] = prev;
+      }
+      order[j] = i;
+    }
+  } else {
+    order.sort((a, b) {
+      final c = axList[a].compareTo(axList[b]);
+      if (c != 0) return c;
+      final cy = ayList[a].compareTo(ayList[b]);
+      return cy != 0 ? cy : a.compareTo(b);
+    });
+  }
 
-  final active = s._active..clear();
+  final active = s._active;
+  final inverseLength = s._inverseLength;
+  var activeCount = 0;
   const proxEps = PolygonBooleanScratch._splitProximityEps;
   const proxEpsSq = proxEps * proxEps;
   var splitOps = 0;
+  // A single simple ring needs no snap grid, winding queries or chaining.
+  // Prove separation during the existing sweep. Ambiguous pairs take the
+  // general path, including near-coincident vertices and backtracking edges.
+  var simple =
+      mode == 2 &&
+      rhs.contourCount == 0 &&
+      lhs.contourCount == 1 &&
+      edgeCount == lhs.vertexCount &&
+      lhs.contourStart[0] == 0 &&
+      lhs.contourEnd[0] == edgeCount;
 
   for (var oi = 0; oi < edgeCount; oi++) {
     final i = order[oi];
@@ -385,12 +420,13 @@ bool _solvePlanarBoolean(
     final minY1 = s._minY[i], maxY1 = s._maxY[i];
     final dx1 = b1x - a1x, dy1 = b1y - a1y;
     final len1Sq = dx1 * dx1 + dy1 * dy1;
+    if (simple && len1Sq <= proxEpsSq) simple = false;
     final len1 = math.sqrt(len1Sq);
-    final invLen1 = 1.0 / len1;
+    final invLen1 = inverseLength[i] = 1.0 / len1;
     final tEps1 = (PolygonBooleanScratch._snapEps * invLen1).clamp(1e-12, 0.49);
 
     var write = 0;
-    for (var ai = 0; ai < active.length; ai++) {
+    for (var ai = 0; ai < activeCount; ai++) {
       final j = active[ai];
       final b2x = s._bx[j];
       if (b2x < a1x - proxEps) continue;
@@ -402,9 +438,8 @@ bool _solvePlanarBoolean(
       final a2x = s._ax[j], a2y = s._ay[j];
       final b2y = s._by[j];
       final dx2 = b2x - a2x, dy2 = b2y - a2y;
-      final len2Sq = dx2 * dx2 + dy2 * dy2;
-      final len2 = math.sqrt(len2Sq);
-      final invLen2 = 1.0 / len2;
+      // Every active edge has already entered the sweep.
+      final invLen2 = inverseLength[j];
       final tEps2 = (PolygonBooleanScratch._snapEps * invLen2).clamp(
         1e-12,
         0.49,
@@ -413,6 +448,15 @@ bool _solvePlanarBoolean(
       final cross = dx1 * dy2 - dy1 * dx2;
       final crossSin = cross * invLen1 * invLen2;
 
+      if (simple) {
+        final distance = (i - j).abs();
+        // Reject overlapping nonadjacent boxes and turns that might
+        // collapse during canonical ring emission.
+        if ((distance != 1 && distance != edgeCount - 1) ||
+            crossSin.abs() <= 1.01e-6) {
+          simple = false;
+        }
+      }
       if (crossSin.abs() <= 1e-6) {
         // Near-parallel pair: check endpoint perpendicular distances for collinear overlap.
         final d2a = ((a2x - a1x) * dy1 - (a2y - a1y) * dx1).abs() * invLen1;
@@ -424,14 +468,14 @@ bool _solvePlanarBoolean(
             d1a <= proxEps ||
             d1b <= proxEps) {
           final invL1Sq = 1.0 / len1Sq;
-          final invL2Sq = 1.0 / len2Sq;
+          final invL2Sq = 1.0 / (dx2 * dx2 + dy2 * dy2);
           if (d2a <= proxEps) {
             final t = ((a2x - a1x) * dx1 + (a2y - a1y) * dy1) * invL1Sq;
             if (t > tEps1 && t < 1.0 - tEps1) {
               if (++splitOps > PolygonBooleanScratch.maxSubSegments) {
                 return false;
               }
-              s._splitT[i].add(t);
+              s._addSplit(i, t);
             }
           }
           if (d2b <= proxEps) {
@@ -440,7 +484,7 @@ bool _solvePlanarBoolean(
               if (++splitOps > PolygonBooleanScratch.maxSubSegments) {
                 return false;
               }
-              s._splitT[i].add(t);
+              s._addSplit(i, t);
             }
           }
           if (d1a <= proxEps) {
@@ -449,7 +493,7 @@ bool _solvePlanarBoolean(
               if (++splitOps > PolygonBooleanScratch.maxSubSegments) {
                 return false;
               }
-              s._splitT[j].add(u);
+              s._addSplit(j, u);
             }
           }
           if (d1b <= proxEps) {
@@ -458,7 +502,7 @@ bool _solvePlanarBoolean(
               if (++splitOps > PolygonBooleanScratch.maxSubSegments) {
                 return false;
               }
-              s._splitT[j].add(u);
+              s._addSplit(j, u);
             }
           }
         }
@@ -473,6 +517,14 @@ bool _solvePlanarBoolean(
         if (allCollinear || crossSin.abs() <= 1e-13) continue;
       }
 
+      // A non-parallel pair sharing an exact endpoint cannot split
+      // either segment in its interior. Keep near-parallel overlap handling.
+      if ((a1x == a2x && a1y == a2y) ||
+          (b1x == b2x && b1y == b2y) ||
+          (a1x == b2x && a1y == b2y) ||
+          (b1x == a2x && b1y == a2y)) {
+        continue;
+      }
       final vx = a2x - a1x, vy = a2y - a1y;
       final invCross = 1.0 / cross;
       final t = (vx * dy2 - vy * dx2) * invCross;
@@ -489,24 +541,45 @@ bool _solvePlanarBoolean(
         if (distSq <= proxEpsSq * 4) {
           if (tc > tEps1 && tc < 1.0 - tEps1) {
             if (++splitOps > PolygonBooleanScratch.maxSubSegments) return false;
-            s._splitT[i].add(tc);
+            s._addSplit(i, tc);
           }
           if (uc > tEps2 && uc < 1.0 - tEps2) {
             if (++splitOps > PolygonBooleanScratch.maxSubSegments) return false;
-            s._splitT[j].add(uc);
+            s._addSplit(j, uc);
           }
         }
       }
     }
-    active.length = write;
-    active.add(i);
+    active[write] = i;
+    activeCount = write + 1;
+  }
+
+  if (simple && splitOps == 0) {
+    // The lexicographically first vertex of a simple polygon is convex.
+    // Orient clockwise in screen coordinates and preserve the first rank.
+    final x = lhs.vx, y = lhs.vy;
+    var k = 0;
+    for (var i = 1; i < edgeCount; i++) {
+      if (x[i] < x[k] || (x[i] == x[k] && y[i] < y[k])) k = i;
+    }
+    final prev = k == 0 ? edgeCount - 1 : k - 1;
+    final next = k + 1 == edgeCount ? 0 : k + 1;
+    final turn =
+        (x[k] - x[prev]) * (y[next] - y[k]) -
+        (y[k] - y[prev]) * (x[next] - x[k]);
+    out.beginContour(true);
+    out.addVertex(x[0], y[0]);
+    for (var i = 1; i < edgeCount; i++) {
+      final j = turn > 0 ? i : edgeCount - i;
+      out.addVertex(x[j], y[j]);
+    }
+    out.endContour();
+    return true;
   }
 
   // Step 2: Cluster-snap coordinates within _snapEps and merge coinciding
   // elementary segments with signed winding weights (wSubj, wClip).
-  final vxList = s._vxList..clear();
-  final vyList = s._vyList..clear();
-  final vRankList = s._vRankList..clear();
+  var vertexCount = 0;
   s._prepareTables(edgeCount, splitOps);
   final grid = s._grid;
   final gridKeys = s._gridKeys;
@@ -534,20 +607,21 @@ bool _solvePlanarBoolean(
           final vid = grid[slot] - 1;
           slot = (slot + 1) & mask;
           if (gridKeys[vid] != key) continue;
-          final dx = vxList[vid] - x, dy = vyList[vid] - y;
+          final dx = s._vxList[vid] - x, dy = s._vyList[vid] - y;
           if (dx * dx + dy * dy <= snapSq) {
-            if (originRank < vRankList[vid]) {
-              vRankList[vid] = originRank;
+            if (originRank < s._vRankList[vid]) {
+              s._vRankList[vid] = originRank;
             }
             return vid;
           }
         }
       }
     }
-    final vid = vxList.length;
-    vxList.add(x);
-    vyList.add(y);
-    vRankList.add(originRank);
+    final vid = vertexCount++;
+    if (vid == s._vxList.length) s._growVertices();
+    s._vxList[vid] = x;
+    s._vyList[vid] = y;
+    s._vRankList[vid] = originRank;
     gridKeys[vid] = homeKey;
     var slot = (homeKey ^ (homeKey >>> 16)) & mask;
     while (grid[slot] != 0) {
@@ -566,14 +640,14 @@ bool _solvePlanarBoolean(
   for (var i = 0; i < edgeCount; i++) {
     final ax = s._ax[i], ay = s._ay[i], bx = s._bx[i], by = s._by[i];
     final dir = s._dir[i];
-    final sRank = s._startRank[i];
-    final eRank = s._endRank[i];
+    final sRank = s._startRank[i].toDouble();
+    final eRank = s._endRank[i].toDouble();
     final startRank = dir == 1 ? sRank : eRank;
     final endRank = dir == 1 ? eRank : sRank;
     final isSubj = s._isSubj[i] != 0;
     final splits = s._splitT[i];
     var prevVid = internVertex(ax, ay, startRank);
-    if (splits.isNotEmpty) {
+    if (splits != null && splits.isNotEmpty) {
       splits.sort();
       var prevT = 0.0;
       for (var si = 0; si < splits.length; si++) {
@@ -591,8 +665,8 @@ bool _solvePlanarBoolean(
             vid,
             dir,
             isSubj,
-            vxList,
-            vyList,
+            s._vxList,
+            s._vyList,
             eu,
             ev,
             ewSubj,
@@ -613,8 +687,8 @@ bool _solvePlanarBoolean(
         endVid,
         dir,
         isSubj,
-        vxList,
-        vyList,
+        s._vxList,
+        s._vyList,
         eu,
         ev,
         ewSubj,
@@ -626,6 +700,7 @@ bool _solvePlanarBoolean(
     }
   }
 
+  final vxList = s._vxList, vyList = s._vyList, vRankList = s._vRankList;
   // Step 3: Classify each elementary edge via midpoint vertical/horizontal raycast.
   final kCount = eu.length;
   if (kCount == 0) return true;
@@ -657,34 +732,48 @@ bool _solvePlanarBoolean(
   }
   if (qX.isEmpty && qY.isEmpty) return true;
 
-  eOrder.sort((a, b) => vxList[eu[a]].compareTo(vxList[eu[b]]));
-  qX.sort(
-    (a, b) => (vxList[eu[a]] + vxList[ev[a]]).compareTo(
-      vxList[eu[b]] + vxList[ev[b]],
-    ),
-  );
-  yOrder.sort((a, b) {
-    final ya = math.min(vyList[eu[a]], vyList[ev[a]]);
-    final yb = math.min(vyList[eu[b]], vyList[ev[b]]);
-    return ya.compareTo(yb);
-  });
-  qY.sort(
-    (a, b) => (vyList[eu[a]] + vyList[ev[a]]).compareTo(
-      vyList[eu[b]] + vyList[ev[b]],
-    ),
-  );
-
-  final hu = s._hu..clear();
-  final hv = s._hv..clear();
-  final hVisited = s._hVisited..clear();
-  void addDirectedEdge(int u, int v) {
-    hu.add(u);
-    hv.add(v);
-    hVisited.add(false);
+  // The snap grid is available as scratch until sorting finishes. Each elementary
+  // edge has at least two Int32 slots, enough for one exact Float64 key.
+  // Reuse the interval scratch when the input has enough slots.
+  final keys = kCount <= s._minY.length ? s._minY : grid.buffer.asFloat64List();
+  if (qX.isNotEmpty) {
+    for (final e in eOrder) {
+      keys[e] = vxList[eu[e]];
+    }
+    _sortByKey(eOrder, keys, edgeMap);
+    for (final e in qX) {
+      keys[e] = vxList[eu[e]] + vxList[ev[e]];
+    }
+    _sortByKey(qX, keys, edgeMap, query: true);
+  }
+  if (qY.isNotEmpty) {
+    for (final e in yOrder) {
+      keys[e] = math.min(vyList[eu[e]], vyList[ev[e]]);
+    }
+    _sortByKey(yOrder, keys, edgeMap);
+    for (final e in qY) {
+      keys[e] = vyList[eu[e]] + vyList[ev[e]];
+    }
+    _sortByKey(qY, keys, edgeMap, query: true);
   }
 
+  // Sorting is finished. Use the upper halves of the lookup tables for
+  // the directed boundary. The lower halves remain available for adjacency.
+  // Each elementary segment contributes at most one directed edge.
+  final uBase = edgeMap.length >> 1, vBase = grid.length >> 1;
+  assert(kCount <= uBase && kCount <= vBase && vertexCount <= vBase);
+  var halfCount = 0;
+  void addDirectedEdge(int u, int v) {
+    edgeMap[uBase + halfCount] = u;
+    grid[vBase + halfCount] = v;
+    halfCount++;
+  }
+
+  // Each active set fits in the old snap-key buffer. Track its live prefix
+  // explicitly so expiring edges never resize or clear a growable list.
+  final intervals = gridKeys;
+  var live = 0;
   // Sweep active X intervals with monotonically non-decreasing mx.
-  final xAct = s._xAct..clear();
   var xTail = 0;
   final xIntervalCount = eOrder.length;
   for (var oi = 0; oi < qX.length; oi++) {
@@ -698,19 +787,19 @@ bool _solvePlanarBoolean(
     while (xTail < xIntervalCount) {
       final cand = eOrder[xTail];
       if (vxList[eu[cand]] > mx) break;
-      xAct.add(cand);
+      intervals[live++] = cand;
       xTail++;
     }
 
     var subjAbove = 0, clipAbove = 0;
     var write = 0;
-    for (var ai = 0; ai < xAct.length; ai++) {
-      final g = xAct[ai];
+    for (var ai = 0; ai < live; ai++) {
+      final g = intervals[ai];
       final gux = vxList[eu[g]], gvx = vxList[ev[g]];
       if (gvx <= mx) {
         continue; // Half-open [gux, gvx) drops segments ending at <= mx.
       }
-      xAct[write++] = g;
+      intervals[write++] = g;
       if (g == e) continue;
       final guy = vyList[eu[g]], gvy = vyList[ev[g]];
       // Division-free comparison equivalent to yg < my (since gvx - gux > 0).
@@ -719,7 +808,7 @@ bool _solvePlanarBoolean(
         clipAbove += ewClip[g];
       }
     }
-    xAct.length = write;
+    live = write;
 
     final subjBelow = subjAbove + ewSubj[e];
     final clipBelow = clipAbove + ewClip[e];
@@ -744,7 +833,7 @@ bool _solvePlanarBoolean(
   }
 
   // Sweep active Y intervals with monotonically non-decreasing my.
-  final yAct = s._yAct..clear();
+  live = 0;
   var yTail = 0;
   final yIntervalCount = yOrder.length;
   for (var oi = 0; oi < qY.length; oi++) {
@@ -760,21 +849,21 @@ bool _solvePlanarBoolean(
       final cu = eu[cand], cv = ev[cand];
       final minYc = math.min(vyList[cu], vyList[cv]);
       if (minYc > my) break;
-      yAct.add(cand);
+      intervals[live++] = cand;
       yTail++;
     }
 
     var subjLeft = 0, clipLeft = 0;
     var write = 0;
-    for (var ai = 0; ai < yAct.length; ai++) {
-      final g = yAct[ai];
+    for (var ai = 0; ai < live; ai++) {
+      final g = intervals[ai];
       final gu = eu[g], gv = ev[g];
       final guy = vyList[gu], gvy = vyList[gv];
       final gMaxY = guy > gvy ? guy : gvy;
       if (gMaxY <= my) {
         continue; // Half-open [gMinY, gMaxY) drops segments ending at <= my.
       }
-      yAct[write++] = g;
+      intervals[write++] = g;
       if (g == e) continue;
       final gux = vxList[gu], gvx = vxList[gv];
       final signY = guy < gvy ? 1 : -1;
@@ -786,7 +875,7 @@ bool _solvePlanarBoolean(
         clipLeft -= ewClip[g] * signY;
       }
     }
-    yAct.length = write;
+    live = write;
 
     final signYe = uy < vy ? 1 : -1;
     final subjRight = subjLeft - ewSubj[e] * signYe;
@@ -813,19 +902,20 @@ bool _solvePlanarBoolean(
 
   // Step 4: Chain directed boundary half-edges into simple closed contours,
   // choosing minimal right-interior wedge turn at pinch junctions, then sort
-  // rings by (minY, minX) so outer contours deterministically precede holes.
-  final halfCount = hu.length;
-  // The lookup tables are dead after classification. Reuse their storage
-  // for adjacency: at most one kept half-edge per elementary segment.
+  // rings by source rank and position. The lower halves of both tables
+  // hold one head per vertex and one link per kept half-edge.
   // Prepending in reverse preserves the original tie order at pinches.
-  final first = grid..fillRange(0, vxList.length, -1);
+  final first = grid..fillRange(0, vertexCount, -1);
   final next = edgeMap;
   for (var i = halfCount - 1; i >= 0; i--) {
-    next[i] = first[hu[i]];
-    first[hu[i]] = i;
+    final u = edgeMap[uBase + i];
+    next[i] = first[u];
+    first[u] = i;
   }
-  final ringVerts = s._ringVerts;
-  final allRingVerts = s._allRingVerts..clear();
+  // The sweeps have finished. Store each ring directly in output order
+  // and mark visited half-edges with a negative source vertex.
+  final allRingVerts = gridKeys;
+  var written = 0;
   final ringStart = s._ringStart..clear();
   final ringEnd = s._ringEnd..clear();
   final ringBest = s._ringBest..clear();
@@ -834,18 +924,18 @@ bool _solvePlanarBoolean(
   final ringMinY = s._ringMinY..clear();
   final ringOrder = s._ringOrder..clear();
   for (var startEdge = 0; startEdge < halfCount; startEdge++) {
-    if (hVisited[startEdge]) continue;
-    ringVerts.clear();
-    final startVert = hu[startEdge];
+    final startVert = edgeMap[uBase + startEdge];
+    if (startVert < 0) continue;
+    final begin = written;
     var currEdge = startEdge;
     var guardSteps = halfCount + 1;
     var closedRing = false;
 
     while (guardSteps-- > 0) {
-      hVisited[currEdge] = true;
-      final u = hu[currEdge];
-      final v = hv[currEdge];
-      ringVerts.add(u);
+      final u = edgeMap[uBase + currEdge];
+      final v = grid[vBase + currEdge];
+      edgeMap[uBase + currEdge] = -1;
+      allRingVerts[written++] = u;
       if (v == startVert) {
         closedRing = true;
         break;
@@ -853,7 +943,7 @@ bool _solvePlanarBoolean(
       var nextEdge = -1;
       var unvisitedCount = 0;
       for (var cand = first[v]; cand != -1; cand = next[cand]) {
-        if (!hVisited[cand]) {
+        if (edgeMap[uBase + cand] >= 0) {
           unvisitedCount++;
           nextEdge = cand;
         }
@@ -868,8 +958,8 @@ bool _solvePlanarBoolean(
         );
         var bestSweep = double.infinity;
         for (var cand = first[v]; cand != -1; cand = next[cand]) {
-          if (hVisited[cand]) continue;
-          final w = hv[cand];
+          if (edgeMap[uBase + cand] < 0) continue;
+          final w = grid[vBase + cand];
           final outAngle = math.atan2(
             vyList[w] - vyList[v],
             vxList[w] - vxList[v],
@@ -887,17 +977,17 @@ bool _solvePlanarBoolean(
       currEdge = nextEdge;
     }
 
-    if (!closedRing || ringVerts.length < 3) {
+    if (!closedRing || written - begin < 3) {
       out.clear();
       return false;
     }
-    final n = ringVerts.length;
+    final n = written - begin;
     var best = 0;
-    var bestRank = vRankList[ringVerts[0]];
-    var bestX = vxList[ringVerts[0]];
-    var bestY = vyList[ringVerts[0]];
+    var bestRank = vRankList[allRingVerts[begin]];
+    var bestX = vxList[allRingVerts[begin]];
+    var bestY = vyList[allRingVerts[begin]];
     for (var i = 1; i < n; i++) {
-      final vi = ringVerts[i];
+      final vi = allRingVerts[begin + i];
       final rank = vRankList[vi];
       final x = vxList[vi], y = vyList[vi];
       if (rank < bestRank ||
@@ -910,9 +1000,8 @@ bool _solvePlanarBoolean(
     }
     final rIdx = ringOrder.length;
     ringOrder.add(rIdx);
-    ringStart.add(allRingVerts.length);
-    allRingVerts.addAll(ringVerts);
-    ringEnd.add(allRingVerts.length);
+    ringStart.add(begin);
+    ringEnd.add(written);
     ringBest.add(best);
     ringMinRank.add(bestRank);
     ringMinX.add(bestX);
@@ -942,6 +1031,75 @@ bool _solvePlanarBoolean(
   return true;
 }
 
+// Coordinates are finite. Preserve the SDK's ordering of signed zeros.
+@pragma('vm:prefer-inline')
+bool _after(double a, double b) =>
+    a > b || (a == 0 && b == 0 && b.isNegative && !a.isNegative);
+
+// Edges usually arrive in short monotone chains. Sort each block locally,
+// then merge only overlapping runs. The edge hash table is unused between
+// segment assembly and adjacency construction, and holds at least 2n slots.
+void _sortByKey(
+  List<int> ids,
+  Float64List keys,
+  Int32List scratch, {
+  bool query = false,
+}) {
+  const block = 16;
+  final n = ids.length;
+  // An unstable sort can change the traversal of tied midpoint events at
+  // pinch vertices. Preserve input order for the SDK sort in that case.
+  if (query && n > 32) {
+    for (var i = 0; i < n; i++) {
+      scratch[n + i] = ids[i];
+    }
+  }
+  for (var start = 0; start < n; start += block) {
+    final end = math.min(start + block, n);
+    for (var i = start + 1; i < end; i++) {
+      final id = ids[i], key = keys[id];
+      var j = i;
+      while (j > start && _after(keys[ids[j - 1]], key)) {
+        ids[j] = ids[j - 1];
+        j--;
+      }
+      ids[j] = id;
+    }
+  }
+  for (var size = block; size < n; size *= 2) {
+    for (var start = 0; start + size < n; start += 2 * size) {
+      final mid = start + size;
+      if (!_after(keys[ids[mid - 1]], keys[ids[mid]])) continue;
+      final end = math.min(mid + size, n);
+      for (var i = start; i < mid; i++) {
+        scratch[i] = ids[i];
+      }
+      var l = start, r = mid, pos = start;
+      while (l < mid && r < end) {
+        if (_after(keys[scratch[l]], keys[ids[r]])) {
+          ids[pos++] = ids[r++];
+        } else {
+          ids[pos++] = scratch[l++];
+        }
+      }
+      while (l < mid) {
+        ids[pos++] = scratch[l++];
+      }
+    }
+  }
+  if (query && n > 32) {
+    for (var i = 1; i < n; i++) {
+      if (keys[ids[i]] == keys[ids[i - 1]]) {
+        for (var j = 0; j < n; j++) {
+          ids[j] = scratch[n + j];
+        }
+        ids.sort((a, b) => keys[a].compareTo(keys[b]));
+        break;
+      }
+    }
+  }
+}
+
 bool _evalBool(bool a, bool b, int mode) => switch (mode) {
   2 => a || b,
   3 => a && !b,
@@ -969,8 +1127,8 @@ bool _addElementarySegment(
   int b,
   int dir,
   bool isSubj,
-  List<double> vxList,
-  List<double> vyList,
+  Float64List vxList,
+  Float64List vyList,
   List<int> eu,
   List<int> ev,
   List<int> ewSubj,
@@ -995,8 +1153,8 @@ bool _addElementarySegmentWeights(
   int b,
   int wSubjIn,
   int wClipIn,
-  List<double> vxList,
-  List<double> vyList,
+  Float64List vxList,
+  Float64List vyList,
   List<int> eu,
   List<int> ev,
   List<int> ewSubj,
@@ -1039,22 +1197,24 @@ bool _addElementarySegmentWeights(
 }
 
 void _emitCanonicalRingSlice(
-  List<int> allVerts,
+  Int32List allVerts,
   int start,
   int end,
   int best,
-  List<double> vxList,
-  List<double> vyList,
+  Float64List vxList,
+  Float64List vyList,
   PolyPath out,
 ) {
   final n = end - start;
   out.beginContour(true);
   var prevX = 0.0, prevY = 0.0;
   var emitted = 0;
+  var index = start + best;
   for (var step = 0; step < n; step++) {
-    final vi = allVerts[start + ((best + step) % n)];
+    final vi = allVerts[index];
     final x = vxList[vi], y = vyList[vi];
-    final nextVi = allVerts[start + ((best + step + 1) % n)];
+    if (++index == end) index = start;
+    final nextVi = allVerts[index];
     final nx = vxList[nextVi], ny = vyList[nextVi];
     if (emitted > 0) {
       // Collapse intermediate 180-degree collinear vertices cleanly so miter
