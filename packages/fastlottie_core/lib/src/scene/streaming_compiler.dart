@@ -17,8 +17,6 @@ RasterScene? _tryCompileLottieBytesStreaming(
   Uint8List utf8Json,
   FastLottieOptions options,
 ) {
-  // Expression-bearing documents require the full expression resolver.
-  if (_mayContainExpressionBytes(utf8Json)) return null;
   final reader = _StreamingLottieCompiler(utf8Json, options);
   try {
     final comp = reader.compileRoot();
@@ -28,32 +26,6 @@ RasterScene? _tryCompileLottieBytesStreaming(
   } on FormatException {
     return null;
   }
-}
-
-bool _mayContainExpressionBytes(Uint8List b) {
-  final n = b.length;
-  for (var i = 0; i < n - 3; i++) {
-    if (b[i] == 0x22) {
-      var j = i + 1;
-      if (b[j] == 0x5C) return true; // escaped key
-      if (b[j] == 0x78 && j + 1 < n && b[j + 1] == 0x22) {
-        j += 2;
-        while (j < n &&
-            (b[j] == 0x20 || b[j] == 0x09 || b[j] == 0x0A || b[j] == 0x0D)) {
-          j++;
-        }
-        if (j < n && b[j] == 0x3A) {
-          j++;
-          while (j < n &&
-              (b[j] == 0x20 || b[j] == 0x09 || b[j] == 0x0A || b[j] == 0x0D)) {
-            j++;
-          }
-          if (j < n && b[j] == 0x22) return true;
-        }
-      }
-    }
-  }
-  return false;
 }
 
 final class _StreamingAsset {
@@ -98,6 +70,7 @@ final class _StreamingLottieCompiler {
     1e13,
     1e14,
     1e15,
+    1e16,
   ];
 
   final Uint8List _b;
@@ -107,12 +80,12 @@ final class _StreamingLottieCompiler {
   int _depth = 0;
 
   // Shared command budget across root + precomps.
-  final List<int> _budget = <int>[1];
+  int _budget = 1;
 
   // Reusable scratch buffers across the entire compilation (0 per-track allocs).
-  Int32List _kfPosScratch = Int32List(64);
   Float32List _f32Scratch = Float32List(256);
-  Float64List _f64Scratch = Float64List(64);
+  // Only the optional Z component needs comparison before Float32 rounding.
+  double _sampleZ = 0;
   final Float64List _oxScratch = Float64List(8);
   final Float64List _oyScratch = Float64List(8);
   final Float64List _ixScratch = Float64List(8);
@@ -131,8 +104,8 @@ final class _StreamingLottieCompiler {
 
   void _charge(int count) {
     _comp.commands += count;
-    _budget[0] += count;
-    if (_budget[0] > _Compiler._maxCompiledCommands) {
+    _budget += count;
+    if (_budget > _Compiler._maxCompiledCommands) {
       throw _streamBail;
     }
   }
@@ -278,7 +251,7 @@ final class _StreamingLottieCompiler {
 
   @pragma('vm:unsafe:no-bounds-checks')
   @pragma('vm:unsafe:no-interrupts')
-  double _readDouble({bool integerToken = false}) {
+  double _readDouble() {
     final b = _b;
     final len = _len;
     var p = _pos;
@@ -301,20 +274,19 @@ final class _StreamingLottieCompiler {
       while (p < len) {
         final d = b[p] - 0x30;
         if (d < 0 || d > 9) break;
-        if (digits < 15) mantissa = mantissa * 10 + d;
+        if (digits < 16) mantissa = mantissa * 10 + d;
         digits++;
         p++;
       }
     }
     var fracDigits = 0;
     if (p < len && b[p] == 0x2E) {
-      if (integerToken) throw _streamBail;
       p++;
       if (p >= len || b[p] < 0x30 || b[p] > 0x39) throw _streamBail;
       while (p < len) {
         final d = b[p] - 0x30;
         if (d < 0 || d > 9) break;
-        if (digits < 15) {
+        if (digits < 16) {
           mantissa = mantissa * 10 + d;
           fracDigits++;
         }
@@ -323,31 +295,32 @@ final class _StreamingLottieCompiler {
       }
     }
     if (p < len && (b[p] == 0x65 || b[p] == 0x45)) {
-      if (integerToken) throw _streamBail;
       p++;
       if (p < len && (b[p] == 0x2B || b[p] == 0x2D)) p++;
       if (p >= len || b[p] < 0x30 || b[p] > 0x39) throw _streamBail;
       while (p < len && b[p] >= 0x30 && b[p] <= 0x39) {
         p++;
       }
-      final s = String.fromCharCodes(b, start, p);
-      final parsed = double.tryParse(s);
-      if (parsed == null || !parsed.isFinite) throw _streamBail;
-      _pos = p;
-      return parsed;
+      return _parseLongNumber(start, p);
     }
-    if (digits > 15) {
-      final s = String.fromCharCodes(b, start, p);
-      final parsed = double.tryParse(s);
-      if (parsed == null || !parsed.isFinite) throw _streamBail;
-      _pos = p;
-      return parsed;
+    // Division rounds once when both operands are exact binary64
+    // integers. Some 16-digit mantissas still fit the 53-bit significand.
+    if (digits > 16 || mantissa > 9007199254740991) {
+      return _parseLongNumber(start, p);
     }
     _pos = p;
     final val = fracDigits == 0
         ? mantissa.toDouble()
         : mantissa / _pow10[fracDigits];
     return neg ? -val : val;
+  }
+
+  @pragma('vm:never-inline')
+  double _parseLongNumber(int start, int end) {
+    final parsed = double.tryParse(String.fromCharCodes(_b, start, end));
+    if (parsed == null || !parsed.isFinite) throw _streamBail;
+    _pos = end;
+    return parsed;
   }
 
   @pragma('vm:prefer-inline')
@@ -359,20 +332,43 @@ final class _StreamingLottieCompiler {
 
   @pragma('vm:prefer-inline')
   int _readInt() {
-    final d = _readDouble(integerToken: true);
-    final i = d.toInt();
-    if (i.toDouble() != d) throw _streamBail;
-    return i;
+    final bytes = _b;
+    var p = _pos;
+    if (p >= _len) throw _streamBail;
+    final negative = bytes[p] == 0x2d;
+    if (negative && ++p >= _len) throw _streamBail;
+    final first = bytes[p] - 0x30;
+    if (first < 0 || first > 9) throw _streamBail;
+    var value = first;
+    p++;
+    while (p < _len) {
+      final digit = bytes[p] - 0x30;
+      if (digit < 0 || digit > 9) break;
+      if (first == 0 || value > 900719925474099) throw _streamBail;
+      value = value * 10 + digit;
+      p++;
+    }
+    if (value > 9007199254740991 ||
+        (p < _len && (bytes[p] == 0x2e || (bytes[p] | 0x20) == 0x65))) {
+      throw _streamBail;
+    }
+    _pos = p;
+    return negative ? -value : value;
   }
 
+  @pragma('vm:prefer-inline')
   void _skipNumber() {
     final b = _b;
     final len = _len;
     var p = _pos;
     if (p < len && b[p] == 0x2D) p++;
     if (p >= len || b[p] < 0x30 || b[p] > 0x39) throw _streamBail;
-    while (p < len && b[p] >= 0x30 && b[p] <= 0x39) {
-      p++;
+    if (b[p++] == 0x30) {
+      if (p < len && b[p] >= 0x30 && b[p] <= 0x39) throw _streamBail;
+    } else {
+      while (p < len && b[p] >= 0x30 && b[p] <= 0x39) {
+        p++;
+      }
     }
     if (p < len && b[p] == 0x2E) {
       p++;
@@ -392,10 +388,105 @@ final class _StreamingLottieCompiler {
     _pos = p;
   }
 
+  // compileRoot validates every nested value before indexing or compiling
+  // a layer. On subsequent visits we only need its end offset. Fold '['
+  // and '{' together (likewise ']' and '}') outside quoted strings.
   void _skipValue() {
+    final bytes = _b, len = _len;
+    var p = _pos;
+    if (p >= len) throw _streamBail;
+    if ((bytes[p] | 0x20) != 0x7b) {
+      if (bytes[p] == 0x22) {
+        _skipString();
+        return;
+      }
+      while (++p < len) {
+        final c = bytes[p];
+        if (c <= 0x20 || c == 0x2c || (c | 0x20) == 0x7d) break;
+      }
+      _pos = p;
+      return;
+    }
+    final jumps = _jumps;
+    if (jumps != null) {
+      final skip = _indexedLength(jumps, p);
+      if (skip != 0) {
+        _pos = p + skip;
+        return;
+      }
+    }
+    var depth = 1;
+    while (++p < len) {
+      final c = bytes[p];
+      if (c < 0x5b && c != 0x22) continue;
+      if (c == 0x22) {
+        while (++p < len && bytes[p] != 0x22) {
+          if (bytes[p] == 0x5c) p++;
+        }
+      } else if ((c | 0x20) == 0x7b) {
+        if (jumps != null) {
+          final skip = _indexedLength(jumps, p);
+          if (skip != 0) {
+            p += skip - 1;
+            continue;
+          }
+        }
+        depth++;
+      } else if ((c | 0x20) == 0x7d && --depth == 0) {
+        _pos = p + 1;
+        return;
+      }
+    }
+    throw _streamBail;
+  }
+
+  // Only a trim modifier can mutate shape aliases in the streaming
+  // subset. Detect its literal during validation. Escaped type strings
+  // already fall back to the DOM compiler.
+  bool _mayTrim = false;
+
+  // Reuse validation work when a layer, property and track all skip the
+  // same data. Each 32-byte block indexes one complete array or object.
+  // Its start offset occupies five bits and its byte length eleven. An
+  // exact offset match is required, so collisions just cost a linear scan.
+  // Even when a parent is too long to index we can skip indexed children.
+  static const _blockShift = 5;
+  static const _offsetMask = (1 << _blockShift) - 1;
+  late final Uint16List? _jumps = _len < 4096 || _len > (1 << 21)
+      ? null
+      : Uint16List((_len + _offsetMask) >> _blockShift);
+
+  @pragma('vm:prefer-inline')
+  static int _indexedLength(Uint16List jumps, int start) {
+    final entry = jumps[start >> _blockShift];
+    return (entry & _offsetMask) == (start & _offsetMask)
+        ? entry >>> _blockShift
+        : 0;
+  }
+
+  @pragma('vm:prefer-inline')
+  void _rememberEnd(int start) {
+    final length = _pos - start;
+    if (length < 32 || length >= (1 << (16 - _blockShift))) return;
+    final jumps = _jumps;
+    if (jumps == null) return;
+    final slot = start >> _blockShift;
+    if ((jumps[slot] >>> _blockShift) < length) {
+      jumps[slot] = (length << _blockShift) | (start & _offsetMask);
+    }
+  }
+
+  void _validateValue() {
     if (_pos >= _len) throw _streamBail;
-    final c = _b[_pos];
+    final start = _pos;
+    final c = _b[start];
     if (c == 0x22) {
+      if (_pos + 3 < _len &&
+          _b[_pos + 1] == 0x74 &&
+          _b[_pos + 2] == 0x6d &&
+          _b[_pos + 3] == 0x22) {
+        _mayTrim = true;
+      }
       _skipString();
       return;
     }
@@ -403,11 +494,7 @@ final class _StreamingLottieCompiler {
       _skipNumber();
       return;
     }
-    if (c == 0x74) {
-      _readBool();
-      return;
-    }
-    if (c == 0x66) {
+    if (c == 0x74 || c == 0x66) {
       _readBool();
       return;
     }
@@ -424,8 +511,17 @@ final class _StreamingLottieCompiler {
         _depth--;
         return;
       }
+      // Bezier point arrays and numeric samples dominate the token count.
+      // Validate their numbers here so the recursive dispatcher only runs
+      // for nested containers, strings, booleans and null.
       while (true) {
-        _skipValue();
+        if (_pos >= _len) throw _streamBail;
+        final token = _b[_pos];
+        if ((token >= 0x30 && token <= 0x39) || token == 0x2d) {
+          _skipNumber();
+        } else {
+          _validateValue();
+        }
         _skipWs();
         if (_pos >= _len) throw _streamBail;
         final sep = _b[_pos];
@@ -436,6 +532,7 @@ final class _StreamingLottieCompiler {
         }
         if (sep == 0x5D) {
           _pos++;
+          _rememberEnd(start);
           _depth--;
           return;
         }
@@ -456,7 +553,7 @@ final class _StreamingLottieCompiler {
         _skipWs();
         _expectByte(0x3A);
         _skipWs();
-        _skipValue();
+        _validateValue();
         _skipWs();
         if (_pos >= _len) throw _streamBail;
         final sep = _b[_pos];
@@ -467,6 +564,7 @@ final class _StreamingLottieCompiler {
         }
         if (sep == 0x7D) {
           _pos++;
+          _rememberEnd(start);
           _depth--;
           return;
         }
@@ -478,6 +576,7 @@ final class _StreamingLottieCompiler {
 
   /// Checks that the JSON value at `_pos` is empty (`[]`, `{}`, `null`, `""`).
   void _expectEmpty() {
+    if (_pos >= _len) throw _streamBail;
     final c = _b[_pos];
     if (c == 0x6E) {
       if (!_tryConsumeNull()) throw _streamBail;
@@ -505,6 +604,7 @@ final class _StreamingLottieCompiler {
 
   /// Checks that the JSON value at `_pos` is 0 or false or null.
   void _expectZero() {
+    if (_pos >= _len) throw _streamBail;
     if (_tryConsumeNull()) return;
     final c = _b[_pos];
     if (c == 0x66) {
@@ -559,13 +659,13 @@ final class _StreamingLottieCompiler {
           _expectZero();
         } else if (_keyEqStr(ks, ke, 'layers')) {
           layersPos = _pos;
-          _skipValue();
+          _validateValue();
         } else if (_keyEqStr(ks, ke, 'assets')) {
           assetsPos = _pos;
-          _skipValue();
+          _validateValue();
         } else if (_keyEqStr(ks, ke, 'comps')) {
           compsPos = _pos;
-          _skipValue();
+          _validateValue();
         } else if (_keyEqStr(ks, ke, 'fonts') ||
             _keyEqStr(ks, ke, 'chars') ||
             _keyEqStr(ks, ke, 'slots') ||
@@ -578,7 +678,7 @@ final class _StreamingLottieCompiler {
             _keyEqStr(ks, ke, 'meta') ||
             _keyEqStr(ks, ke, 'metadata') ||
             _keyEqStr(ks, ke, 'fitz')) {
-          _skipValue();
+          _validateValue();
         } else {
           throw _streamBail;
         }
@@ -767,28 +867,12 @@ final class _StreamingLottieCompiler {
 
     // Link parents & detect cycles / shared parents.
     if (parents.isNotEmpty) {
-      final childCounts = Map<_Layer, int>.identity();
       for (final entry in parents.entries) {
         final parent = byId[entry.value];
         if (parent == null) throw _streamBail;
-        entry.key.parent = parent;
-        parent.childCount++;
-        final cnt = (childCounts[parent] ?? 0) + 1;
-        childCounts[parent] = cnt;
-        if (cnt > 1) comp.hasSharedParents = true;
+        comp._attachParent(entry.key, parent);
       }
-      for (var i = 0; i < layers.length; i++) {
-        final layer = layers[i];
-        var slow = layer.parent;
-        var fast = slow?.parent;
-        while (fast != null) {
-          if (identical(slow, fast) || identical(fast, layer)) {
-            throw _streamBail;
-          }
-          slow = slow?.parent;
-          fast = fast.parent?.parent;
-        }
-      }
+      if (comp._hasParentCycle()) throw _streamBail;
     }
 
     comp._pruneHiddenLayers();
@@ -1122,7 +1206,7 @@ final class _StreamingLottieCompiler {
       skTrack,
       saTrack,
     );
-    return res.isDrawIdentity ? _Transform.identity() : res;
+    return _comp._internTransform(res);
   }
 
   (Track, Track)? _tryCompileSplitPosition(int pPos) {
@@ -1180,29 +1264,29 @@ final class _StreamingLottieCompiler {
   // Shape Group Compilation
   // ---------------------------------------------------------------------------
 
+  // _Group and _Style snapshot their inputs. Reuse the builders after
+  // each sibling, keeping the parent's lists live during nested groups.
+  final _sourceStack = <List<_PathSource>>[];
+  final _drawStack = <List<_Draw>>[];
+
   _Group _compileGroupAt(int arrPos, int depth) {
     if (depth > _Compiler._maxGroupDepth) throw _streamBail;
     _pos = arrPos;
     _expectByte(0x5B);
     _skipWs();
 
-    final sources = <_PathSource>[];
-    final draws = <_Draw>[];
+    if (depth == _sourceStack.length) {
+      _sourceStack.add(<_PathSource>[]);
+      _drawStack.add(<_Draw>[]);
+    }
+    final sources = _sourceStack[depth];
+    final draws = _drawStack[depth];
     _Transform? transform;
 
     if (_pos < _len && _b[_pos] != 0x5D) {
       while (true) {
         _charge(1);
-        final itemPos = _pos;
-        final itemEnd = _compileShapeItem(
-          itemPos,
-          depth,
-          sources,
-          draws,
-          () => transform != null,
-          (t) => transform = t,
-        );
-        _pos = itemEnd;
+        transform = _compileShapeItem(_pos, depth, sources, draws);
         _skipWs();
         final sep = _b[_pos];
         if (sep == 0x2C) {
@@ -1221,19 +1305,31 @@ final class _StreamingLottieCompiler {
     }
 
     final group = _Group(sources, draws, transform ?? _Transform.identity());
-    if (depth == 0) _Compiler._unwrapGroupShapes(group);
+    sources.clear();
+    draws.clear();
+    if (depth == 0 && _mayTrim) _Compiler._unwrapGroupShapes(group);
     return group;
   }
 
-  /// Scans a shape item `{ ... }`, dispatches on `ty`, and returns the byte
-  /// position immediately after the closing `}`.
-  int _compileShapeItem(
+  _PathSource _alias(_PathSource source) => _mayTrim ? _Shape(source) : source;
+
+  void _collectTrimTargets(_PathSource source, List<_Shape> targets) {
+    if (source is _Shape) {
+      targets.add(source);
+      _charge(1);
+    } else if (source is _Group) {
+      for (var i = 0; i < source.sourceCount; i++) {
+        _collectTrimTargets(source.sourceAt(i), targets);
+      }
+    }
+  }
+
+  /// Leaves the cursor after the item. Only the last item may be a transform.
+  _Transform? _compileShapeItem(
     int objPos,
     int depth,
     List<_PathSource> sources,
     List<_Draw> draws,
-    bool Function() hasTransform,
-    void Function(_Transform) setTransform,
   ) {
     _pos = objPos;
     _expectByte(0x7B);
@@ -1386,12 +1482,12 @@ final class _StreamingLottieCompiler {
 
     // 'tr'
     if (b0 == 0x74 && b1 == 0x72) {
-      if (hasTransform()) throw _streamBail;
       // Ensure 'tr' is the last item in the group array.
       _skipWs();
       if (_pos >= _len || _b[_pos] != 0x5D) throw _streamBail;
-      setTransform(_compileTransformAt(objPos));
-      return afterItemPos;
+      final transform = _compileTransformAt(objPos);
+      _pos = afterItemPos;
+      return transform;
     }
     // 'gr'
     if (b0 == 0x67 && b1 == 0x72) {
@@ -1401,15 +1497,17 @@ final class _StreamingLottieCompiler {
         sources.add(sub);
         draws.add(sub);
       }
-      return afterItemPos;
+      _pos = afterItemPos;
+      return null;
     }
     // 'sh'
     if (b0 == 0x73 && b1 == 0x68) {
       if (ksPos < 0) throw _streamBail;
       final reverse = dVal == 3;
       final geom = _compileBezierTrackAt(ksPos, reverse: reverse);
-      if (!hd) sources.add(_Shape(geom));
-      return afterItemPos;
+      if (!hd) sources.add(_alias(geom));
+      _pos = afterItemPos;
+      return null;
     }
     // 'fl' or 'st'
     if ((b0 == 0x66 && b1 == 0x6C) || (b0 == 0x73 && b1 == 0x74)) {
@@ -1420,9 +1518,7 @@ final class _StreamingLottieCompiler {
           ? Track.zero3Gamma
           : _compileTrackAt(cPos, 3, gamma: true);
       final opacity = oPos < 0 ? Track.hundred : _compileTrackAt(oPos, 1);
-      final width = (!stroke && wPos < 0) || wPos < 0
-          ? Track.one
-          : _compileTrackAt(wPos, 1);
+      final width = wPos < 0 ? Track.one : _compileTrackAt(wPos, 1);
       final dash = stroke && dArrPos >= 0 ? _compileDashAt(dArrPos) : null;
       if (!hd) {
         _charge(sources.length + 2);
@@ -1443,7 +1539,8 @@ final class _StreamingLottieCompiler {
       } else {
         _charge(2);
       }
-      return afterItemPos;
+      _pos = afterItemPos;
+      return null;
     }
     // 'gf' or 'gs'
     if (b0 == 0x67 && (b1 == 0x66 || b1 == 0x73)) {
@@ -1453,9 +1550,7 @@ final class _StreamingLottieCompiler {
       if (gPos < 0) throw _streamBail;
       final grad = _compileGradient(tVal, gPos, sPos, ePos, hPos, aPos);
       final opacity = oPos < 0 ? Track.hundred : _compileTrackAt(oPos, 1);
-      final width = (!stroke && wPos < 0) || wPos < 0
-          ? Track.one
-          : _compileTrackAt(wPos, 1);
+      final width = wPos < 0 ? Track.one : _compileTrackAt(wPos, 1);
       final dash = stroke && dArrPos >= 0 ? _compileDashAt(dArrPos) : null;
       if (!hd) {
         _charge(sources.length + 2);
@@ -1477,7 +1572,8 @@ final class _StreamingLottieCompiler {
       } else {
         _charge(2);
       }
-      return afterItemPos;
+      _pos = afterItemPos;
+      return null;
     }
     // 'rc' or 'el'
     if ((b0 == 0x72 && b1 == 0x63) || (b0 == 0x65 && b1 == 0x6C)) {
@@ -1491,9 +1587,10 @@ final class _StreamingLottieCompiler {
           : _compileTrackAt(rPos, 1);
       if (!hd) {
         _charge(8);
-        sources.add(_Shape(_Primitive(ellipse, pos, size, radius, dVal == 3)));
+        sources.add(_alias(_Primitive(ellipse, pos, size, radius, dVal == 3)));
       }
-      return afterItemPos;
+      _pos = afterItemPos;
+      return null;
     }
     // 'sr' (polystar)
     if (b0 == 0x73 && b1 == 0x72) {
@@ -1516,7 +1613,7 @@ final class _StreamingLottieCompiler {
       if (!hd) {
         _charge(12);
         sources.add(
-          _Shape(
+          _alias(
             _PolyStarGeometry(
               isStar,
               points,
@@ -1531,7 +1628,8 @@ final class _StreamingLottieCompiler {
           ),
         );
       }
-      return afterItemPos;
+      _pos = afterItemPos;
+      return null;
     }
     // 'tm' (trim path)
     if (b0 == 0x74 && b1 == 0x6D) {
@@ -1541,19 +1639,9 @@ final class _StreamingLottieCompiler {
       final offsetT = oPos < 0 ? Track.zero : _compileTrackAt(oPos, 1);
       if (!hd && sources.isNotEmpty) {
         final targets = <_Shape>[];
-        void collect(List<_PathSource> list) {
-          for (var i = 0; i < list.length; i++) {
-            final src = list[i];
-            if (src is _Shape) {
-              targets.add(src);
-              _charge(1);
-            } else if (src is _Group) {
-              collect(src.sources);
-            }
-          }
+        for (final source in sources) {
+          _collectTrimTargets(source, targets);
         }
-
-        collect(sources);
         if (targets.isNotEmpty) {
           final trim = _Trim(
             [for (final t in targets) t.content],
@@ -1568,7 +1656,8 @@ final class _StreamingLottieCompiler {
         }
       }
       _charge(1);
-      return afterItemPos;
+      _pos = afterItemPos;
+      return null;
     }
     // 'mm' (merge paths)
     if (b0 == 0x6D && b1 == 0x6D) {
@@ -1584,12 +1673,13 @@ final class _StreamingLottieCompiler {
         if (operands.length == 1) {
           if (mmVal != 3) sources.add(operands[0]);
         } else if (operands.length > 1) {
-          sources.add(_Shape(_MergePathSource(operands, mmVal)));
+          sources.add(_alias(_MergePathSource(operands, mmVal)));
         }
       } else {
         _charge(1);
       }
-      return afterItemPos;
+      _pos = afterItemPos;
+      return null;
     }
 
     throw _streamBail;
@@ -1738,74 +1828,34 @@ final class _StreamingLottieCompiler {
   // Track & Bezier Track Compilation (zero DOM allocations!)
   // ---------------------------------------------------------------------------
 
-  _BezierGeometry _compileBezierTrackAt(int propPos, {bool reverse = false}) {
-    var closed = true;
-    var hasClosed = false;
-    var varies = false;
-    Uint8List? closures;
+  // Tracks are decoded serially. Only allocate per-key closure state
+  // when a path actually changes between open and closed.
+  bool? _firstClosed;
+  Uint8List? _closureFlags;
 
-    final track = _compileTrackAt(
-      propPos,
-      0,
-      isBezier: true,
-      onBezierClosed: (keyIdx, isEnd, kfCount, c) {
-        if (!hasClosed) {
-          closed = c;
-          hasClosed = true;
-        } else if (c != closed) {
-          varies = true;
-        }
-        if (keyIdx >= 0 && (varies || closures != null)) {
-          var flags = closures;
-          if (flags == null) {
-            flags = closures = Uint8List(kfCount * 2);
-            final initCode = closed ? 1 : 2;
-            for (var k = 0; k < keyIdx; k++) {
-              flags[k * 2] = initCode;
-            }
-            if (isEnd) flags[keyIdx * 2] = initCode;
-          }
-          flags[keyIdx * 2 + (isEnd ? 1 : 0)] = c ? 1 : 2;
-        }
-      },
-      canFoldEqual: () => !varies,
-    );
-
-    final closureKeys = <(bool, bool)>[];
-    final keyframes = track.keyframes;
-    if (varies && keyframes != null) {
-      final flags = closures!;
-      final starts = List<bool>.filled(keyframes.count, false);
-      var previous = closed;
-      for (var n = 0; n < starts.length; n++) {
-        final start = n * 2 < flags.length ? flags[n * 2] : 0;
-        final end = n * 2 < flags.length ? flags[n * 2 + 1] : 0;
-        starts[n] = start == 0 ? previous : start == 1;
-        previous = end == 0 ? starts[n] : end == 1;
+  void _recordClosure(int key, bool isEnd, int count, bool closed) {
+    final first = _firstClosed ??= closed;
+    var flags = _closureFlags;
+    if (flags == null) {
+      if (closed == first) return;
+      flags = _closureFlags = Uint8List(count * 2);
+      for (var k = 0; k < key; k++) {
+        flags[k * 2] = first ? 1 : 2;
       }
-      final metaPool = _comp._keyframeSlabPool!;
-      for (var n = 0; n < starts.length; n++) {
-        final end = n * 2 < flags.length ? flags[n * 2 + 1] : 0;
-        final isHold =
-            (metaPool.metaAt(keyframes.metaOffset + n) & Keyframes.holdFlag) !=
-            0;
-        closureKeys.add((
-          starts[n],
-          isHold
-              ? starts[n]
-              : end != 0
-              ? end == 1
-              : starts[math.min(n + 1, starts.length - 1)],
-        ));
-      }
+      if (isEnd) flags[key * 2] = first ? 1 : 2;
     }
+    flags[key * 2 + (isEnd ? 1 : 0)] = closed ? 1 : 2;
+  }
+
+  _BezierGeometry _compileBezierTrackAt(int propPos, {bool reverse = false}) {
+    _firstClosed = null;
+    final track = _compileTrackAt(propPos, 0, isBezier: true);
+    final closed = _firstClosed ?? true;
+    final closures = _closureFlags;
+    _closureFlags = null;
+    final closureKeys = _comp._closureKeys(track, closed, closures);
     _charge(track.valueCount ~/ 6);
-    return _BezierGeometry(
-      track,
-      hasClosed ? closed : true,
-      closureKeys.isEmpty ? const [] : closureKeys,
-      reverse,
-    );
+    return _BezierGeometry(track, closed, closureKeys, reverse);
   }
 
   Track _compileTrackAt(
@@ -1816,9 +1866,6 @@ final class _StreamingLottieCompiler {
     bool gamma = false,
     bool isBezier = false,
     int gradientStopCount = 0,
-    void Function(int keyIdx, bool isEnd, int kfCount, bool closed)?
-    onBezierClosed,
-    bool Function()? canFoldEqual,
   }) {
     _pos = propPos;
     _expectByte(0x7B);
@@ -1826,6 +1873,7 @@ final class _StreamingLottieCompiler {
 
     int? aVal;
     var kPos = -1;
+    var count = 0, explicitEnds = 0;
 
     if (_pos < _len && _b[_pos] != 0x7D) {
       while (true) {
@@ -1839,8 +1887,20 @@ final class _StreamingLottieCompiler {
           aVal = _readInt();
           if (aVal != 0 && aVal != 1) throw _streamBail;
         } else if (_keyEq1(ks, ke, 0x6B)) {
+          if (kPos >= 0) throw _streamBail;
           kPos = _pos;
-          _skipValue();
+          if (_b[_pos] == 0x5B) {
+            _pos++;
+            _skipWs();
+            if (_b[_pos] == 0x7B && (aVal == 1 || _objectHasKeyT(_pos))) {
+              (count, explicitEnds) = _countKeys(kPos);
+            } else {
+              _pos = kPos;
+              _skipValue();
+            }
+          } else {
+            _skipValue();
+          }
         } else if (_keyEq1(ks, ke, 0x78)) {
           if (_b[_pos] == 0x22) {
             final s = _readKeyStart();
@@ -1874,22 +1934,8 @@ final class _StreamingLottieCompiler {
 
     if (kPos < 0) throw _streamBail;
 
-    // Detect animated keyframe array: k is `[ { ...` (with key `"t"`).
-    _pos = kPos;
-    var isAnimated = false;
-    if (_b[_pos] == 0x5B) {
-      _pos++;
-      _skipWs();
-      if (_pos < _len && _b[_pos] == 0x7B) {
-        isAnimated = aVal == 1 || _objectHasKeyT(_pos);
-      } else if (aVal == 1) {
-        throw _streamBail;
-      }
-    } else if (aVal == 1) {
-      throw _streamBail;
-    }
-
-    if (!isAnimated) {
+    if (count == 0) {
+      if (aVal == 1) throw _streamBail;
       return _compileStaticTrack(
         kPos,
         dimensions,
@@ -1897,20 +1943,19 @@ final class _StreamingLottieCompiler {
         gamma: gamma,
         isBezier: isBezier,
         gradientStopCount: gradientStopCount,
-        onBezierClosed: onBezierClosed,
       );
     }
 
     return _compileAnimatedTrack(
       kPos,
+      count,
+      explicitEnds,
       dimensions,
       z: z,
       separateEasing: separateEasing,
       gamma: gamma,
       isBezier: isBezier,
       gradientStopCount: gradientStopCount,
-      onBezierClosed: onBezierClosed,
-      canFoldEqual: canFoldEqual,
     );
   }
 
@@ -1955,21 +2000,10 @@ final class _StreamingLottieCompiler {
     required bool gamma,
     required bool isBezier,
     required int gradientStopCount,
-    void Function(int keyIdx, bool isEnd, int kfCount, bool closed)?
-    onBezierClosed,
   }) {
     _pos = kPos;
     if (isBezier) {
-      final width = _decodeBezierInto(
-        kPos,
-        null,
-        0,
-        -1,
-        -1,
-        false,
-        0,
-        onBezierClosed,
-      );
+      final width = _decodeBezierInto(kPos, null, 0, -1, -1, false, 0);
       final out = Float32List(width);
       out.setRange(0, width, _f32Scratch);
       return Track.constantValues(out, gamma: gamma);
@@ -1988,7 +2022,7 @@ final class _StreamingLottieCompiler {
         return pool.intern1(_f32Scratch[0], gamma: gamma);
       }
       if (dimensions == 2) {
-        if (count > 2 && _f64Scratch[2] != z) throw _streamBail;
+        if (count > 2 && _sampleZ != z) throw _streamBail;
         return pool.intern2(_f32Scratch[0], _f32Scratch[1], gamma: gamma);
       }
       // dimensions == 3 (RGB color)
@@ -2005,7 +2039,7 @@ final class _StreamingLottieCompiler {
     }
   }
 
-  /// Reads `[n0, n1, ...]` into `_f32Scratch` (and exact doubles into `_f64Scratch`).
+  /// Reads a numeric array into `_f32Scratch`, preserving the exact Z value.
   int _readFloat32ArrayIntoScratch() {
     _expectByte(0x5B);
     _skipWs();
@@ -2022,13 +2056,8 @@ final class _StreamingLottieCompiler {
         next32.setRange(0, count, _f32Scratch);
         _f32Scratch = next32;
       }
-      if (count >= _f64Scratch.length) {
-        final next64 = Float64List(_f64Scratch.length * 2);
-        next64.setRange(0, count, _f64Scratch);
-        _f64Scratch = next64;
-      }
+      if (count == 2) _sampleZ = d;
       _f32Scratch[count] = d;
-      _f64Scratch[count] = d;
       count++;
       _skipWs();
       final sep = _b[_pos];
@@ -2055,8 +2084,6 @@ final class _StreamingLottieCompiler {
     int keyIdx,
     bool isEnd,
     int kfCount,
-    void Function(int keyIdx, bool isEnd, int kfCount, bool closed)?
-    onBezierClosed,
   ) {
     _pos = samplePos;
     var wrapped = false;
@@ -2069,7 +2096,10 @@ final class _StreamingLottieCompiler {
     _skipWs();
 
     bool? cVal;
-    var vPos = -1, iPos = -1, oPos = -1;
+    // Decode in document order. The first column determines the width
+    // for all three, regardless of which of v/i/o appears first.
+    const allFields = (1 << 0) | (1 << 2) | (1 << 4);
+    var fields = 0, width = expectedWidth;
     if (_pos < _len && _b[_pos] != 0x7D) {
       while (true) {
         final ks = _readKeyStart();
@@ -2079,15 +2109,18 @@ final class _StreamingLottieCompiler {
         _skipWs();
         if (_keyEq1(ks, ke, 0x63)) {
           cVal = _readBool();
-        } else if (_keyEq1(ks, ke, 0x76)) {
-          vPos = _pos;
-          _skipValue();
-        } else if (_keyEq1(ks, ke, 0x69)) {
-          iPos = _pos;
-          _skipValue();
-        } else if (_keyEq1(ks, ke, 0x6F)) {
-          oPos = _pos;
-          _skipValue();
+        } else if (ke - ks == 1) {
+          final field = switch (_b[ks]) {
+            0x76 => 0, // v
+            0x69 => 2, // i
+            0x6f => 4, // o
+            _ => throw _streamBail,
+          };
+          if ((fields & (1 << field)) != 0) throw _streamBail;
+          fields |= 1 << field;
+          final n = _readPointListStrided(dst, offset, field, width);
+          if (width >= 0 && n * 6 != width) throw _streamBail;
+          width = n * 6;
         } else {
           throw _streamBail;
         }
@@ -2111,30 +2144,19 @@ final class _StreamingLottieCompiler {
       _skipWs();
       _expectByte(0x5D);
     }
-    if (cVal == null || vPos < 0 || iPos < 0 || oPos < 0) throw _streamBail;
-    onBezierClosed?.call(keyIdx, isEnd, kfCount, cVal);
-
-    // Parse v, i, o directly into interleaved [vx, vy, ix, iy, ox, oy].
-    final vCount = _readPointListStrided(vPos, dst, offset, 0, expectedWidth);
-    final width = vCount * 6;
-    if (expectedWidth >= 0 && width != expectedWidth) throw _streamBail;
-    final target = dst ?? _f32Scratch;
-    final iCount = _readPointListStrided(iPos, target, offset, 2, width);
-    final oCount = _readPointListStrided(oPos, target, offset, 4, width);
-    if (iCount != vCount || oCount != vCount) throw _streamBail;
+    if (cVal == null || fields != allFields) throw _streamBail;
+    _recordClosure(keyIdx, isEnd, kfCount, cVal);
     return width;
   }
 
   /// Parses `[[x, y], ...]` straight into `dst[baseOffset + n*6 + fieldOff]`.
   /// When `dst == null`, writes into `_f32Scratch` (growing as needed).
   int _readPointListStrided(
-    int arrPos,
     Float32List? dst,
     int baseOffset,
     int fieldOff,
     int expectedWidth,
   ) {
-    _pos = arrPos;
     _expectByte(0x5B);
     _skipWs();
     if (_pos < _len && _b[_pos] == 0x5D) {
@@ -2156,16 +2178,17 @@ final class _StreamingLottieCompiler {
       _expectByte(0x5D);
 
       if (maxPoints >= 0 && count >= maxPoints) throw _streamBail;
-      final idx = baseOffset + count * 6 + fieldOff;
-      if (dst == null && idx + 6 > out.length) {
+      final point = baseOffset + count * 6;
+      if (dst == null && point + 6 > out.length) {
         var nextCap = out.length * 2;
-        while (nextCap < idx + 6) {
+        while (nextCap < point + 6) {
           nextCap *= 2;
         }
         final next = Float32List(nextCap);
         next.setRange(0, out.length, out);
         out = _f32Scratch = next;
       }
+      final idx = point + fieldOff;
       out[idx] = x;
       out[idx + 1] = y;
       count++;
@@ -2197,7 +2220,10 @@ final class _StreamingLottieCompiler {
       throw _streamBail;
     }
     _linearizeGradientColors(_f32Scratch, 0, stopCount);
-    dst?.setRange(offset, offset + count, _f32Scratch);
+    if (dst != null) {
+      if (offset + count > dst.length) throw _streamBail;
+      dst.setRange(offset, offset + count, _f32Scratch);
+    }
     return count;
   }
 
@@ -2214,7 +2240,7 @@ final class _StreamingLottieCompiler {
     if (_b[_pos] == 0x5B) {
       final count = _readFloat32ArrayIntoScratch();
       if (count < dimensions) throw _streamBail;
-      if (dimensions == 2 && count > 2 && _f64Scratch[2] != z) {
+      if (dimensions == 2 && count > 2 && _sampleZ != z) {
         throw _streamBail;
       }
       for (var i = 0; i < dimensions; i++) {
@@ -2258,51 +2284,28 @@ final class _StreamingLottieCompiler {
     }
   }
 
-  Track _compileAnimatedTrack(
-    int arrPos,
-    int dimensions, {
-    required double z,
-    required bool separateEasing,
-    required bool gamma,
-    required bool isBezier,
-    required int gradientStopCount,
-    void Function(int keyIdx, bool isEnd, int kfCount, bool closed)?
-    onBezierClosed,
-    bool Function()? canFoldEqual,
-  }) {
-    // Pass 1: record byte offset of each keyframe object & count explicit ends.
+  Float32List _ensureTangents(int count) {
+    var t = _comp._tangentsScratch;
+    final needed = count * 4;
+    if (t == null || t.length < needed) {
+      t = _comp._tangentsScratch = Float32List(math.max(64, needed));
+    } else {
+      t.fillRange(0, needed, 0.0);
+    }
+    return t;
+  }
+
+  // Size the track while advancing past k. Decode the fields in a
+  // second pass and keep only the next key offset, regardless of length.
+  (int, int) _countKeys(int arrPos) {
     _pos = arrPos;
     _expectByte(0x5B);
     _skipWs();
     if (_pos < _len && _b[_pos] == 0x5D) throw _streamBail;
 
-    var count = 0;
+    var count = 0, explicitEnds = 0;
     while (true) {
-      if (count >= _kfPosScratch.length) {
-        final next = Int32List(_kfPosScratch.length * 2);
-        next.setRange(0, count, _kfPosScratch);
-        _kfPosScratch = next;
-      }
-      _kfPosScratch[count++] = _pos;
-      _skipValue();
-      _skipWs();
-      final sep = _b[_pos];
-      if (sep == 0x2C) {
-        _pos++;
-        _skipWs();
-        continue;
-      }
-      if (sep == 0x5D) {
-        _pos++;
-        break;
-      }
-      throw _streamBail;
-    }
-
-    // Count explicit ends quickly (rare in modern Lottie, required for sizing).
-    var explicitEnds = 0;
-    for (var i = 0; i < count; i++) {
-      _pos = _kfPosScratch[i];
+      count++;
       _expectByte(0x7B);
       _skipWs();
       var hasE = false, isHold = false;
@@ -2338,13 +2341,35 @@ final class _StreamingLottieCompiler {
           }
           throw _streamBail;
         }
+      } else {
+        _expectByte(0x7D);
       }
-      if (hasE) {
-        if (i == count - 1 && !isHold) throw _streamBail;
-        explicitEnds++;
+      if (hasE) explicitEnds++;
+      _skipWs();
+      final sep = _b[_pos++];
+      if (sep == 0x5D) {
+        if (hasE && !isHold) throw _streamBail;
+        break;
       }
+      if (sep != 0x2C) throw _streamBail;
+      _skipWs();
     }
 
+    return (count, explicitEnds);
+  }
+
+  Track _compileAnimatedTrack(
+    int arrPos,
+    int count,
+    int explicitEnds,
+    int dimensions, {
+    required double z,
+    required bool separateEasing,
+    required bool gamma,
+    required bool isBezier,
+    required int gradientStopCount,
+  }) {
+    var nextKey = arrPos + 1;
     var times = _comp._timesScratch;
     if (times == null || times.length < count) {
       times = _comp._timesScratch = Float64List(math.max(16, count));
@@ -2366,23 +2391,15 @@ final class _StreamingLottieCompiler {
     var maxEaseCount = 0;
     var maxEaseOffset = 0;
 
-    Float32List ensureTangents() {
-      var t = _comp._tangentsScratch;
-      final needed = count * 4;
-      if (t == null || t.length < needed) {
-        t = _comp._tangentsScratch = Float32List(math.max(64, needed));
-      } else {
-        t.fillRange(0, needed, 0.0);
-      }
-      return tangents = t;
-    }
-
     for (var i = 0; i < count; i++) {
-      _pos = _kfPosScratch[i];
+      _pos = nextKey;
+      _skipWs();
       _expectByte(0x7B);
       _skipWs();
 
-      double? tVal;
+      // _readDouble only accepts finite values. Keep the missing-time
+      // sentinel in the same unboxed register as a decoded timestamp.
+      var tVal = double.nan;
       var sPos = -1, ePos = -1, oPos = -1, iPos = -1, toPos = -1, tiPos = -1;
       var hold = false;
 
@@ -2449,7 +2466,9 @@ final class _StreamingLottieCompiler {
         }
       }
 
-      if (tVal == null) throw _streamBail;
+      if (tVal.isNaN) throw _streamBail;
+      _skipWs();
+      nextKey = _pos + 1;
       if (i != 0 && tVal <= times[i - 1]) throw _streamBail;
       times[i] = tVal;
 
@@ -2465,7 +2484,7 @@ final class _StreamingLottieCompiler {
         }
         final tx = _f32Scratch[0], ty = _f32Scratch[1];
         if (tx != 0.0 || ty != 0.0) {
-          final dst = tangents ?? ensureTangents();
+          final dst = tangents ??= _ensureTangents(count);
           dst[i * 4] = tx;
           dst[i * 4 + 1] = ty;
           hasNonZeroTangent = true;
@@ -2482,7 +2501,7 @@ final class _StreamingLottieCompiler {
         }
         final tx = _f32Scratch[0], ty = _f32Scratch[1];
         if (tx != 0.0 || ty != 0.0) {
-          final dst = tangents ?? ensureTangents();
+          final dst = tangents ??= _ensureTangents(count);
           dst[i * 4 + 2] = tx;
           dst[i * 4 + 3] = ty;
           hasNonZeroTangent = true;
@@ -2492,16 +2511,7 @@ final class _StreamingLottieCompiler {
       if (i == 0) {
         if (sPos < 0) throw _streamBail;
         if (isBezier) {
-          width = _decodeBezierInto(
-            sPos,
-            null,
-            0,
-            -1,
-            0,
-            false,
-            count,
-            onBezierClosed,
-          );
+          width = _decodeBezierInto(sPos, null, 0, -1, 0, false, count);
         } else if (gradientStopCount > 0) {
           width = _decodeGradientStopsInto(sPos, gradientStopCount, null, 0);
         } else {
@@ -2514,11 +2524,7 @@ final class _StreamingLottieCompiler {
         }
         stride = options.useSimd && width >= 32 ? (width + 3) & ~3 : width;
         valLen = (count + explicitEnds) * stride;
-        var vBuf = _comp._valuesScratch;
-        if (vBuf == null || vBuf.length < valLen) {
-          vBuf = _comp._valuesScratch = Float32List(math.max(256, valLen));
-        }
-        values = vBuf;
+        values = _comp._sampleStorage(valLen);
         values.setRange(0, width, _f32Scratch);
         if (stride > width) values.fillRange(width, stride, 0.0);
       } else {
@@ -2526,16 +2532,7 @@ final class _StreamingLottieCompiler {
         if (sPos < 0) {
           values.setRange(offset, offset + width, values, previousValue);
         } else if (isBezier) {
-          _decodeBezierInto(
-            sPos,
-            values,
-            offset,
-            width,
-            i,
-            false,
-            count,
-            onBezierClosed,
-          );
+          _decodeBezierInto(sPos, values, offset, width, i, false, count);
         } else if (gradientStopCount > 0) {
           final w = _decodeGradientStopsInto(
             sPos,
@@ -2558,16 +2555,7 @@ final class _StreamingLottieCompiler {
       if (ePos >= 0) {
         final offset = endIndex++ * stride;
         if (isBezier) {
-          _decodeBezierInto(
-            ePos,
-            values,
-            offset,
-            width,
-            i,
-            true,
-            count,
-            onBezierClosed,
-          );
+          _decodeBezierInto(ePos, values, offset, width, i, true, count);
         } else if (gradientStopCount > 0) {
           final w = _decodeGradientStopsInto(
             ePos,
@@ -2674,7 +2662,7 @@ final class _StreamingLottieCompiler {
 
     if (!hasNonZeroTangent) {
       tangents = null;
-      final allowFold = canFoldEqual?.call() ?? true;
+      final allowFold = _closureFlags == null;
       var anyNonHold = false;
       for (var i = 0; i < count; i++) {
         metadata[i] &= ~Keyframes.tangentFlag;
@@ -2730,19 +2718,22 @@ final class _StreamingLottieCompiler {
         : EasingTable.empty;
     final slabPool = _comp._keyframeSlabPool ??= _KeyframeSlabPool(easingTable);
     final timesOff = slabPool.appendTimes(times, count);
-    final valuesOff = slabPool.appendValues(
-      values,
-      valLen,
-      align4: options.useSimd && width >= 32,
-    );
+    final direct = valLen >= _KeyframeSlabPool.directValues;
+    final valuesOff = direct
+        ? 0
+        : slabPool.appendValues(
+            values,
+            valLen,
+            align4: options.useSimd && width >= 32,
+          );
     final metaOff = slabPool.appendMetadata(metadata, metaLen);
     final tangentsOff = tangents != null
-        ? slabPool.appendTangents(tangents!, count * 4)
+        ? slabPool.appendTangents(tangents, count * 4)
         : -1;
     final valuesSafe = Keyframes.valuesRangeSimdSafe(values, 0, valLen);
     return Track.animated(
       Keyframes.slab(
-        slabPool.slab,
+        direct ? slabPool.ownValues(values) : slabPool.slab,
         count: count,
         width: width,
         stride: stride,

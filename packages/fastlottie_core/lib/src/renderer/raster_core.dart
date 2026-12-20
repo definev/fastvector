@@ -245,7 +245,10 @@ final class LottieScene {
     _ThemeCache? themes,
     _ColorTheme? theme,
   ) {
-    final streamed = options.needsIndex
+    // Share the expression scan across the streaming and DOM compilers.
+    // Both need the same answer before discarding unused layer names.
+    final mayExpr = scanBytesForStringExpression(utf8Json);
+    final streamed = options.needsIndex || mayExpr
         ? null
         : _tryCompileLottieBytesStreaming(utf8Json, options);
     if (streamed != null) {
@@ -253,7 +256,11 @@ final class LottieScene {
       return LottieScene._(streamed._compiler, const [], themes, theme);
     }
     return _compile(
-      parseLottieJsonBytes(utf8Json, skipUnusedNames: !options.needsIndex),
+      parseScannedLottieJsonBytes(
+        utf8Json,
+        skipUnusedNames: !options.needsIndex,
+        mayExpr: mayExpr,
+      ),
       options,
       collectWarnings,
       themes,

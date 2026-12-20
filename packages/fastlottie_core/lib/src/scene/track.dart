@@ -20,9 +20,9 @@ final class EasingTable {
 }
 
 /// Shared per-scene keyframe data arena.
-/// Packs all [Keyframes] `times`, `values`, `metadata`, and `tangents` into 4
-/// contiguous TypedData slabs per compiled scene, eliminating thousands of
-/// small per-track TypedData allocations and object headers.
+/// Shares times, metadata, tangents and small value arrays between tracks.
+/// Large tracks store their samples directly in a dedicated values array
+/// to avoid staging and copying them during compilation.
 final class KeyframeSlab {
   KeyframeSlab({
     required this.times,
@@ -412,19 +412,16 @@ class Track {
   Track.fork(Track source)
     : constant = source.constant,
       keyframes = source.keyframes,
-      simd = source.simd,
-      _output = null,
-      gamma = source.gamma;
+      _flags = source._flags;
   Track.constant(List<double> value, {bool gamma = false})
     : this.constantValues(Float32List.fromList(value), gamma: gamma);
-  Track.constantValues(this.constant, {this.gamma = false})
+  Track.constantValues(this.constant, {bool gamma = false})
     : keyframes = null,
-      simd = false,
-      _output = null;
-  Track.animated(Keyframes data, this.simd, {this.gamma = false})
+      _flags = gamma ? _fGamma : 0;
+  Track.animated(Keyframes data, bool simd, {bool gamma = false})
     : constant = null,
       keyframes = data,
-      _output = null;
+      _flags = (simd ? _fSimd : 0) | (gamma ? _fGamma : 0);
 
   static final Float32List _srgbToLinear = _buildSrgbToLinear();
   static const int _lutSize = 4096;
@@ -468,10 +465,16 @@ class Track {
   final Float32List? constant;
   final Keyframes? keyframes;
   int get valueCount => constant?.length ?? keyframes!.width;
-  final bool simd;
+  // Keep the two sampling options in one word, including on static tracks.
+  static const int _fSimd = 1;
+  static const int _fGamma = 2;
+  int _flags;
+  bool get simd => _flags & _fSimd != 0;
+  bool get gamma => _flags & _fGamma != 0;
+  set gamma(bool value) =>
+      _flags = value ? _flags | _fGamma : _flags & ~_fGamma;
   Float32List? _output;
   Float32x4List? _outputSimd;
-  bool gamma;
   var _cursor = 0;
   double _last = double.nan;
   bool get isStatic => constant != null;
@@ -498,6 +501,27 @@ class Track {
     return _evaluate(frame);
   }
 
+  @pragma('vm:prefer-inline')
+  static double _unitProgress(double t) => !(t > 0) ? 0 : (t >= 1 ? 1 : t);
+
+  static int _findSegment(
+    Float64List times,
+    int offset,
+    double frame,
+    int lo,
+    int hi,
+  ) {
+    while (lo + 1 < hi) {
+      final mid = (lo + hi) >> 1;
+      if (times[offset + mid] <= frame) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
   Float32List _evaluate(double frame) {
     final previous = _last;
     _last = frame;
@@ -520,21 +544,18 @@ class Track {
       output.setRange(0, len, values, vOff + (cnt - 1) * stride);
       return output;
     }
-    if (_cursor >= cnt - 1 ||
-        frame < times[tOff + _cursor] ||
-        frame >= times[tOff + _cursor + 1]) {
-      var lo = 0, hi = cnt - 1;
-      while (lo + 1 < hi) {
-        final mid = (lo + hi) >> 1;
-        if (times[tOff + mid] <= frame) {
-          lo = mid;
-        } else {
-          hi = mid;
-        }
+    var key = _cursor;
+    // Playback normally stays on this segment or advances by one.
+    // A seek still has logarithmic cost, even for a very long track.
+    if (frame >= times[tOff + key + 1]) {
+      key++;
+      if (frame >= times[tOff + key + 1]) {
+        key = _findSegment(times, tOff, frame, key + 1, cnt - 1);
       }
-      _cursor = lo;
+      _cursor = key;
+    } else if (frame < times[tOff + key]) {
+      _cursor = key = _findSegment(times, tOff, frame, 0, key);
     }
-    final key = _cursor;
     final a = vOff + key * stride;
     final flags = data.metadata[data.metaOffset + key];
     if (flags & Keyframes.holdFlag != 0) {
@@ -549,12 +570,14 @@ class Track {
     final b = vOff + data.endOffset(key);
     final t0 = times[tOff + key];
     final dt = times[tOff + key + 1] - t0;
-    final fraction = dt <= 0 ? 0.0 : ((frame - t0) / dt).clamp(0.0, 1.0);
+    final fraction = dt <= 0 ? 0.0 : (frame - t0) / dt;
     if (fraction <= 0.0) {
       output.setRange(0, len, values, a);
       return output;
     }
-    if (fraction >= 1.0) {
+    // Match double.clamp's upper bound for NaN as well. The two
+    // endpoint branches already constrain the interpolation fraction.
+    if (!(fraction < 1.0)) {
       output.setRange(0, len, values, b);
       return output;
     }
@@ -566,9 +589,9 @@ class Track {
         ? fraction
         : data.ease(easeOffset, fraction);
     if (spatial != null) {
-      spatial.sample(t.isNaN ? 0.0 : t.clamp(0.0, 1.0), output);
+      spatial.sample(_unitProgress(t), output);
     } else if (gamma) {
-      final clampedP = t.isNaN ? 0.0 : t.clamp(0.0, 1.0);
+      final clampedP = _unitProgress(t);
       final s2l = _srgbToLinear;
       final l2s = _linearToSrgb;
       for (var i = 0; i < len; i++) {
@@ -605,7 +628,6 @@ class Track {
           }
         }
         if (simd && !_isWeb && len >= 32 && data.simdValues != null) {
-          final tv = Float32x4.splat(t);
           final vectors = data.simdValues!;
           final av = a ~/ 4, bv = b ~/ 4;
           final ov = _outputSimd ??= output.buffer.asFloat32x4List(0, len ~/ 4);
@@ -622,7 +644,7 @@ class Track {
               av,
               bv,
               ovLen,
-              tv,
+              t,
               values,
               output,
               a,
@@ -630,6 +652,7 @@ class Track {
               len,
             );
           } else {
+            final tv = Float32x4.splat(t);
             for (var i = 0; i < ovLen; i++) {
               ov[i] =
                   vectors[av + i] + (vectors[bv + i] - vectors[av + i]) * tv;
@@ -686,7 +709,7 @@ class Track {
     int av,
     int bv,
     int ovLen,
-    Float32x4 tv,
+    double t,
     Float32List values,
     Float32List output,
     int a,
@@ -694,6 +717,9 @@ class Track {
     int len,
   ) {
     var i = 0;
+    // Pass the scalar across the call boundary. AOT boxes Float32x4
+    // arguments, but keeps the local splat in a SIMD register.
+    final tv = Float32x4.splat(t);
     final ovLen4 = ovLen - 3;
     while (i < ovLen4) {
       final a0 = vectors[av + i];
@@ -783,17 +809,16 @@ class _SpatialCurve {
   _SpatialCurve._none() : points = Float32List(0), lengths = Float32List(0);
 
   _SpatialCurve(Float32List values, int a, int b, Float32List tangents, int t)
-    : points = Float32List.fromList([
-        values[a],
-        values[a + 1],
-        Track._clampFloat32(values[a] + tangents[t]),
-        Track._clampFloat32(values[a + 1] + tangents[t + 1]),
-        Track._clampFloat32(values[b] + tangents[t + 2]),
-        Track._clampFloat32(values[b + 1] + tangents[t + 3]),
-        values[b],
-        values[b + 1],
-      ]),
+    : points = Float32List(8),
       lengths = Float32List(129) {
+    points[0] = values[a];
+    points[1] = values[a + 1];
+    points[2] = Track._clampFloat32(values[a] + tangents[t]);
+    points[3] = Track._clampFloat32(values[a + 1] + tangents[t + 1]);
+    points[4] = Track._clampFloat32(values[b] + tangents[t + 2]);
+    points[5] = Track._clampFloat32(values[b + 1] + tangents[t + 3]);
+    points[6] = values[b];
+    points[7] = values[b + 1];
     var x = points[0], y = points[1];
     for (var i = 1; i < lengths.length; i++) {
       final t = i / (lengths.length - 1);
@@ -842,7 +867,7 @@ class _SpatialCurve {
     }
     final span = lengths[hi] - lengths[lo];
     final t =
-        (lo + (span == 0 ? 0 : (distance - lengths[lo]) / span)) /
+        (lo + (span == 0 ? 0.0 : (distance - lengths[lo]) / span)) /
         (lengths.length - 1);
     output[0] = _coordinate(t, 0);
     output[1] = _coordinate(t, 1);
