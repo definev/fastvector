@@ -101,6 +101,21 @@ Uint32List _renderCpu(
 
 void main() {
   group('<image> support', () {
+    test('decodes base64 from the href offset and accepts wrapped data', () {
+      final uri = _makeQuadrantPngDataUri();
+      final start = uri.indexOf(',') + 1;
+      final expected = base64Decode(uri.substring(start));
+      for (final gap in ['', ' \r\n\t', '\u00a0', '\u2003']) {
+        final href = uri.replaceRange(start + 5, start + 5, gap);
+        final doc = FastSvgDocument.parse(
+          '<svg width="4" height="4">'
+          '<image width="4" height="4" href="$href"/></svg>',
+        );
+        expect(doc.diagnostics, isEmpty);
+        expect(doc.images.single.encodedBytes, orderedEquals(expected));
+      }
+    });
+
     test(
       'renders embedded PNG with preserveAspectRatio meet, slice, and none',
       () {

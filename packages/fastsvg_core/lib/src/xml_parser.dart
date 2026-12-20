@@ -374,21 +374,26 @@ final class _XmlScanner {
     return null;
   }
 
-  static final _illegalChar = RegExp(
-    r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]',
-    unicode: true,
-  );
   static const _svgUri = 'http://www.w3.org/2000/svg';
   static const _xlinkUri = 'http://www.w3.org/1999/xlink';
 
   XmlElementNode parseDocument() {
-    final illegal = _illegalChar.firstMatch(src);
-    if (illegal != null) {
-      _fail(
-        SvgDiagnosticCode.malformedXml,
-        'Illegal XML character',
-        illegal.start,
-      );
+    // XML 1.0 Char. Validate the whole input, including skipped comments
+    // and foreign content. Report offsets in UTF-16 code units.
+    for (var i = 0; i < len; i++) {
+      final c = src.codeUnitAt(i);
+      if (c >= 0x20 && c < 0xd800) continue;
+      if (c == 9 || c == 10 || c == 13 || (c >= 0xe000 && c <= 0xfffd)) {
+        continue;
+      }
+      if (c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
+        final low = src.codeUnitAt(i + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          i++;
+          continue;
+        }
+      }
+      _fail(SvgDiagnosticCode.malformedXml, 'Illegal XML character', i);
     }
     if (len > 0 && src.codeUnitAt(0) == 0xFEFF) {
       pos = 1;

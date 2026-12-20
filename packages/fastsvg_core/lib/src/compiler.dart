@@ -2318,7 +2318,7 @@ final class _SvgCompiler {
       return null;
     }
     final meta = href.substring(5, comma).trim();
-    final payload = href.substring(comma + 1);
+    final start = comma + 1;
     final isBase64 = meta.toLowerCase().contains(';base64');
     final semi = meta.indexOf(';');
     final mime = (semi >= 0 ? meta.substring(0, semi) : meta)
@@ -2328,7 +2328,8 @@ final class _SvgCompiler {
     Uint8List? bytes;
     if (isBase64) {
       // Quick pre-decode size estimate (~3/4 of base64 char count).
-      if ((payload.length * 3) ~/ 4 > options.limits.maxImageBytes + 64) {
+      if (((href.length - start) * 3) ~/ 4 >
+          options.limits.maxImageBytes + 64) {
         _diag(
           SvgDiagnosticCode.resourceLimitExceeded,
           'Embedded <image> exceeds maxImageBytes (${options.limits.maxImageBytes})',
@@ -2339,8 +2340,19 @@ final class _SvgCompiler {
         return null;
       }
       try {
-        final cleaned = payload.replaceAll(RegExp(r'\s+'), '');
-        bytes = base64Decode(cleaned);
+        // Decode directly from the attribute for unwrapped data. Only
+        // materialize a second string if whitespace might need removal.
+        var i = start;
+        while (i < href.length) {
+          final c = href.codeUnitAt(i);
+          if (c <= 0x20 || c >= 0x80) break;
+          i++;
+        }
+        bytes = i == href.length
+            ? base64.decoder.convert(href, start)
+            : base64Decode(
+                href.substring(start).replaceAll(RegExp(r'\s+'), ''),
+              );
       } on FormatException {
         _diag(
           SvgDiagnosticCode.invalidValue,
@@ -2351,10 +2363,11 @@ final class _SvgCompiler {
         return null;
       }
     } else {
+      final payload = href.substring(start);
       try {
-        bytes = Uint8List.fromList(utf8.encode(Uri.decodeComponent(payload)));
+        bytes = utf8.encode(Uri.decodeComponent(payload));
       } on ArgumentError {
-        bytes = Uint8List.fromList(utf8.encode(payload));
+        bytes = utf8.encode(payload);
       }
     }
 

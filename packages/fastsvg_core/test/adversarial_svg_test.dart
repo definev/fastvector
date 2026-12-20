@@ -51,6 +51,42 @@ const ramp = '<rect width="100%" height="100%" fill="url(#g)"/>';
 const line = 'fill="none" stroke="black" stroke-width="4"';
 
 void main() {
+  test(
+    'XML validation checks skipped content and preserves UTF-16 offsets',
+    () {
+      const prefix = '<svg>\r\n<!--\u{1f310}';
+      FastSvgDocument.parse(
+        '$prefix\t\u0020\ud7ff\ue000\ufffd\u{10ffff}--></svg>',
+      );
+      for (final invalid in [
+        ...List.generate(
+          32,
+          String.fromCharCode,
+        ).where((c) => !'\t\r\n'.contains(c)),
+        '\ud800',
+        '\udfff',
+        '\udc00\ud800',
+        '\udbff\ue000',
+        '\ufffe',
+        '\uffff',
+      ]) {
+        expect(
+          () => FastSvgDocument.parse('$prefix$invalid--></svg>'),
+          throwsA(
+            isA<SvgParseException>()
+                .having(
+                  (e) => e.diagnostic.code,
+                  'code',
+                  SvgDiagnosticCode.malformedXml,
+                )
+                .having((e) => e.diagnostic.line, 'line', 2)
+                .having((e) => e.diagnostic.column, 'column', 7),
+          ),
+        );
+      }
+    },
+  );
+
   for (final attrs in [
     'x="1" x="2"',
     'a="1"b="2"',
