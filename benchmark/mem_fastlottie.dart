@@ -169,6 +169,7 @@ void main(List<String> args) {
   var size = 256;
   var rounds = 3;
   var copies = 1;
+  var cycles = 1;
   var retainCoverage = true;
   var reuseDst = true;
   var baselineOnly = false;
@@ -181,6 +182,9 @@ void main(List<String> args) {
       size = int.parse(arg.substring('--size='.length));
     } else if (arg.startsWith('--rounds=')) {
       rounds = int.parse(arg.substring('--rounds='.length));
+    } else if (arg.startsWith('--cycles=')) {
+      cycles = int.parse(arg.substring('--cycles='.length));
+      if (cycles < 1) throw ArgumentError.value(cycles, 'cycles');
     } else if (arg.startsWith('--copies=')) {
       copies = int.parse(arg.substring('--copies='.length));
     } else if (arg.startsWith('--retain-coverage=')) {
@@ -245,83 +249,103 @@ void main(List<String> args) {
     return;
   }
 
-  // Phase 1 (T1): Compile all (fixtures * copies) scenes into RAM simultaneously.
-  final loaded = <({RasterScene scene, int fxIndex})>[];
-  for (var fi = 0; fi < fixtures.length; fi++) {
-    for (var c = 0; c < copies; c++) {
-      final scene = RasterScene.compileBytes(
-        payloads[fi],
-        const FastLottieOptions(),
-      );
-      loaded.add((scene: scene, fxIndex: fi));
-    }
-  }
-  final t1 = probe.sample();
-
-  // Phase 2 (T2): Render consecutive frames with 1 shared RasterWorkspace & output buffer.
-  final pixelCount = size * size;
-  final pixels = NativePixelBuffer(pixelCount);
-  final ws = RasterWorkspace(
-    initialHeight: size,
-    preferNative: true,
-    retainCoverage: retainCoverage,
-    nativeStroke: true,
-    temporalReuseDst: reuseDst,
-  );
-
-  var checksum = 0x811c9dc5;
-  var totalNonZero = 0;
-  for (final item in loaded) {
-    final frames = fixtures[item.fxIndex].frames;
-    final start = item.scene.start;
-    for (var r = 0; r < rounds; r++) {
-      for (final f in frames) {
-        renderSceneSoftware(item.scene, start + f, pixels, size, size, ws);
+  // Repeat the complete lifecycle in one process, keeping input bytes
+  // resident. Report the final cycle and the first post-dispose sample
+  // without retaining a history that would itself affect the measurement.
+  _MemSample? firstDisposed;
+  int? firstChecksum;
+  for (var cycle = 1; cycle <= cycles; cycle++) {
+    final before = cycle == 1 ? t0 : probe.sample();
+    // Phase 1 (T1): Compile all (fixtures * copies) scenes into RAM simultaneously.
+    final loaded = <({RasterScene scene, int fxIndex})>[];
+    for (var fi = 0; fi < fixtures.length; fi++) {
+      for (var c = 0; c < copies; c++) {
+        final scene = RasterScene.compileBytes(
+          payloads[fi],
+          const FastLottieOptions(),
+        );
+        loaded.add((scene: scene, fxIndex: fi));
       }
     }
-    checksum ^= _fnv1a32(pixels.typedList, pixelCount);
-    totalNonZero += _countNonZero(pixels.typedList, pixelCount);
-  }
-  final wsRetainedBytes = ws.retainedCoverageBytes;
-  final wsScratchBytes = ws.scratchPixelBytes;
-  final t2 = probe.sample();
+    final t1 = probe.sample();
 
-  // Phase 3 (T3): Dispose everything and measure reclaim / leak.
-  ws.dispose();
-  pixels.dispose();
-  for (final item in loaded) {
-    item.scene.dispose();
-  }
-  loaded.clear();
-  final t3 = probe.sample();
+    // Phase 2 (T2): Render consecutive frames with 1 shared RasterWorkspace & output buffer.
+    final pixelCount = size * size;
+    final pixels = NativePixelBuffer(pixelCount);
+    final ws = RasterWorkspace(
+      initialHeight: size,
+      preferNative: true,
+      retainCoverage: retainCoverage,
+      nativeStroke: true,
+      temporalReuseDst: reuseDst,
+    );
 
-  stdout.writeln(
-    jsonEncode({
-      'engine': engineName,
-      'size': size,
-      'rounds': rounds,
-      'fixtures': fixtures.length,
-      'copies': copies,
-      'instances': fixtures.length * copies,
-      'baseline_only': false,
-      't0_phys': t0.phys,
-      't1_phys': t1.phys,
-      't2_phys': t2.phys,
-      't3_phys': t3.phys,
-      't0_rss': t0.rss,
-      't1_rss': t1.rss,
-      't2_rss': t2.rss,
-      't3_rss': t3.rss,
-      't0_c_in_use': t0.cInUse,
-      't1_c_in_use': t1.cInUse,
-      't2_c_in_use': t2.cInUse,
-      't3_c_in_use': t3.cInUse,
-      'ws_retained_coverage_bytes': wsRetainedBytes,
-      'ws_scratch_pixel_bytes': wsScratchBytes,
-      'max_rss_bytes': ProcessInfo.maxRss,
-      'checksum': checksum,
-      'non_zero_pixels': totalNonZero,
-    }),
-  );
+    var checksum = 0x811c9dc5;
+    var totalNonZero = 0;
+    for (final item in loaded) {
+      final frames = fixtures[item.fxIndex].frames;
+      final start = item.scene.start;
+      for (var r = 0; r < rounds; r++) {
+        for (final f in frames) {
+          renderSceneSoftware(item.scene, start + f, pixels, size, size, ws);
+        }
+      }
+      checksum ^= _fnv1a32(pixels.typedList, pixelCount);
+      totalNonZero += _countNonZero(pixels.typedList, pixelCount);
+    }
+    final wsRetainedBytes = ws.retainedCoverageBytes;
+    final wsScratchBytes = ws.scratchPixelBytes;
+    final t2 = probe.sample();
+
+    // Phase 3 (T3): Dispose everything and measure reclaim / leak.
+    ws.dispose();
+    pixels.dispose();
+    for (final item in loaded) {
+      item.scene.dispose();
+    }
+    loaded.clear();
+    final t3 = probe.sample();
+
+    firstDisposed ??= t3;
+    firstChecksum ??= checksum;
+    if (checksum != firstChecksum) {
+      throw StateError('Checksum changed on cycle $cycle');
+    }
+    if (cycle != cycles) continue;
+    stdout.writeln(
+      jsonEncode({
+        'engine': engineName,
+        if (cycles > 1) ...{
+          'cycles': cycles,
+          'first_disposed_phys': firstDisposed.phys,
+          'first_disposed_rss': firstDisposed.rss,
+          'first_disposed_c_in_use': firstDisposed.cInUse,
+        },
+        'size': size,
+        'rounds': rounds,
+        'fixtures': fixtures.length,
+        'copies': copies,
+        'instances': fixtures.length * copies,
+        'baseline_only': false,
+        't0_phys': before.phys,
+        't1_phys': t1.phys,
+        't2_phys': t2.phys,
+        't3_phys': t3.phys,
+        't0_rss': before.rss,
+        't1_rss': t1.rss,
+        't2_rss': t2.rss,
+        't3_rss': t3.rss,
+        't0_c_in_use': before.cInUse,
+        't1_c_in_use': t1.cInUse,
+        't2_c_in_use': t2.cInUse,
+        't3_c_in_use': t3.cInUse,
+        'ws_retained_coverage_bytes': wsRetainedBytes,
+        'ws_scratch_pixel_bytes': wsScratchBytes,
+        'max_rss_bytes': ProcessInfo.maxRss,
+        'checksum': checksum,
+        'non_zero_pixels': totalNonZero,
+      }),
+    );
+  }
   probe.dispose();
 }
