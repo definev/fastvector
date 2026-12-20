@@ -4,6 +4,7 @@ part of '../renderer/raster_core.dart';
 const int _xfStatic = 1;
 const int _xfStaticChain = 2;
 const int _xfTransOnly = 4;
+const int _xfShift = 3;
 
 // Flat draw command opcodes.
 const int _opLayerSimple = 0;
@@ -39,13 +40,11 @@ final class _FlatScene {
   _FlatScene({
     required this.transformCount,
     required this.parentIdx,
-    required this.xfFlags,
-    required this.xfFrameMapIdx,
+    required this.xfInfo,
     required this.bakedLocal,
     required this.xfTransforms,
     required this.frameMaps,
     required this.opCount,
-    required this.opcodes,
     required this.args,
     required this.layerIp,
     required this.layerOp,
@@ -66,16 +65,18 @@ final class _FlatScene {
   // --- Topo-sorted Transform Table (parentIdx[i] < i, -1 = root) ---
   final int transformCount;
   final Int32List parentIdx;
-  final Uint8List xfFlags;
-  final Uint16List xfFrameMapIdx; // 0 = root frame, >0 = index into frameMaps
-  final Float64List bakedLocal; // 6 doubles per transform (a, b, c, d, tx, ty)
+  // Low three bits are flags. Static nodes carry an offset into bakedLocal,
+  // animated nodes carry their frame map index (zero for the root frame).
+  final Uint32List xfInfo;
+  final Float64List bakedLocal; // 6 doubles per static transform
   final List<_Transform?> xfTransforms; // null when _xfStatic
   final Float64List frameMaps; // stride 2: [invStretch, bias] (index 0 = 1, 0)
 
   // --- Flat Draw Command Stream (painter's order: back-to-front) ---
   final int opCount;
-  final Uint8List opcodes;
-  final Int32List args; // stride 4 per op: [arg0, arg1, arg2, arg3]
+  // Four contiguous words per command. The last word contains the
+  // three-bit opcode and its unsigned flags (or precomp depth/opacity).
+  final Int32List args;
 
   // --- Simple Layer Metadata (SoA) ---
   final Float64List layerIp;
@@ -137,26 +138,47 @@ final class _FlatScene {
   Float64List? _canvasWorldMats;
   Int32List? _canvasStamp;
   int _canvasGen = 0;
-  Int32List? _canvasAlphaStack;
+  Uint8List? _canvasAlphaStack;
   Float64List? _canvasPrecompFrameStack;
   Int32List? _canvasPrecompAlphaStack;
 
   static _FlatScene compile(_Compiler rootComp) {
-    final parentIdxList = <int>[];
-    final xfFlagsList = <int>[];
-    final xfFrameMapIdxList = <int>[];
-    final bakedLocalList = <double>[];
+    final initLayers = rootComp.layers.length;
+    var parentIdxBuf = Int32List(math.max(8, initLayers));
+    var xfInfoBuf = Uint32List(math.max(8, initLayers));
+    var xfCount = 0;
+    var bakedLocalList = Float64List(0);
+    var bakedLength = 0;
     final xfTransformsList = <_Transform?>[];
     // frameMaps[0] = (1.0, 0.0) for root composition frame.
-    final frameMapsList = <double>[1.0, 0.0];
+    var frameMapsBuf = Float64List(2)
+      ..[0] = 1.0
+      ..[1] = 0.0;
+    var frameMapsLen = 2;
 
     int addFrameMap(double invStretch, double bias) {
       if ((invStretch - 1.0).abs() < 1e-12 && bias.abs() < 1e-12) return 0;
-      final idx = frameMapsList.length ~/ 2;
+      final idx = frameMapsLen >>> 1;
       if (idx >= 65535) return -1;
-      frameMapsList
-        ..add(invStretch)
-        ..add(bias);
+      if (frameMapsLen + 2 > frameMapsBuf.length) {
+        frameMapsBuf = Float64List(frameMapsBuf.length * 2)
+          ..setRange(0, frameMapsLen, frameMapsBuf);
+      }
+      frameMapsBuf[frameMapsLen++] = invStretch;
+      frameMapsBuf[frameMapsLen++] = bias;
+      return idx;
+    }
+
+    int allocTransform(int parent, int info, _Transform? transform) {
+      final idx = xfCount++;
+      if (idx == parentIdxBuf.length) {
+        final next = idx * 2;
+        parentIdxBuf = Int32List(next)..setRange(0, idx, parentIdxBuf);
+        xfInfoBuf = Uint32List(next)..setRange(0, idx, xfInfoBuf);
+      }
+      parentIdxBuf[idx] = parent;
+      xfInfoBuf[idx] = info;
+      xfTransformsList.add(transform);
       return idx;
     }
 
@@ -183,52 +205,41 @@ final class _FlatScene {
           b.abs() < 1e-12 &&
           c.abs() < 1e-12 &&
           (d - 1.0).abs() < 1e-12;
-      final idx = parentIdxList.length;
-      parentIdxList.add(parent);
       var f = _xfStatic;
       if (staticChain) f |= _xfStaticChain;
       if (isTransOnly) f |= _xfTransOnly;
-      xfFlagsList.add(f);
-      xfFrameMapIdxList.add(0);
-      bakedLocalList
-        ..add(a)
-        ..add(b)
-        ..add(c)
-        ..add(d)
-        ..add(tx)
-        ..add(ty);
-      xfTransformsList.add(null);
-      return idx;
+      final offset = bakedLength;
+      bakedLength += 6;
+      if (bakedLength > bakedLocalList.length) {
+        bakedLocalList = Float64List(math.max(48, offset * 2))
+          ..setRange(0, offset, bakedLocalList);
+      }
+      bakedLocalList[offset] = a;
+      bakedLocalList[offset + 1] = b;
+      bakedLocalList[offset + 2] = c;
+      bakedLocalList[offset + 3] = d;
+      bakedLocalList[offset + 4] = tx;
+      bakedLocalList[offset + 5] = ty;
+      return allocTransform(parent, (offset << _xfShift) | f, null);
     }
 
-    int addDynamicTransform(int parent, _Transform t, int frameMapIdx) {
-      final idx = parentIdxList.length;
-      parentIdxList.add(parent);
-      xfFlagsList.add(t.isTranslationOnly ? _xfTransOnly : 0);
-      xfFrameMapIdxList.add(frameMapIdx);
-      bakedLocalList
-        ..add(1.0)
-        ..add(0.0)
-        ..add(0.0)
-        ..add(1.0)
-        ..add(0.0)
-        ..add(0.0);
-      xfTransformsList.add(t);
-      return idx;
-    }
+    int addDynamicTransform(int parent, _Transform t, int frameMapIdx) =>
+        allocTransform(parent, frameMapIdx << _xfShift, t);
 
     final tmp6 = Float64List(6);
     void evalStaticLocal(_Transform t, Float64List out) {
       _composeAffine(t, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, out);
     }
 
-    final opcodesList = <int>[];
-    final argsList = <int>[];
-    final layerIpList = <double>[];
-    final layerOpList = <double>[];
+    var opCount = 0;
+    var argsList = Int32List(0);
+    var layerIpBuf = Float64List(initLayers);
+    var layerOpBuf = Float64List(initLayers);
+    var layerMetaCount = 0;
     final layerOpacityTracksList = <Track?>[];
     final groupOpacityTracksList = <Track>[];
-    final precompMetaList = <double>[];
+    var precompMetaBuf = Float64List(0);
+    var precompMetaLen = 0;
     final precompOpacityTracksList = <Track?>[];
     final stylesList = <_Style>[];
     final complexLayersList = <_Layer>[];
@@ -236,19 +247,20 @@ final class _FlatScene {
     final complexParentXfList = <int>[];
 
     // Top-level blocks for Timeline Visibility Interval Index.
-    final topIp = <double>[];
-    final topOp = <double>[];
-    final topPcStart = <int>[];
+    final topLayers = <_Layer>[];
     final topPcEnd = <int>[];
 
     int emitOp(int op, int a0, int a1, int a2, int a3) {
-      final pc = opcodesList.length;
-      opcodesList.add(op);
-      argsList
-        ..add(a0)
-        ..add(a1)
-        ..add(a2)
-        ..add(a3);
+      final pc = opCount++;
+      final base = pc * 4;
+      if (base == argsList.length) {
+        argsList = Int32List(math.max(32, base * 2))
+          ..setRange(0, base, argsList);
+      }
+      argsList[base] = a0;
+      argsList[base + 1] = a1;
+      argsList[base + 2] = a2;
+      argsList[base + 3] = (a3 << 3) | op;
       return pc;
     }
 
@@ -266,93 +278,52 @@ final class _FlatScene {
       int precompDepth,
       bool recordTopLevel,
     ) {
-      final layerToXf = Map<_Layer, int>.identity();
+      // Only parent nodes can be requested more than once. Keep the
+      // table lazy for compositions of unrelated layers.
+      Map<_Layer, int>? parentTransforms;
+      final chain = <_Layer>[];
+      final baseIsStaticChain =
+          compBaseXf == -1 || (xfInfoBuf[compBaseXf] & _xfStaticChain) != 0;
 
-      int ensureLayerTransform(_Layer layer) {
-        final cached = layerToXf[layer];
-        if (cached != null) return cached;
-
-        if (!layer.hasAnySpatialTransform) {
-          return layerToXf[layer] = compBaseXf;
+      // Materialize a pending local transform at its first consumer. Pass
+      // the six scalars directly so recursive groups need no captured state.
+      int materialize(
+        int base,
+        double a,
+        double b,
+        double c,
+        double d,
+        double tx,
+        double ty,
+      ) {
+        if (base < 0) return addStaticBaked(-1, true, a, b, c, d, tx, ty);
+        if (xfInfoBuf[base] & _xfStaticChain == 0) {
+          return addStaticBaked(base, false, a, b, c, d, tx, ty);
         }
+        final pb = xfInfoBuf[base] >>> _xfShift;
+        final pa = bakedLocalList[pb], pbb = bakedLocalList[pb + 1];
+        final pc = bakedLocalList[pb + 2], pd = bakedLocalList[pb + 3];
+        return addStaticBaked(
+          -1,
+          true,
+          pa * a + pc * b,
+          pbb * a + pd * b,
+          pa * c + pc * d,
+          pbb * c + pd * d,
+          pa * tx + pc * ty + bakedLocalList[pb + 4],
+          pbb * tx + pd * ty + bakedLocalList[pb + 5],
+        );
+      }
 
-        final baseIsStaticChain =
-            compBaseXf == -1 || (xfFlagsList[compBaseXf] & _xfStaticChain) != 0;
-
-        if (layer.hasStaticSpatialChain && baseIsStaticChain) {
-          final chain = <_Layer>[];
-          for (_Layer? p = layer; p != null; p = p.parent) {
-            chain.add(p);
-          }
-          var a = 1.0, b = 0.0, c = 0.0, d = 1.0, tx = 0.0, ty = 0.0;
-          if (compBaseXf != -1) {
-            final pb = compBaseXf * 6;
-            a = bakedLocalList[pb];
-            b = bakedLocalList[pb + 1];
-            c = bakedLocalList[pb + 2];
-            d = bakedLocalList[pb + 3];
-            tx = bakedLocalList[pb + 4];
-            ty = bakedLocalList[pb + 5];
-          }
-          for (var i = chain.length - 1; i >= 0; i--) {
-            final t = chain[i].transform;
-            if (!t.isSpatialIdentity) {
-              _composeAffine(t, 0.0, a, b, c, d, tx, ty, tmp6);
-              a = tmp6[0];
-              b = tmp6[1];
-              c = tmp6[2];
-              d = tmp6[3];
-              tx = tmp6[4];
-              ty = tmp6[5];
-            }
-          }
-          return layerToXf[layer] = addStaticBaked(
-            -1,
-            true,
-            a,
-            b,
-            c,
-            d,
-            tx,
-            ty,
-          );
-        }
-
-        final parentXf = layer.parent == null
-            ? compBaseXf
-            : ensureLayerTransform(layer.parent!);
+      int appendTransform(_Layer layer, int parentXf) {
         final t = layer.transform;
         if (t.isSpatialIdentity) {
-          return layerToXf[layer] = parentXf;
+          return parentXf;
         }
         if (t.isSpatialStatic) {
           evalStaticLocal(t, tmp6);
-          final parentStaticChain =
-              parentXf == -1 || (xfFlagsList[parentXf] & _xfStaticChain) != 0;
-          if (parentStaticChain && parentXf != -1) {
-            final pb = parentXf * 6;
-            final pa = bakedLocalList[pb];
-            final pbb = bakedLocalList[pb + 1];
-            final pc = bakedLocalList[pb + 2];
-            final pd = bakedLocalList[pb + 3];
-            final ptx = bakedLocalList[pb + 4];
-            final pty = bakedLocalList[pb + 5];
-            final la = tmp6[0], lb = tmp6[1], lc = tmp6[2], ld = tmp6[3];
-            final ltx = tmp6[4], lty = tmp6[5];
-            return layerToXf[layer] = addStaticBaked(
-              -1,
-              true,
-              pa * la + pc * lb,
-              pbb * la + pd * lb,
-              pa * lc + pc * ld,
-              pbb * lc + pd * ld,
-              pa * ltx + pc * lty + ptx,
-              pbb * ltx + pd * lty + pty,
-            );
-          }
-          return layerToXf[layer] = addStaticBaked(
+          return materialize(
             parentXf,
-            parentStaticChain,
             tmp6[0],
             tmp6[1],
             tmp6[2],
@@ -361,7 +332,100 @@ final class _FlatScene {
             tmp6[5],
           );
         }
-        return layerToXf[layer] = addDynamicTransform(parentXf, t, frameMapIdx);
+        return addDynamicTransform(parentXf, t, frameMapIdx);
+      }
+
+      int ensureLayerTransform(_Layer layer) {
+        if (!layer.hasAnySpatialTransform) return compBaseXf;
+        if (layer.hasChildren) {
+          final cached = parentTransforms?[layer];
+          if (cached != null) return cached;
+        }
+        chain.clear();
+        var parentXf = compBaseXf;
+        _Layer? node = layer;
+        while (node != null && node.hasAnySpatialTransform) {
+          if (node.hasStaticSpatialChain && baseIsStaticChain) {
+            // Bake an entirely static prefix into one node, preserving
+            // the original parent-to-child order of floating point ops.
+            final first = chain.length;
+            for (_Layer? p = node; p != null; p = p.parent) {
+              final cached = parentTransforms?[p];
+              // A near-identity matrix may have been elided for drawing.
+              // Only resume from a prefix with all six exact coefficients.
+              if (cached != null && cached >= 0) {
+                parentXf = cached;
+                break;
+              }
+              if (!p.transform.isSpatialIdentity ||
+                  p.childCount > 1 ||
+                  p.group != null ||
+                  p.child != null) {
+                chain.add(p);
+              }
+            }
+            var a = 1.0, b = 0.0, c = 0.0, d = 1.0, tx = 0.0, ty = 0.0;
+            if (parentXf != -1) {
+              final pb = xfInfoBuf[parentXf] >>> _xfShift;
+              a = bakedLocalList[pb];
+              b = bakedLocalList[pb + 1];
+              c = bakedLocalList[pb + 2];
+              d = bakedLocalList[pb + 3];
+              tx = bakedLocalList[pb + 4];
+              ty = bakedLocalList[pb + 5];
+            }
+            for (var i = chain.length - 1; i >= first; i--) {
+              final current = chain[i];
+              _composeAffine(current.transform, 0.0, a, b, c, d, tx, ty, tmp6);
+              a = tmp6[0];
+              b = tmp6[1];
+              c = tmp6[2];
+              d = tmp6[3];
+              tx = tmp6[4];
+              ty = tmp6[5];
+              // A drawable ancestor or branch point will be requested
+              // again. Keep single-use null layers folded into their child.
+              if (i > first &&
+                  (current.childCount > 1 ||
+                      current.group != null ||
+                      current.child != null)) {
+                (parentTransforms ??= Map.identity())[current] = addStaticBaked(
+                  -1,
+                  true,
+                  a,
+                  b,
+                  c,
+                  d,
+                  tx,
+                  ty,
+                );
+              }
+            }
+            chain.length = first;
+            parentXf = addStaticBaked(-1, true, a, b, c, d, tx, ty);
+            if (node.hasChildren) {
+              (parentTransforms ??= Map.identity())[node] = parentXf;
+            }
+            break;
+          }
+          chain.add(node);
+          node = node.parent;
+          if (node != null) {
+            final cached = parentTransforms?[node];
+            if (cached != null) {
+              parentXf = cached;
+              break;
+            }
+          }
+        }
+        for (var i = chain.length - 1; i >= 0; i--) {
+          final current = chain[i];
+          parentXf = appendTransform(current, parentXf);
+          if (current.hasChildren) {
+            (parentTransforms ??= Map.identity())[current] = parentXf;
+          }
+        }
+        return parentXf;
       }
 
       void emitGroup(
@@ -429,39 +493,7 @@ final class _FlatScene {
             }
           } else {
             if (curHasPending) {
-              final baseIsStaticChain =
-                  curBaseXf == -1 ||
-                  (xfFlagsList[curBaseXf] & _xfStaticChain) != 0;
-              if (baseIsStaticChain && curBaseXf != -1) {
-                final pb = curBaseXf * 6;
-                final pa = bakedLocalList[pb];
-                final pbb = bakedLocalList[pb + 1];
-                final pc = bakedLocalList[pb + 2];
-                final pd = bakedLocalList[pb + 3];
-                final ptx = bakedLocalList[pb + 4];
-                final pty = bakedLocalList[pb + 5];
-                curBaseXf = addStaticBaked(
-                  -1,
-                  true,
-                  pa * ca + pc * cb,
-                  pbb * ca + pd * cb,
-                  pa * cc + pc * cd,
-                  pbb * cc + pd * cd,
-                  pa * ctx + pc * cty + ptx,
-                  pbb * ctx + pd * cty + pty,
-                );
-              } else {
-                curBaseXf = addStaticBaked(
-                  curBaseXf,
-                  baseIsStaticChain,
-                  ca,
-                  cb,
-                  cc,
-                  cd,
-                  ctx,
-                  cty,
-                );
-              }
+              curBaseXf = materialize(curBaseXf, ca, cb, cc, cd, ctx, cty);
               curHasPending = false;
               ca = 1.0;
               cb = 0.0;
@@ -474,48 +506,9 @@ final class _FlatScene {
           }
         }
 
-        var materializedStyleXf = -2;
-        int resolveStyleXf() {
-          if (materializedStyleXf != -2) return materializedStyleXf;
-          if (!curHasPending) {
-            return materializedStyleXf = curBaseXf;
-          }
-          final baseIsStaticChain =
-              curBaseXf == -1 || (xfFlagsList[curBaseXf] & _xfStaticChain) != 0;
-          if (baseIsStaticChain && curBaseXf != -1) {
-            final pb = curBaseXf * 6;
-            final pa = bakedLocalList[pb];
-            final pbb = bakedLocalList[pb + 1];
-            final pc = bakedLocalList[pb + 2];
-            final pd = bakedLocalList[pb + 3];
-            final ptx = bakedLocalList[pb + 4];
-            final pty = bakedLocalList[pb + 5];
-            return materializedStyleXf = addStaticBaked(
-              -1,
-              true,
-              pa * ca + pc * cb,
-              pbb * ca + pd * cb,
-              pa * cc + pc * cd,
-              pbb * cc + pd * cd,
-              pa * ctx + pc * cty + ptx,
-              pbb * ctx + pd * cty + pty,
-            );
-          }
-          return materializedStyleXf = addStaticBaked(
-            curBaseXf,
-            baseIsStaticChain,
-            ca,
-            cb,
-            cc,
-            cd,
-            ctx,
-            cty,
-          );
-        }
-
-        final draws = group.softwareDraws;
-        for (var i = draws.length - 1; i >= 0; i--) {
-          final d = draws[i];
+        var styleXf = curHasPending ? -2 : curBaseXf;
+        for (var i = group.drawCount - 1; i >= 0; i--) {
+          final d = group.drawAt(i);
           if (d is _Group) {
             emitGroup(
               d,
@@ -539,11 +532,13 @@ final class _FlatScene {
             if (staticAlpha == 0) continue;
             final styleIdx = stylesList.length;
             stylesList.add(d);
-            final xfIdx = resolveStyleXf();
+            if (styleXf == -2) {
+              styleXf = materialize(curBaseXf, ca, cb, cc, cd, ctx, cty);
+            }
             emitOp(
               _opDrawStyle,
               styleIdx,
-              xfIdx,
+              styleXf,
               staticAlpha,
               nextStable ? _styleFlagStableTransform : 0,
             );
@@ -552,7 +547,7 @@ final class _FlatScene {
 
         if (dynamicOpacityPc != -1) {
           emitOp(_opGroupOpacityPop, opacityDepth, 0, 0, 0);
-          patchArg1(dynamicOpacityPc, opcodesList.length);
+          patchArg1(dynamicOpacityPc, opCount);
         }
       }
 
@@ -565,7 +560,6 @@ final class _FlatScene {
           continue;
         }
 
-        final blockStartPc = opcodesList.length;
         final isSimpleBase =
             layer.matte == null &&
             !layer.hasActiveMasks &&
@@ -590,9 +584,16 @@ final class _FlatScene {
             }
           }
 
-          final layerMetaIdx = layerIpList.length;
-          layerIpList.add(layer.ip);
-          layerOpList.add(layer.op);
+          final layerMetaIdx = layerMetaCount++;
+          if (layerMetaIdx == layerIpBuf.length) {
+            final next = math.max(8, layerMetaIdx * 2);
+            layerIpBuf = Float64List(next)
+              ..setRange(0, layerMetaIdx, layerIpBuf);
+            layerOpBuf = Float64List(next)
+              ..setRange(0, layerMetaIdx, layerOpBuf);
+          }
+          layerIpBuf[layerMetaIdx] = layer.ip;
+          layerOpBuf[layerMetaIdx] = layer.op;
           layerOpacityTracksList.add(hasDynOpacity ? opTrack : null);
 
           final layerBeginPc = emitOp(
@@ -604,7 +605,7 @@ final class _FlatScene {
           );
 
           final layerXf = ensureLayerTransform(layer);
-          final beforeStyles = opcodesList.length;
+          final beforeStyles = opCount;
           emitGroup(
             layer.group!,
             layerXf,
@@ -620,20 +621,16 @@ final class _FlatScene {
             compStableChain && layer.hasStaticSpatialChain,
           );
 
-          if (opcodesList.length == beforeStyles) {
-            opcodesList.removeLast();
-            argsList.length -= 4;
-            layerIpList.removeLast();
-            layerOpList.removeLast();
+          if (opCount == beforeStyles) {
+            opCount--;
+            layerMetaCount--;
             layerOpacityTracksList.removeLast();
             continue;
           }
-          patchArg1(layerBeginPc, opcodesList.length);
+          patchArg1(layerBeginPc, opCount);
           if (recordTopLevel) {
-            topIp.add(layer.ip);
-            topOp.add(layer.op);
-            topPcStart.add(blockStartPc);
-            topPcEnd.add(opcodesList.length);
+            topLayers.add(layer);
+            topPcEnd.add(opCount);
           }
           continue;
         }
@@ -670,13 +667,17 @@ final class _FlatScene {
 
             final layerXf = ensureLayerTransform(layer);
             final metaIdx = precompOpacityTracksList.length;
-            precompMetaList
-              ..add(layer.ip)
-              ..add(layer.op)
-              ..add(layer.offset)
-              ..add(invStretch)
-              ..add(child.width)
-              ..add(child.height);
+            if (precompMetaLen + _precompMetaStride > precompMetaBuf.length) {
+              precompMetaBuf = Float64List(
+                math.max(_precompMetaStride * 4, precompMetaLen * 2),
+              )..setRange(0, precompMetaLen, precompMetaBuf);
+            }
+            precompMetaBuf[precompMetaLen++] = layer.ip;
+            precompMetaBuf[precompMetaLen++] = layer.op;
+            precompMetaBuf[precompMetaLen++] = layer.offset;
+            precompMetaBuf[precompMetaLen++] = invStretch;
+            precompMetaBuf[precompMetaLen++] = child.width;
+            precompMetaBuf[precompMetaLen++] = child.height;
             precompOpacityTracksList.add(hasDynOpacity ? opTrack : null);
 
             final pushPc = emitOp(
@@ -688,7 +689,7 @@ final class _FlatScene {
                   (precompDepth << 1) |
                   (hasDynOpacity ? 1 : 0),
             );
-            final beforeChild = opcodesList.length;
+            final beforeChild = opCount;
             emitCompiler(
               child,
               layerXf,
@@ -700,20 +701,17 @@ final class _FlatScene {
               false,
             );
 
-            if (opcodesList.length == beforeChild) {
-              opcodesList.removeLast();
-              argsList.length -= 4;
-              precompMetaList.length -= _precompMetaStride;
+            if (opCount == beforeChild) {
+              opCount--;
+              precompMetaLen -= _precompMetaStride;
               precompOpacityTracksList.removeLast();
               continue;
             }
             emitOp(_opPopPrecomp, precompDepth, 0, 0, 0);
-            patchArg1(pushPc, opcodesList.length);
+            patchArg1(pushPc, opCount);
             if (recordTopLevel) {
-              topIp.add(layer.ip);
-              topOp.add(layer.op);
-              topPcStart.add(blockStartPc);
-              topPcEnd.add(opcodesList.length);
+              topLayers.add(layer);
+              topPcEnd.add(opCount);
             }
             continue;
           }
@@ -726,75 +724,53 @@ final class _FlatScene {
         complexParentXfList.add(compBaseXf);
         emitOp(_opLayerComplex, complexIdx, 0, 0, 0);
         if (recordTopLevel) {
-          topIp.add(layer.ip);
-          topOp.add(layer.op);
-          topPcStart.add(blockStartPc);
-          topPcEnd.add(opcodesList.length);
+          topLayers.add(layer);
+          topPcEnd.add(opCount);
         }
       }
     }
 
-    emitCompiler(rootComp, -1, true, 0, 1.0, 0.0, 0, true);
-
-    // Build optional Timeline Visibility Interval Index for staggered scenes.
-    var intervalTimes = Float64List(0);
-    var intervalRangeOffset = Int32List(0);
-    var activeRanges = Int32List(0);
-
-    if (topIp.length >= 24 && rootComp.end > rootComp.start) {
-      final start = rootComp.start;
-      final end = rootComp.end;
-      final bSet = <double>{start, end};
-      for (var i = 0; i < topIp.length; i++) {
-        final ip = topIp[i];
-        final op = topOp[i];
-        if (ip > start && ip < end) bSet.add(ip);
-        if (op > start && op < end) bSet.add(op);
-      }
-      if (bSet.length >= 3 && bSet.length <= 513) {
-        final sorted = bSet.toList()..sort();
-        final kCount = sorted.length - 1;
-        final offsets = Int32List(kCount + 1);
-        final ranges = <int>[];
-        for (var k = 0; k < kCount; k++) {
-          offsets[k] = ranges.length;
-          final mid = (sorted[k] + sorted[k + 1]) * 0.5;
-          for (var i = 0; i < topIp.length; i++) {
-            if (mid >= topIp[i] && mid < topOp[i]) {
-              final s = topPcStart[i];
-              final e = topPcEnd[i];
-              // Coalesce only within this interval. Earlier offsets refer
-              // to completed ranges and must remain valid.
-              if (ranges.length > offsets[k] && ranges.last == s) {
-                ranges[ranges.length - 1] = e;
-              } else {
-                ranges
-                  ..add(s)
-                  ..add(e);
-              }
-            }
-          }
-        }
-        offsets[kCount] = ranges.length;
-        intervalTimes = Float64List.fromList(sorted);
-        intervalRangeOffset = offsets;
-        activeRanges = Int32List.fromList(ranges);
-      }
-    }
+    emitCompiler(
+      rootComp,
+      -1,
+      true,
+      0,
+      1.0,
+      0.0,
+      0,
+      rootComp.layers.length >= 24,
+    );
+    final (intervalTimes, intervalRangeOffset, activeRanges) = _visibilityIndex(
+      rootComp,
+      topLayers,
+      topPcEnd,
+    );
 
     return _FlatScene(
-      transformCount: parentIdxList.length,
-      parentIdx: Int32List.fromList(parentIdxList),
-      xfFlags: Uint8List.fromList(xfFlagsList),
-      xfFrameMapIdx: Uint16List.fromList(xfFrameMapIdxList),
-      bakedLocal: Float64List.fromList(bakedLocalList),
+      transformCount: xfCount,
+      parentIdx: xfCount == parentIdxBuf.length
+          ? parentIdxBuf
+          : parentIdxBuf.sublist(0, xfCount),
+      xfInfo: xfCount == xfInfoBuf.length
+          ? xfInfoBuf
+          : xfInfoBuf.sublist(0, xfCount),
+      bakedLocal: bakedLength == bakedLocalList.length
+          ? bakedLocalList
+          : bakedLocalList.sublist(0, bakedLength),
       xfTransforms: List<_Transform?>.of(xfTransformsList, growable: false),
-      frameMaps: Float64List.fromList(frameMapsList),
-      opCount: opcodesList.length,
-      opcodes: Uint8List.fromList(opcodesList),
-      args: Int32List.fromList(argsList),
-      layerIp: Float64List.fromList(layerIpList),
-      layerOp: Float64List.fromList(layerOpList),
+      frameMaps: frameMapsLen == frameMapsBuf.length
+          ? frameMapsBuf
+          : frameMapsBuf.sublist(0, frameMapsLen),
+      opCount: opCount,
+      args: argsList.length == opCount * 4
+          ? argsList
+          : argsList.sublist(0, opCount * 4),
+      layerIp: layerMetaCount == layerIpBuf.length
+          ? layerIpBuf
+          : layerIpBuf.sublist(0, layerMetaCount),
+      layerOp: layerMetaCount == layerOpBuf.length
+          ? layerOpBuf
+          : layerOpBuf.sublist(0, layerMetaCount),
       layerOpacityTracks: List<Track?>.of(
         layerOpacityTracksList,
         growable: false,
@@ -803,7 +779,9 @@ final class _FlatScene {
         groupOpacityTracksList,
         growable: false,
       ),
-      precompMeta: Float64List.fromList(precompMetaList),
+      precompMeta: precompMetaLen == precompMetaBuf.length
+          ? precompMetaBuf
+          : precompMetaBuf.sublist(0, precompMetaLen),
       precompOpacityTracks: List<Track?>.of(
         precompOpacityTracksList,
         growable: false,
@@ -819,8 +797,119 @@ final class _FlatScene {
     );
   }
 
+  // Each top-level block occupies [previousEnd, end) in painter order.
+  // At a boundary between blocks we need a PC exactly where visibility
+  // changes. The symmetric difference of two time spans has at most two
+  // pieces. Count those endpoints before allocating any range storage.
+  static (Float64List, Int32List, Int32List) _visibilityIndex(
+    _Compiler root,
+    List<_Layer> blocks,
+    List<int> ends,
+  ) {
+    final start = root.start, end = root.end;
+    if (blocks.length >= 24 && end > start) {
+      final times = <double>{start, end};
+      for (final layer in blocks) {
+        if (layer.ip > start && layer.ip < end) times.add(layer.ip);
+        if (layer.op > start && layer.op < end) times.add(layer.op);
+        if (times.length > 513) break;
+      }
+      if (times.length >= 3 && times.length <= 513) {
+        final sorted = Float64List.fromList(times.toList())..sort();
+        final (offsets, ranges) = _visibilityRanges(sorted, blocks, ends);
+        return (sorted, offsets, ranges);
+      }
+    }
+    return (Float64List(0), Int32List(0), Int32List(0));
+  }
+
+  static (Int32List, Int32List) _visibilityRanges(
+    Float64List times,
+    List<_Layer> blocks,
+    List<int> ends,
+  ) {
+    final last = times.length - 1;
+    int boundary(double t) {
+      if (t <= times.first) return 0;
+      if (t >= times.last) return last;
+      var lo = 0, hi = last;
+      while (lo < hi) {
+        final mid = (lo + hi) >>> 1;
+        if (times[mid] < t) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      return lo;
+    }
+
+    final cursor = Int32List(last + 1);
+    final next = Uint16List(last + 1);
+    void walk(Int32List? output) {
+      void emit(int lo, int hi, int pc) {
+        if (lo >= hi) return;
+        if (output == null) {
+          cursor[lo]++;
+          cursor[hi]--;
+        } else {
+          for (var k = next[lo]; k < hi; k = next[k + 1]) {
+            output[cursor[k]++] = pc;
+          }
+        }
+      }
+
+      var a = 0, b = 0;
+      for (var i = 0; i <= blocks.length; i++) {
+        var c = 0, d = 0;
+        if (i < blocks.length) {
+          final layer = blocks[i];
+          c = boundary(layer.ip);
+          d = boundary(layer.op);
+          if (c >= d) c = d = 0;
+        }
+        final pc = i == 0 ? 0 : ends[i - 1];
+        if (b <= c || d <= a) {
+          emit(a, b, pc);
+          emit(c, d, pc);
+        } else {
+          emit(math.min(a, c), math.max(a, c), pc);
+          emit(math.min(b, d), math.max(b, d), pc);
+        }
+        a = c;
+        b = d;
+      }
+    }
+
+    walk(null);
+    // Bound the index to O(blocks + intervals). Fragmented intervals use
+    // the interpreter's own visibility checks. Skip them in the write pass.
+    final offsets = Int32List(last + 1);
+    final limit = math.max(16, (blocks.length * 4) ~/ last);
+    var count = 0;
+    for (var k = 0; k < last; k++) {
+      count += cursor[k];
+      assert(count.isEven && count >= 0);
+      offsets[k + 1] = offsets[k] + (count > limit ? 2 : count);
+      cursor[k] = count > limit ? -1 : offsets[k];
+    }
+    final ranges = Int32List(offsets.last);
+    next[last] = last;
+    for (var k = last - 1; k >= 0; k--) {
+      if (cursor[k] < 0) {
+        ranges[offsets[k] + 1] = ends.last;
+        next[k] = next[k + 1];
+      } else {
+        next[k] = k;
+      }
+    }
+    walk(ranges);
+    return (offsets, ranges);
+  }
+
   /// Ensures world matrix for [idx] is computed into [slab.mats] at `idx * 6`
   /// given root affine `(ra, rb, rc, rd, rtx, rty)` and root [rootFrame].
+  @pragma('vm:prefer-inline')
   int _ensureWorldMatrix(
     int idx,
     double rootFrame,
@@ -831,176 +920,216 @@ final class _FlatScene {
     double rtx,
     double rty,
     _MatCacheSlab slab,
-    Float64List tmp6,
   ) {
+    final stamp = slab.stamp;
+    final gen = slab.gen;
     final base = idx * 6;
-    if (slab.stamp[idx] == slab.gen) return base;
-    final mats = slab.mats;
+    if (stamp[idx] == gen) return base;
     final pIdx = parentIdx[idx];
-    final double pa, pb, pc, pd, ptx, pty;
-    if (pIdx < 0) {
-      pa = ra;
-      pb = rb;
-      pc = rc;
-      pd = rd;
-      ptx = rtx;
-      pty = rty;
-    } else {
-      final pBase = _ensureWorldMatrix(
-        pIdx,
-        rootFrame,
-        ra,
-        rb,
-        rc,
-        rd,
-        rtx,
-        rty,
-        slab,
-        tmp6,
-      );
-      pa = mats[pBase];
-      pb = mats[pBase + 1];
-      pc = mats[pBase + 2];
-      pd = mats[pBase + 3];
-      ptx = mats[pBase + 4];
-      pty = mats[pBase + 5];
-    }
-    final f = xfFlags[idx];
-    if ((f & _xfStatic) != 0) {
-      if ((f & _xfTransOnly) != 0) {
-        final dx = bakedLocal[base + 4];
-        final dy = bakedLocal[base + 5];
-        mats[base] = pa;
-        mats[base + 1] = pb;
-        mats[base + 2] = pc;
-        mats[base + 3] = pd;
-        mats[base + 4] = ptx + pa * dx + pc * dy;
-        mats[base + 5] = pty + pb * dx + pd * dy;
+    if (pIdx < 0 || stamp[pIdx] == gen) {
+      final mats = slab.mats;
+      final double pa, pb, pc, pd, ptx, pty;
+      if (pIdx < 0) {
+        pa = ra;
+        pb = rb;
+        pc = rc;
+        pd = rd;
+        ptx = rtx;
+        pty = rty;
       } else {
-        final la = bakedLocal[base];
-        final lb = bakedLocal[base + 1];
-        final lc = bakedLocal[base + 2];
-        final ld = bakedLocal[base + 3];
-        final ltx = bakedLocal[base + 4];
-        final lty = bakedLocal[base + 5];
-        mats[base] = pa * la + pc * lb;
-        mats[base + 1] = pb * la + pd * lb;
-        mats[base + 2] = pa * lc + pc * ld;
-        mats[base + 3] = pb * lc + pd * ld;
-        mats[base + 4] = pa * ltx + pc * lty + ptx;
-        mats[base + 5] = pb * ltx + pd * lty + pty;
+        final pBase = pIdx * 6;
+        pa = mats[pBase];
+        pb = mats[pBase + 1];
+        pc = mats[pBase + 2];
+        pd = mats[pBase + 3];
+        ptx = mats[pBase + 4];
+        pty = mats[pBase + 5];
       }
-    } else {
-      final fm = xfFrameMapIdx[idx];
-      final tf = fm == 0
-          ? rootFrame
-          : rootFrame * frameMaps[fm * 2] + frameMaps[fm * 2 + 1];
-      _composeAffine(xfTransforms[idx]!, tf, pa, pb, pc, pd, ptx, pty, tmp6);
-      mats[base] = tmp6[0];
-      mats[base + 1] = tmp6[1];
-      mats[base + 2] = tmp6[2];
-      mats[base + 3] = tmp6[3];
-      mats[base + 4] = tmp6[4];
-      mats[base + 5] = tmp6[5];
-    }
-    slab.stamp[idx] = slab.gen;
-    return base;
-  }
-
-  /// Ensures world matrix for [idx] in composition space (root = identity)
-  /// for Tier C VectorCanvas rendering.
-  int _ensureCanvasWorldMatrix(int idx, double rootFrame) {
-    final base = idx * 6;
-    if ((xfFlags[idx] & _xfStaticChain) != 0) {
+      final f = xfInfo[idx];
+      if ((f & _xfStatic) != 0) {
+        final offset = f >>> _xfShift;
+        if ((f & _xfTransOnly) != 0) {
+          final dx = bakedLocal[offset + 4];
+          final dy = bakedLocal[offset + 5];
+          mats[base] = pa;
+          mats[base + 1] = pb;
+          mats[base + 2] = pc;
+          mats[base + 3] = pd;
+          mats[base + 4] = ptx + pa * dx + pc * dy;
+          mats[base + 5] = pty + pb * dx + pd * dy;
+        } else {
+          final la = bakedLocal[offset];
+          final lb = bakedLocal[offset + 1];
+          final lc = bakedLocal[offset + 2];
+          final ld = bakedLocal[offset + 3];
+          final ltx = bakedLocal[offset + 4];
+          final lty = bakedLocal[offset + 5];
+          mats[base] = pa * la + pc * lb;
+          mats[base + 1] = pb * la + pd * lb;
+          mats[base + 2] = pa * lc + pc * ld;
+          mats[base + 3] = pb * lc + pd * ld;
+          mats[base + 4] = pa * ltx + pc * lty + ptx;
+          mats[base + 5] = pb * ltx + pd * lty + pty;
+        }
+      } else {
+        final fm = f >>> _xfShift;
+        final tf = fm == 0
+            ? rootFrame
+            : rootFrame * frameMaps[fm * 2] + frameMaps[fm * 2 + 1];
+        _composeAffine(
+          xfTransforms[idx]!,
+          tf,
+          pa,
+          pb,
+          pc,
+          pd,
+          ptx,
+          pty,
+          mats,
+          base,
+        );
+      }
+      stamp[idx] = gen;
       return base;
     }
-    final stamp = _canvasStamp!;
-    final mats = _canvasWorldMats!;
-    if (stamp[idx] == _canvasGen) return base;
-    final pIdx = parentIdx[idx];
-    final double pa, pb, pc, pd, ptx, pty;
-    if (pIdx < 0) {
-      pa = 1.0;
-      pb = 0.0;
-      pc = 0.0;
-      pd = 1.0;
-      ptx = 0.0;
-      pty = 0.0;
-    } else if ((xfFlags[pIdx] & _xfStaticChain) != 0) {
-      final pBase = pIdx * 6;
-      pa = bakedLocal[pBase];
-      pb = bakedLocal[pBase + 1];
-      pc = bakedLocal[pBase + 2];
-      pd = bakedLocal[pBase + 3];
-      ptx = bakedLocal[pBase + 4];
-      pty = bakedLocal[pBase + 5];
-    } else {
-      final pBase = _ensureCanvasWorldMatrix(pIdx, rootFrame);
-      pa = mats[pBase];
-      pb = mats[pBase + 1];
-      pc = mats[pBase + 2];
-      pd = mats[pBase + 3];
-      ptx = mats[pBase + 4];
-      pty = mats[pBase + 5];
-    }
-    final f = xfFlags[idx];
-    if ((f & _xfStatic) != 0) {
-      if ((f & _xfTransOnly) != 0) {
-        final dx = bakedLocal[base + 4];
-        final dy = bakedLocal[base + 5];
-        mats[base] = pa;
-        mats[base + 1] = pb;
-        mats[base + 2] = pc;
-        mats[base + 3] = pd;
-        mats[base + 4] = ptx + pa * dx + pc * dy;
-        mats[base + 5] = pty + pb * dx + pd * dy;
-      } else {
-        final la = bakedLocal[base];
-        final lb = bakedLocal[base + 1];
-        final lc = bakedLocal[base + 2];
-        final ld = bakedLocal[base + 3];
-        final ltx = bakedLocal[base + 4];
-        final lty = bakedLocal[base + 5];
-        mats[base] = pa * la + pc * lb;
-        mats[base + 1] = pb * la + pd * lb;
-        mats[base + 2] = pa * lc + pc * ld;
-        mats[base + 3] = pb * lc + pd * ld;
-        mats[base + 4] = pa * ltx + pc * lty + ptx;
-        mats[base + 5] = pb * ltx + pd * lty + pty;
+    return _resolveMatrix(
+      idx,
+      rootFrame,
+      ra,
+      rb,
+      rc,
+      rd,
+      rtx,
+      rty,
+      stamp,
+      slab.mats,
+      gen,
+      false,
+    );
+  }
+
+  int _ensureCanvasWorldMatrix(int idx, double rootFrame) {
+    final info = xfInfo[idx];
+    if ((info & _xfStaticChain) != 0) return info >>> _xfShift;
+    return _resolveMatrix(
+      idx,
+      rootFrame,
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      _canvasStamp!,
+      _canvasWorldMats!,
+      _canvasGen,
+      true,
+    );
+  }
+
+  // Canvas matrices start at identity, so their static ancestors already
+  // have usable world matrices in bakedLocal. Software adds a device transform.
+  int _resolveMatrix(
+    int idx,
+    double rootFrame,
+    double ra,
+    double rb,
+    double rc,
+    double rd,
+    double rtx,
+    double rty,
+    Int32List stamp,
+    Float64List mats,
+    int gen,
+    bool canvas,
+  ) {
+    if (stamp[idx] == gen) return idx * 6;
+    final requested = idx;
+    // Uncomputed stamps double as a reverse chain. Child links are read only
+    // on the return walk. No per-frame stack allocation.
+    var child = -1;
+    while (true) {
+      final parent = parentIdx[idx];
+      if (parent < 0 ||
+          stamp[parent] == gen ||
+          (canvas && (xfInfo[parent] & _xfStaticChain) != 0)) {
+        break;
       }
-    } else {
-      final fm = xfFrameMapIdx[idx];
-      final tf = fm == 0
-          ? rootFrame
-          : rootFrame * frameMaps[fm * 2] + frameMaps[fm * 2 + 1];
-      final t = xfTransforms[idx]!;
-      if (t.isTranslationOnly) {
-        t._evalTranslation(tf);
-        final dx = t._dx, dy = t._dy;
-        mats[base] = pa;
-        mats[base + 1] = pb;
-        mats[base + 2] = pc;
-        mats[base + 3] = pd;
-        mats[base + 4] = ptx + pa * dx + pc * dy;
-        mats[base + 5] = pty + pb * dx + pd * dy;
-      } else {
-        final m = t.matrix(tf);
-        final la = m[0],
-            lb = m[1],
-            lc = m[4],
-            ld = m[5],
-            ltx = m[12],
-            lty = m[13];
-        mats[base] = pa * la + pc * lb;
-        mats[base + 1] = pb * la + pd * lb;
-        mats[base + 2] = pa * lc + pc * ld;
-        mats[base + 3] = pb * lc + pd * ld;
-        mats[base + 4] = pa * ltx + pc * lty + ptx;
-        mats[base + 5] = pb * ltx + pd * lty + pty;
-      }
+      stamp[idx] = ~child;
+      child = idx;
+      idx = parent;
     }
-    stamp[idx] = _canvasGen;
-    return base;
+    while (true) {
+      final base = idx * 6;
+      final pIdx = parentIdx[idx];
+      final double pa, pb, pc, pd, ptx, pty;
+      if (pIdx < 0) {
+        pa = ra;
+        pb = rb;
+        pc = rc;
+        pd = rd;
+        ptx = rtx;
+        pty = rty;
+      } else {
+        final baked = canvas && (xfInfo[pIdx] & _xfStaticChain) != 0;
+        final pBase = baked ? xfInfo[pIdx] >>> _xfShift : pIdx * 6;
+        final src = baked ? bakedLocal : mats;
+        pa = src[pBase];
+        pb = src[pBase + 1];
+        pc = src[pBase + 2];
+        pd = src[pBase + 3];
+        ptx = src[pBase + 4];
+        pty = src[pBase + 5];
+      }
+      final f = xfInfo[idx];
+      if ((f & _xfStatic) != 0) {
+        final offset = f >>> _xfShift;
+        if ((f & _xfTransOnly) != 0) {
+          final dx = bakedLocal[offset + 4];
+          final dy = bakedLocal[offset + 5];
+          mats[base] = pa;
+          mats[base + 1] = pb;
+          mats[base + 2] = pc;
+          mats[base + 3] = pd;
+          mats[base + 4] = ptx + pa * dx + pc * dy;
+          mats[base + 5] = pty + pb * dx + pd * dy;
+        } else {
+          final la = bakedLocal[offset];
+          final lb = bakedLocal[offset + 1];
+          final lc = bakedLocal[offset + 2];
+          final ld = bakedLocal[offset + 3];
+          final ltx = bakedLocal[offset + 4];
+          final lty = bakedLocal[offset + 5];
+          mats[base] = pa * la + pc * lb;
+          mats[base + 1] = pb * la + pd * lb;
+          mats[base + 2] = pa * lc + pc * ld;
+          mats[base + 3] = pb * lc + pd * ld;
+          mats[base + 4] = pa * ltx + pc * lty + ptx;
+          mats[base + 5] = pb * ltx + pd * lty + pty;
+        }
+      } else {
+        final fm = f >>> _xfShift;
+        final tf = fm == 0
+            ? rootFrame
+            : rootFrame * frameMaps[fm * 2] + frameMaps[fm * 2 + 1];
+        _composeAffine(
+          xfTransforms[idx]!,
+          tf,
+          pa,
+          pb,
+          pc,
+          pd,
+          ptx,
+          pty,
+          mats,
+          base,
+        );
+      }
+      stamp[idx] = gen;
+      if (idx == requested) return base;
+      idx = child;
+      child = ~stamp[idx];
+    }
   }
 
   /// Tier C (`ui.VectorCanvas`) flat execution loop with Precomp Inlining & Interval Index.
@@ -1018,10 +1147,13 @@ final class _FlatScene {
         _canvasWorldMats = Float64List(transformCount * 6);
         _canvasStamp = Int32List(transformCount);
       }
-      _canvasGen++;
+      if (++_canvasGen > 0x7fffffff) {
+        _canvasStamp!.fillRange(0, transformCount, 0);
+        _canvasGen = 1;
+      }
     }
     final alphaStack = groupOpacityTracks.isNotEmpty
-        ? (_canvasAlphaStack ??= Int32List(64))
+        ? (_canvasAlphaStack ??= Uint8List(_Compiler._maxGroupDepth + 1))
         : null;
     final hasPrecomps = precompOpacityTracks.isNotEmpty;
     final pcFrameStack = hasPrecomps
@@ -1032,7 +1164,7 @@ final class _FlatScene {
         : null;
 
     void applyTransformOnCanvas(int xfIdx) {
-      final isStaticChain = (xfFlags[xfIdx] & _xfStaticChain) != 0;
+      final isStaticChain = (xfInfo[xfIdx] & _xfStaticChain) != 0;
       final base = _ensureCanvasWorldMatrix(xfIdx, rootFrame);
       final src = isStaticChain ? bakedLocal : _canvasWorldMats!;
       final a = src[base];
@@ -1060,16 +1192,16 @@ final class _FlatScene {
       var pc = pcStart;
 
       while (pc < pcEnd) {
-        final op = opcodes[pc];
         final aBase = pc * 4;
-        switch (op) {
+        final header = args[aBase + 3];
+        switch (header & 7) {
           case _opLayerSimple:
             final metaIdx = args[aBase];
             if (curFrame < layerIp[metaIdx] || curFrame >= layerOp[metaIdx]) {
               pc = args[aBase + 1];
               continue;
             }
-            final flags = args[aBase + 3];
+            final flags = header >>> 3;
             if ((flags & _layerFlagDynamicOpacity) != 0) {
               final pct = _clampOpacityPercent(
                 layerOpacityTracks[metaIdx]!.scalar(curFrame),
@@ -1134,7 +1266,7 @@ final class _FlatScene {
               pc = args[aBase + 1];
               continue;
             }
-            final packed = args[aBase + 3];
+            final packed = header >>> 3;
             final hasDyn = (packed & 1) != 0;
             final depth = (packed >>> 1) & 0x7F;
             final staticAlpha = packed >>> 8;
@@ -1162,7 +1294,7 @@ final class _FlatScene {
             final xfIdx = args[aBase + 2];
             double minX = 0.0, minY = 0.0, maxX = cw, maxY = ch;
             if (xfIdx >= 0) {
-              final isStaticChain = (xfFlags[xfIdx] & _xfStaticChain) != 0;
+              final isStaticChain = (xfInfo[xfIdx] & _xfStaticChain) != 0;
               final base = _ensureCanvasWorldMatrix(xfIdx, rootFrame);
               final src = isStaticChain ? bakedLocal : _canvasWorldMats!;
               final a = src[base], d = src[base + 3];

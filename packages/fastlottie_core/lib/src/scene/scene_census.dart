@@ -536,64 +536,8 @@ double debugWalkSceneTreeOnly(
           final m = ws._stackMatrix(depth);
           if (parent == null) {
             _composeAffine(layer.transform, f, ca, cb, cc, cd, ctx, cty, m);
-          } else if (ws._activeParentMats case final slab?) {
-            final pBase = _ensureParentMatrixOffset(
-              parent,
-              f,
-              ca,
-              cb,
-              cc,
-              cd,
-              ctx,
-              cty,
-              slab,
-              m,
-            );
-            final mats = slab.mats;
-            _composeAffine(
-              layer.transform,
-              f,
-              mats[pBase],
-              mats[pBase + 1],
-              mats[pBase + 2],
-              mats[pBase + 3],
-              mats[pBase + 4],
-              mats[pBase + 5],
-              m,
-            );
           } else {
-            var chainLen = 1;
-            for (_Layer? p = parent; p != null; p = p.parent) {
-              chainLen++;
-            }
-            final chain = ws._layerChain;
-            while (chain.length < chainLen) {
-              chain.add(null);
-            }
-            var k = chainLen - 1;
-            for (_Layer? p = layer; p != null; p = p.parent) {
-              chain[k--] = p;
-            }
-            for (var j = 0; j < chainLen; j++) {
-              _composeAffine(
-                chain[j]!.transform,
-                f,
-                ca,
-                cb,
-                cc,
-                cd,
-                ctx,
-                cty,
-                m,
-              );
-              chain[j] = null;
-              ca = m[0];
-              cb = m[1];
-              cc = m[2];
-              cd = m[3];
-              ctx = m[4];
-              cty = m[5];
-            }
+            _composeLayerChain(layer, f, ca, cb, cc, cd, ctx, cty, ws, m);
           }
           ca = m[0];
           cb = m[1];
@@ -650,7 +594,6 @@ double debugWalkFlatSceneOnly(
 
   final hasTransforms = flat.transformCount > 0;
   final flatSlab = hasTransforms ? ws._pushMatSlab(flat.transformCount) : null;
-  final opcodes = flat.opcodes;
   final args = flat.args;
   final layerIp = flat.layerIp;
   final layerOp = flat.layerOp;
@@ -662,7 +605,6 @@ double debugWalkFlatSceneOnly(
   final alphaStack = ws._alphaStack;
   final pcFrameStack = ws._precompFrameStack;
   final pcAlphaStack = ws._precompAlphaStack;
-  final tmp6 = ws._flatTmp6;
   final bounds4 = ws._bounds4;
   final tmp4 = ws._tmpBounds4;
 
@@ -674,16 +616,16 @@ double debugWalkFlatSceneOnly(
     var curAlpha = 255;
     var pc = pcStart;
     while (pc < pcEnd) {
-      final op = opcodes[pc];
       final aBase = pc * 4;
-      switch (op) {
+      final header = args[aBase + 3];
+      switch (header & 7) {
         case _opLayerSimple:
           final metaIdx = args[aBase];
           if (curFrame < layerIp[metaIdx] || curFrame >= layerOp[metaIdx]) {
             pc = args[aBase + 1];
             continue;
           }
-          final flags = args[aBase + 3];
+          final flags = header >>> 3;
           if ((flags & _layerFlagDynamicOpacity) != 0) {
             final pct = _clampOpacityPercent(
               layerOpacityTracks[metaIdx]!.scalar(curFrame),
@@ -753,7 +695,6 @@ double debugWalkFlatSceneOnly(
                   0.0,
                   0.0,
                   flatSlab!,
-                  tmp6,
                 );
                 final mats = flatSlab.mats;
                 sa = mats[base];
@@ -785,7 +726,7 @@ double debugWalkFlatSceneOnly(
             pc = args[aBase + 1];
             continue;
           }
-          final packed = args[aBase + 3];
+          final packed = header >>> 3;
           final hasDyn = (packed & 1) != 0;
           final pDepth = (packed >>> 1) & 0x7F;
           final staticAlpha = packed >>> 8;
@@ -881,12 +822,10 @@ double _walkFlatSubcomp(
   if (nOps == 0) return 0.0;
   final hasTransforms = flat.transformCount > 0;
   final flatSlab = hasTransforms ? ws._pushMatSlab(flat.transformCount) : null;
-  final opcodes = flat.opcodes;
   final args = flat.args;
   final layerIp = flat.layerIp;
   final layerOp = flat.layerOp;
   final styles = flat.styles;
-  final tmp6 = ws._flatTmp6;
   final bounds4 = ws._bounds4;
   final tmp4 = ws._tmpBounds4;
   var curAlpha = 255;
@@ -894,9 +833,9 @@ double _walkFlatSubcomp(
   var pc = 0;
   try {
     while (pc < nOps) {
-      final op = opcodes[pc];
       final aBase = pc * 4;
-      switch (op) {
+      final header = args[aBase + 3];
+      switch (header & 7) {
         case _opLayerSimple:
           final metaIdx = args[aBase];
           if (frame < layerIp[metaIdx] || frame >= layerOp[metaIdx]) {
@@ -924,7 +863,6 @@ double _walkFlatSubcomp(
                 0.0,
                 0.0,
                 flatSlab!,
-                tmp6,
               );
               acc += flatSlab.mats[base + 4] + bounds4[0];
             } else {

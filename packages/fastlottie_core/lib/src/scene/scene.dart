@@ -128,10 +128,15 @@ class _Transform {
   final Track? x, y;
   final Track? skew, skewAxis;
   final int _flags;
+  // Only non-translation transforms need storage. Match the six-value
+  // layout used by the flat scene and the software matrix stack.
   Float64List? _matrixData;
-  Float64List get _matrix => _matrixData ??= (Float64List(16)
-    ..[10] = 1
-    ..[15] = 1);
+
+  Affine2D _canvasTransform(double frame) {
+    final m = matrix(frame);
+    return Affine2D(m[0], m[1], m[2], m[3], m[4], m[5]);
+  }
+
   double _dx = 0, _dy = 0;
   double _lastFrame = double.nan;
 
@@ -154,17 +159,18 @@ class _Transform {
     if (_lastFrame == frame || (isSpatialStatic && !_lastFrame.isNaN)) return;
     _lastFrame = frame;
     final a = anchor.at(frame);
-    final p = (x == null || y == null) ? position.at(frame) : null;
-    _dx = (x?.scalar(frame) ?? p![0]) - a[0];
-    _dy = (y?.scalar(frame) ?? p![1]) - a[1];
+    final px = x, py = y;
+    final p = px == null || py == null ? position.at(frame) : null;
+    _dx = (px == null ? p![0] : px.scalar(frame)) - a[0];
+    _dy = (py == null ? p![1] : py.scalar(frame)) - a[1];
   }
 
   Float64List matrix(double frame) {
     if (_lastFrame == frame || (isSpatialStatic && !_lastFrame.isNaN)) {
-      return _matrix;
+      return _matrixData!;
     }
     _lastFrame = frame;
-    final m = _matrix;
+    final m = _matrixData ??= Float64List(6);
     final a = anchor.at(frame), p = position.at(frame), s = scale.at(frame);
     final rotDeg = rotation.scalar(frame);
     final cos = rotDeg.abs() < 1e-5 ? 1.0 : math.cos(rotDeg * math.pi / 180);
@@ -172,11 +178,16 @@ class _Transform {
     final sx = s[0] / 100, sy = s[1] / 100;
     m[0] = cos * sx;
     m[1] = sin * sx;
-    m[4] = -sin * sy;
-    m[5] = cos * sy;
-    final k = skew?.scalar(frame) ?? 0;
+    m[2] = -sin * sy;
+    m[3] = cos * sy;
+    final skewTrack = skew;
+    final k = skewTrack == null ? 0.0 : skewTrack.scalar(frame);
     if (k != 0) {
-      final axis = (90 - (skewAxis?.scalar(frame) ?? 0)) * math.pi / 180;
+      final axisTrack = skewAxis;
+      final axis =
+          (90 - (axisTrack == null ? 0.0 : axisTrack.scalar(frame))) *
+          math.pi /
+          180;
       final c = math.cos(axis),
           sn = math.sin(axis),
           t = math.tan(k * math.pi / 180);
@@ -186,11 +197,12 @@ class _Transform {
           me = 1 - t * c * sn;
       m[0] = (cos * ma - sin * mb) * sx;
       m[1] = (sin * ma + cos * mb) * sx;
-      m[4] = (cos * md - sin * me) * sy;
-      m[5] = (sin * md + cos * me) * sy;
+      m[2] = (cos * md - sin * me) * sy;
+      m[3] = (sin * md + cos * me) * sy;
     }
-    m[12] = (x?.scalar(frame) ?? p[0]) - m[0] * a[0] - m[4] * a[1];
-    m[13] = (y?.scalar(frame) ?? p[1]) - m[1] * a[0] - m[5] * a[1];
+    final px = x, py = y;
+    m[4] = (px == null ? p[0] : px.scalar(frame)) - m[0] * a[0] - m[2] * a[1];
+    m[5] = (py == null ? p[1] : py.scalar(frame)) - m[1] * a[0] - m[3] * a[1];
     return m;
   }
 
@@ -203,7 +215,7 @@ class _Transform {
           : r.shift(Offset2D(_dx, _dy));
     }
     final m = matrix(frame);
-    final a = m[0], b = m[1], c = m[4], d = m[5], tx = m[12], ty = m[13];
+    final a = m[0], b = m[1], c = m[2], d = m[3], tx = m[4], ty = m[5];
     final cx = (r.left + r.right) * 0.5;
     final cy = (r.top + r.bottom) * 0.5;
     final hw = (r.right - r.left) * 0.5;
@@ -246,7 +258,7 @@ class _Transform {
       return;
     }
     final m = matrix(frame);
-    final a = m[0], b = m[1], c = m[4], d = m[5], tx = m[12], ty = m[13];
+    final a = m[0], b = m[1], c = m[2], d = m[3], tx = m[4], ty = m[5];
     final cx = (left + right) * 0.5;
     final cy = (top + bottom) * 0.5;
     final hw = (right - left) * 0.5;
@@ -392,7 +404,8 @@ class _Layer {
   final bool usesSetMatte;
   _Layer? matte;
   bool isMatteSource = false;
-  bool hasChildren = false;
+  int childCount = 0;
+  bool get hasChildren => childCount != 0;
   int index = 0;
   _LayerCanvasState? _canvas;
   _LayerCanvasState _ensureCanvas() => _canvas ??= _LayerCanvasState(blendMode);
@@ -410,13 +423,53 @@ class _Layer {
     matte = null;
   }
 
-  late final bool isLayerPropsStatic =
-      transform.isStatic &&
-      (timeRemap?.isStatic ?? true) &&
-      (group?.isStatic ?? true) &&
-      (fillEffect?.isStatic ?? true) &&
-      (parent?.isLayerPropsStatic ?? true) &&
-      (masks?.every((m) => m.isStatic) ?? true);
+  // Accumulate inherited properties from the nearest cached ancestor.
+  // A forward parent reference may span the entire layer array.
+  static const _known = 1,
+      _animated = 2,
+      _rotated = 4,
+      _transformed = 8,
+      _dynamicProps = 16;
+  int _chainFlags = 0;
+
+  int get _inherited {
+    if (_chainFlags != 0) return _chainFlags;
+    final p = parent;
+    if (p == null || p._chainFlags != 0) {
+      return _cacheFlags(p?._chainFlags ?? _known);
+    }
+    final path = <_Layer>[this];
+    _Layer? ancestor = p;
+    while (ancestor != null && ancestor._chainFlags == 0) {
+      path.add(ancestor);
+      ancestor = ancestor.parent;
+    }
+    var flags = ancestor?._chainFlags ?? _known;
+    for (var i = path.length - 1; i >= 0; i--) {
+      flags = path[i]._cacheFlags(flags);
+    }
+    return flags;
+  }
+
+  int _cacheFlags(int flags) {
+    if (!transform.isSpatialStatic) flags |= _animated;
+    if (!transform.isAxisAligned) flags |= _rotated;
+    if (!transform.isSpatialIdentity) flags |= _transformed;
+    if (flags & _dynamicProps == 0 &&
+        (!transform.isStatic ||
+            !(timeRemap?.isStatic ?? true) ||
+            !(group?.isStatic ?? true) ||
+            !(fillEffect?.isStatic ?? true) ||
+            !(masks?.every((m) => m.isStatic) ?? true))) {
+      flags |= _dynamicProps;
+    }
+    return _chainFlags = flags;
+  }
+
+  bool get isLayerPropsStatic => _inherited & _dynamicProps == 0;
+  bool get hasStaticSpatialChain => _inherited & _animated == 0;
+  bool get hasAxisAlignedSpatialChain => _inherited & _rotated == 0;
+  bool get hasAnySpatialTransform => _inherited & _transformed != 0;
   late final bool isStatic = isLayerPropsStatic && (child?.isStatic ?? true);
 
   double childFrame(double frame) => timeRemap != null
@@ -481,21 +534,34 @@ class _Layer {
     }
     return !needsLocalBounds || (child == null && (group?.isStatic ?? true));
   }();
-  late final bool hasStaticSpatialChain =
-      transform.isSpatialStatic && (parent?.hasStaticSpatialChain ?? true);
-  late final bool hasAxisAlignedSpatialChain =
-      transform.isAxisAligned && (parent?.hasAxisAlignedSpatialChain ?? true);
-
-  late final bool hasAnySpatialTransform =
-      !transform.isSpatialIdentity || (parent?.hasAnySpatialTransform ?? false);
   late final bool usesNonNormalBlend =
       blendMode != 0 || (child?.hasNonNormalBlend ?? false);
 
   Rect2D? _cachedWorldBounds;
   double _lastWorldBoundsFrame = double.nan;
+  double _wbFrame = double.nan;
+  bool _wbHas = false;
+  double _wbL = 0, _wbT = 0, _wbR = 0, _wbB = 0;
 
   void applyParents(VectorCanvas canvas, double frame) {
-    parent?.applyParents(canvas, frame);
+    final p = parent;
+    if (p != null && p.hasAnySpatialTransform) {
+      if (p.parent == null) {
+        p._applyTransform(canvas, frame);
+      } else {
+        final path = <_Layer>[];
+        for (_Layer? node = p; node != null; node = node.parent) {
+          if (!node.transform.isSpatialIdentity) path.add(node);
+        }
+        for (var i = path.length - 1; i >= 0; i--) {
+          path[i]._applyTransform(canvas, frame);
+        }
+      }
+    }
+    _applyTransform(canvas, frame);
+  }
+
+  void _applyTransform(VectorCanvas canvas, double frame) {
     if (!transform.isSpatialIdentity) {
       if (transform.isTranslationOnly) {
         transform._evalTranslation(frame);
@@ -503,9 +569,106 @@ class _Layer {
           canvas.translate(transform._dx, transform._dy);
         }
       } else {
-        canvas.transform(Affine2D.fromMatrix4(transform.matrix(frame)));
+        canvas.transform(transform._canvasTransform(frame));
       }
     }
+  }
+
+  bool writeWorldBounds(double frame, Float64List out4, Float64List tmp4) {
+    if (!visible(frame)) return false;
+    if ((child == null && isStatic && !_wbFrame.isNaN) || _wbFrame == frame) {
+      if (!_wbHas) return false;
+      out4[0] = _wbL;
+      out4[1] = _wbT;
+      out4[2] = _wbR;
+      out4[3] = _wbB;
+      return true;
+    }
+    _wbFrame = frame;
+    var has = false;
+    double l = 0, t = 0, r = 0, b = 0;
+    final g = group;
+    if (g != null && g.writeDrawBounds(frame, out4, tmp4)) {
+      has = true;
+      l = out4[0];
+      t = out4[1];
+      r = out4[2];
+      b = out4[3];
+    }
+    final c = child;
+    if (c != null && c.writeWorldBounds(childFrame(frame), out4, tmp4)) {
+      if (!has) {
+        has = true;
+        l = out4[0];
+        t = out4[1];
+        r = out4[2];
+        b = out4[3];
+      } else {
+        if (out4[0] < l) l = out4[0];
+        if (out4[1] < t) t = out4[1];
+        if (out4[2] > r) r = out4[2];
+        if (out4[3] > b) b = out4[3];
+      }
+    }
+    if (!has) {
+      _wbHas = false;
+      return false;
+    }
+    final ms = masks;
+    if (ms != null &&
+        (ms.length == 1 && ms.single.clipsToPathAlone ||
+            ms.every((m) => m.mode == 'a' && !m.inverted))) {
+      var hasMask = false;
+      double ml = 0, mt = 0, mr = 0, mb = 0;
+      for (var i = 0; i < ms.length; i++) {
+        final m = ms[i];
+        if (m.clipsToPathAlone && m.geometry.writeBounds(frame, tmp4)) {
+          final exp = m.expand?.scalar(frame) ?? 0.0;
+          final pad = exp > 0.0 ? exp : 0.0;
+          final x0 = tmp4[0] - pad, y0 = tmp4[1] - pad;
+          final x1 = tmp4[2] + pad, y1 = tmp4[3] + pad;
+          if (!hasMask) {
+            hasMask = true;
+            ml = x0;
+            mt = y0;
+            mr = x1;
+            mb = y1;
+          } else {
+            if (x0 < ml) ml = x0;
+            if (y0 < mt) mt = y0;
+            if (x1 > mr) mr = x1;
+            if (y1 > mb) mb = y1;
+          }
+        }
+      }
+      if (hasMask) {
+        if (ml > l) l = ml;
+        if (mt > t) t = mt;
+        if (mr < r) r = mr;
+        if (mb < b) b = mb;
+        if (l >= r || t >= b) {
+          _wbHas = false;
+          return false;
+        }
+      }
+    }
+    for (_Layer? p = this; p != null; p = p.parent) {
+      p.transform.transformBoundsInto(l, t, r, b, frame, out4);
+      l = out4[0];
+      t = out4[1];
+      r = out4[2];
+      b = out4[3];
+    }
+    _wbHas = true;
+    _wbL = l;
+    _wbT = t;
+    _wbR = r;
+    _wbB = b;
+    out4[0] = l;
+    out4[1] = t;
+    out4[2] = r;
+    out4[3] = b;
+    return true;
   }
 
   Rect2D? worldBounds(double frame) {
@@ -867,6 +1030,8 @@ class _Group implements _PathSource, _Draw {
     : _sources = _packSources(sources),
       _draws = _packDraws(draws);
 
+  _Group._packed(this._sources, this._draws, this.transform);
+
   static Object _packSources(List<_PathSource> list) => list.length == 1
       ? list[0]
       : (list.isEmpty
@@ -943,6 +1108,7 @@ class _Group implements _PathSource, _Draw {
   static const int _fIsStatic = 1 << 3;
   static const int _fIsPathStatic = 1 << 4;
   static const int _fSinglePaintInit = 1 << 5;
+  static const int _fUnwrapped = 1 << 6;
 
   void _initFlags() {
     var f = _fFlagsInit;
@@ -1063,12 +1229,12 @@ class _Group implements _PathSource, _Draw {
         path.addPath(sourceAt(i).vectorPath(frame, paths), offset);
       }
     } else {
-      final matrix = transform.matrix(frame);
+      final matrix = transform._canvasTransform(frame);
       for (var i = sn - 1; i >= 0; i--) {
         path.addPath(
           sourceAt(i).vectorPath(frame, paths),
           Offset2D.zero,
-          transform: Affine2D.fromMatrix4(matrix),
+          transform: matrix,
         );
       }
     }
@@ -1090,6 +1256,38 @@ class _Group implements _PathSource, _Draw {
     }
     if (acc == null) return ui.cachedPathBounds = null;
     return ui.cachedPathBounds = transform.transformRect(acc, frame);
+  }
+
+  bool writeDrawBounds(double frame, Float64List out4, Float64List tmp4) {
+    if (_clampOpacityPercent(transform.opacity.scalar(frame)) <= 0) {
+      return false;
+    }
+    var has = false;
+    double l = 0, t = 0, r = 0, b = 0;
+    final dn = drawCount;
+    for (var i = 0; i < dn; i++) {
+      final d = drawAt(i);
+      final ok = d is _Style
+          ? d.writeDrawBounds(frame, out4, tmp4)
+          : (d as _Group).writeDrawBounds(frame, out4, tmp4);
+      if (ok) {
+        if (!has) {
+          has = true;
+          l = out4[0];
+          t = out4[1];
+          r = out4[2];
+          b = out4[3];
+        } else {
+          if (out4[0] < l) l = out4[0];
+          if (out4[1] < t) t = out4[1];
+          if (out4[2] > r) r = out4[2];
+          if (out4[3] > b) b = out4[3];
+        }
+      }
+    }
+    if (!has) return false;
+    transform.transformBoundsInto(l, t, r, b, frame, out4);
+    return true;
   }
 
   @override
@@ -1141,7 +1339,7 @@ class _Group implements _PathSource, _Draw {
       return;
     }
     canvas.save();
-    canvas.transform(Affine2D.fromMatrix4(transform.matrix(frame)));
+    canvas.transform(transform._canvasTransform(frame));
     for (var i = dn - 1; i >= 0; i--) {
       drawAt(i).draw(canvas, frame, alpha);
     }
@@ -1856,11 +2054,11 @@ bool _writeSourceBounds(
     case _TrimPart t:
       return _writeSourceBounds(t.trim.inputs[t.index], frame, out4, tmp4);
     case _Group g:
-      final srcs = g.sources;
+      final count = g.sourceCount;
       var has = false;
       var l = 0.0, t = 0.0, r = 0.0, b = 0.0;
-      for (var i = 0; i < srcs.length; i++) {
-        if (!_writeSourceBounds(srcs[i], frame, tmp4, out4)) continue;
+      for (var i = 0; i < count; i++) {
+        if (!_writeSourceBounds(g.sourceAt(i), frame, tmp4, out4)) continue;
         final sl = tmp4[0], st = tmp4[1], sr = tmp4[2], sb = tmp4[3];
         if (!has) {
           l = sl;
@@ -1984,18 +2182,26 @@ class _Style implements _Draw {
     this.colorSlot,
     this.gradient,
     this.dash,
-  }) : _sources = _packSources(sources),
+  }) : _sources = _Group._packSources(sources),
        _flags =
            (stroke ? _fStroke : 0) |
            (evenOdd ? _fEvenOdd : 0) |
            ((cap & 3) << _sCap) |
            ((join & 3) << _sJoin);
 
-  static Object _packSources(List<_PathSource> list) => list.length == 1
-      ? list[0]
-      : (list.isEmpty
-            ? const <_PathSource>[]
-            : List<_PathSource>.of(list, growable: false));
+  // Fork only authored flags. The derived geometry caches are private
+  // to this player and must start uninitialized after property overrides.
+  _Style._packed(
+    _Style original,
+    this._sources,
+    this.color,
+    this.opacity,
+    this.width,
+    this.gradient,
+    this.dash,
+  ) : colorSlot = original.colorSlot,
+      miter = original.miter,
+      _flags = original._flags & (_fMetaInit - 1);
 
   static const int _fStroke = 1 << 0;
   static const int _fEvenOdd = 1 << 1;

@@ -82,4 +82,83 @@ void main() {
       }
     },
   );
+
+  test('adjacent doubles preserve the half-open lifetime of a layer', () {
+    // The midpoint rounds to the exclusive end of this interval.
+    const ip = 1.0000000000000002;
+    const op = 1.0000000000000004;
+    final scene = LottieScene.compile({
+      'w': 8,
+      'h': 8,
+      'fr': 30,
+      'ip': 0,
+      'op': 10,
+      'layers': [
+        for (var i = 0; i < 24; i++)
+          {
+            'ty': 1,
+            'ind': i,
+            'sw': 8,
+            'sh': 8,
+            'sc': '#ff0000',
+            'ks': <String, dynamic>{},
+            'ip': ip,
+            'op': op,
+          },
+      ],
+    }, const FastLottieOptions());
+    final ws = RasterWorkspace(preferNative: false);
+    final pixels = NativePixelBuffer(64);
+    addTearDown(scene.dispose);
+    addTearDown(ws.dispose);
+    addTearDown(pixels.dispose);
+    for (final f in [op, ip, 1.0, ip, op]) {
+      renderSceneSoftware(scene, f, pixels, 8, 8, ws);
+      expect(pixels.typedList.first, f == ip ? 0xffff0000 : 0);
+    }
+  });
+
+  test('fragmented and contiguous intervals preserve painter order', () {
+    final scene = LottieScene.compile({
+      'w': 16,
+      'h': 16,
+      'fr': 30,
+      'ip': 0,
+      'op': 120,
+      'layers': [
+        for (var i = 0; i < 96; i++)
+          {
+            'ty': 1,
+            'ind': i,
+            'sw': 3,
+            'sh': 3,
+            'sc': ['#ff0000', '#00ff00', '#0000ff'][i % 3],
+            'ks': {
+              'p': {
+                'k': [i % 14, i ~/ 7],
+              },
+            },
+            'ip': i.isEven ? -1 : 60 + i ~/ 2,
+            'op': i.isEven ? 1 + i ~/ 2 : 120,
+          },
+      ],
+    }, const FastLottieOptions());
+    final ws = RasterWorkspace(preferNative: false);
+    final expected = NativePixelBuffer(256);
+    final actual = NativePixelBuffer(256);
+    addTearDown(scene.dispose);
+    addTearDown(ws.dispose);
+    addTearDown(expected.dispose);
+    addTearDown(actual.dispose);
+    for (var i = 0; i <= 120; i++) {
+      final f = ((i * 37) % 121).toDouble();
+      debugRenderSceneSoftwareLegacyTree(scene, f, expected, 16, 16, ws);
+      renderSceneSoftware(scene, f, actual, 16, 16, ws);
+      expect(
+        actual.typedList,
+        orderedEquals(expected.typedList),
+        reason: 'frame=$f',
+      );
+    }
+  });
 }

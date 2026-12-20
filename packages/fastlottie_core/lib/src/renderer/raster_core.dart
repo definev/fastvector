@@ -69,7 +69,8 @@ const _useNativeBezier =
 /// - 3: Native tiled morph stroke closure and visibility interval fixes.
 /// - 4: Consistent gradient color quantization and single-point tiled strokes.
 /// - 5: Preserve animated parent dependencies in cloned precompositions.
-const int rasterSemanticsVersion = 5;
+/// - 6: Preserve half-open layer lifetimes at adjacent frame boundaries.
+const int rasterSemanticsVersion = 6;
 
 final class LottieScene {
   LottieScene._(

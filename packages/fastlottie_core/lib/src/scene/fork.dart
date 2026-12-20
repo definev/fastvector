@@ -9,8 +9,11 @@ class _Fork {
   final Map<_BindingKey, Track>? edits;
   final bool warm;
   final _memo = Map<Object, Object>.identity();
-  T _copy<T extends Object>(T source, T Function() create) {
-    final result = _memo.putIfAbsent(source, create) as T;
+
+  // Memoize only after construction. The compiler has already rejected
+  // cycles. A shared source can be visited many times by different styles.
+  T _remember<T extends Object>(T source, T result) {
+    _memo[source] = result;
     if (warm) _primeSceneNode(result);
     return result;
   }
@@ -24,7 +27,7 @@ class _Fork {
         !const bool.fromEnvironment('FASTLOTTIE_COPY_CONSTANT_TRACKS')) {
       return value;
     }
-    return _copy(value, () => Track.fork(value));
+    return _memo[value] as Track? ?? _remember(value, Track.fork(value));
   }
 
   _Transform transform(_Transform v, Object owner) {
@@ -48,53 +51,52 @@ class _Fork {
         );
       }
     }
-    return v.isDrawIdentity
-        ? _Transform.identity()
-        : _copy(
-            v,
-            () => _Transform(
-              track(v.anchor),
-              track(v.position),
-              track(v.scale),
-              track(v.rotation),
-              track(v.opacity),
-              v.x == null ? null : track(v.x!),
-              v.y == null ? null : track(v.y!),
-              v.skew == null ? null : track(v.skew!),
-              v.skewAxis == null ? null : track(v.skewAxis!),
-            ),
-          );
+    if (v.isDrawIdentity) return _Transform.identity();
+    return _memo[v] as _Transform? ??
+        _remember(
+          v,
+          _Transform(
+            track(v.anchor),
+            track(v.position),
+            track(v.scale),
+            track(v.rotation),
+            track(v.opacity),
+            v.x == null ? null : track(v.x!),
+            v.y == null ? null : track(v.y!),
+            v.skew == null ? null : track(v.skew!),
+            v.skewAxis == null ? null : track(v.skewAxis!),
+          ),
+        );
   }
 
   _PathSource source(_PathSource v) {
-    if (v is _Group) return group(v);
-    if (v is _Shape) return _copy(v, () => _Shape(source(v.content)));
-    if (v is _TrimPart) return _copy(v, () => _TrimPart(trim(v.trim), v.index));
+    final cached = _memo[v];
+    if (cached != null) return cached as _PathSource;
+    if (v is _Group) return _group(v);
+    if (v is _Shape) return _remember(v, _Shape(source(v.content)));
+    if (v is _TrimPart) return _remember(v, _TrimPart(trim(v.trim), v.index));
     if (v is _MergePathSource) {
-      return _copy(
+      return _remember(
         v,
-        () => _MergePathSource(
-          v.sources.map(source).toList(growable: false),
-          v.mode,
-        ),
+        _MergePathSource(v.sources.map(source).toList(growable: false), v.mode),
       );
     }
     if (v is _RoundedGeometry) {
-      return _copy(
+      return _remember(
         v,
-        () => _RoundedGeometry(source(v.input) as _Geometry, track(v.radius)),
+        _RoundedGeometry(source(v.input) as _Geometry, track(v.radius)),
       );
     }
     if (v is _BezierGeometry) {
-      return _copy(
+      return _remember(
         v,
-        () => _BezierGeometry(track(v.track), v.closed, v.closures, v.reverse),
+        _BezierGeometry(track(v.track), v.closed, v.closures, v.reverse),
       );
     }
     if (v is _Primitive) {
-      return _copy(
+      return _remember(
         v,
-        () => _Primitive(
+        _Primitive(
           v.ellipse,
           track(v.position),
           track(v.size),
@@ -104,9 +106,9 @@ class _Fork {
       );
     }
     if (v is _PolyStarGeometry) {
-      return _copy(
+      return _remember(
         v,
-        () => _PolyStarGeometry(
+        _PolyStarGeometry(
           v.isStar,
           track(v.points),
           track(v.position),
@@ -123,12 +125,15 @@ class _Fork {
   }
 
   _Draw draw(_Draw v) {
-    if (v is _Group) return group(v);
+    final cached = _memo[v];
+    if (cached != null) return cached as _Draw;
+    if (v is _Group) return _group(v);
     if (v is _Style) {
-      return _copy(
+      return _remember(
         v,
-        () => _Style(
-          v.sources.map(source).toList(growable: false),
+        _Style._packed(
+          v,
+          _sources(v._sources),
           track(
             edits?[(v, LottieProperty.color)] ??
                 v.colorSlot?.resolve(overrides, v.color) ??
@@ -136,70 +141,97 @@ class _Fork {
           ),
           track(edits?[(v, LottieProperty.opacity)] ?? v.opacity),
           track(edits?[(v, LottieProperty.strokeWidth)] ?? v.width),
-          v.stroke,
-          v.evenOdd,
-          v.cap,
-          v.join,
-          v.miter,
-          colorSlot: v.colorSlot,
-          gradient: v.gradient == null ? null : gradient(v.gradient!, v),
-          dash: v.dash == null ? null : dash(v.dash!),
+          v.gradient == null ? null : gradient(v.gradient!, v),
+          v.dash == null ? null : dash(v.dash!),
         ),
       );
     }
     throw StateError('Unknown compiled paint');
   }
 
-  _Group group(_Group v) => _copy(
+  // Keep the packed representation through the fork. Singletons need
+  // no temporary list, and multi-source paths need just one fixed copy.
+  Object _sources(Object packed) {
+    if (packed is _PathSource) return source(packed);
+    final list = packed as List<_PathSource>;
+    if (list.isEmpty) return const <_PathSource>[];
+    return List<_PathSource>.generate(
+      list.length,
+      (i) => source(list[i]),
+      growable: false,
+    );
+  }
+
+  Object _draws(Object packed) {
+    if (packed is _Draw) return draw(packed);
+    final list = packed as List<_Draw>;
+    if (list.isEmpty) return const <_Draw>[];
+    return List<_Draw>.generate(
+      list.length,
+      (i) => draw(list[i]),
+      growable: false,
+    );
+  }
+
+  _Group group(_Group v) => _memo[v] as _Group? ?? _group(v);
+
+  _Group _group(_Group v) => _remember(
     v,
-    () => _Group(
-      v.sources.map(source).toList(growable: false),
-      v.draws.map(draw).toList(growable: false),
+    _Group._packed(
+      _sources(v._sources),
+      _draws(v._draws),
       transform(v.transform, v),
     ),
   );
-  _GradientSpec gradient(_GradientSpec v, _Style owner) => _copy(
-    v,
-    () => _GradientSpec(
-      v.count,
-      track(edits?[(owner, LottieProperty.gradient)] ?? v.stops),
-      track(v.start),
-      track(v.end),
-      v.radial,
-      v.highlightLength == null ? null : track(v.highlightLength!),
-      v.highlightAngle == null ? null : track(v.highlightAngle!),
-    ),
-  );
-  _Trim trim(_Trim v) => _copy(
-    v,
-    () => _Trim(
-      v.inputs.map(source).toList(),
-      track(v.start),
-      track(v.end),
-      track(v.offset),
-      v.individual,
-    ),
-  );
+
+  _GradientSpec gradient(_GradientSpec v, _Style owner) =>
+      _memo[v] as _GradientSpec? ??
+      _remember(
+        v,
+        _GradientSpec(
+          v.count,
+          track(edits?[(owner, LottieProperty.gradient)] ?? v.stops),
+          track(v.start),
+          track(v.end),
+          v.radial,
+          v.highlightLength == null ? null : track(v.highlightLength!),
+          v.highlightAngle == null ? null : track(v.highlightAngle!),
+        ),
+      );
+  _Trim trim(_Trim v) =>
+      _memo[v] as _Trim? ??
+      _remember(
+        v,
+        _Trim(
+          v.inputs.map(source).toList(),
+          track(v.start),
+          track(v.end),
+          track(v.offset),
+          v.individual,
+        ),
+      );
   _Dash dash(_Dash v) =>
-      _copy(v, () => _Dash(v.intervals.map(track).toList(), track(v.offset)));
-  _Mask mask(_Mask v) => _copy(
-    v,
-    () => _Mask(
-      _BezierGeometry(
-        track(v.geometry.track),
-        v.geometry.closed,
-        v.geometry.closures,
-        v.geometry.reverse,
-      ),
-      v.mode,
-      track(v.opacity),
-      v.inverted,
-      expand: v.expand == null ? null : track(v.expand!),
-    ),
-  );
-  _Layer layer(_Layer v) => _copy(
-    v,
-    () =>
+      _memo[v] as _Dash? ??
+      _remember(v, _Dash(v.intervals.map(track).toList(), track(v.offset)));
+  _Mask mask(_Mask v) =>
+      _memo[v] as _Mask? ??
+      _remember(
+        v,
+        _Mask(
+          _BezierGeometry(
+            track(v.geometry.track),
+            v.geometry.closed,
+            v.geometry.closures,
+            v.geometry.reverse,
+          ),
+          v.mode,
+          track(v.opacity),
+          v.inverted,
+          expand: v.expand == null ? null : track(v.expand!),
+        ),
+      );
+  _Layer layer(_Layer v) {
+    final result =
         _Layer(
             transform(v.transform, v),
             v.group == null ? null : group(v.group!),
@@ -228,20 +260,28 @@ class _Fork {
                     v.innerShadow!.argb,
                   ),
           )
-          ..parent = v.parent == null ? null : layer(v.parent!)
           ..index = v.index
-          ..hasChildren = v.hasChildren
-          ..isMatteSource = v.isMatteSource,
-  );
-  _Compiler scene(_Compiler v) => _copy(v, () {
-    final result = _copyMetadata(v, options ?? v.options)
-      ..layers.addAll(v.layers.map(layer));
-    for (var i = 0; i < v.layers.length; i++) {
-      final matte = v.layers[i].matte;
-      if (matte != null) result.layers[i].matte = layer(matte);
-    }
+          ..childCount = v.childCount
+          ..isMatteSource = v.isMatteSource;
+    _memo[v] = result;
     return result;
-  });
+  }
+
+  _Compiler scene(_Compiler v) {
+    final cached = _memo[v];
+    if (cached != null) return cached as _Compiler;
+    final result = _copyMetadata(v, options ?? v.options);
+    for (final original in v.layers) {
+      result.layers.add(layer(original));
+    }
+    _linkLayerCopies(v, result);
+    if (warm) {
+      for (final copy in result.layers) {
+        _primeSceneNode(copy);
+      }
+    }
+    return _remember(v, result);
+  }
 }
 
 _Compiler _copyMetadata(_Compiler v, FastLottieOptions options) =>
@@ -285,16 +325,22 @@ _Compiler _copyLayers(
           innerShadow: v.innerShadow,
         )
         ..index = v.index
-        ..hasChildren = v.hasChildren
+        ..childCount = v.childCount
         ..isMatteSource = v.isMatteSource,
     );
   }
+  _linkLayerCopies(source, result);
+  return result;
+}
+
+// All nodes exist before linking, including forward references. Warm caches
+// must see the complete chain or they can incorrectly treat it as static.
+void _linkLayerCopies(_Compiler source, _Compiler result) {
   for (final v in source.layers) {
     final layer = result.layers[v.index];
     if (v.parent != null) layer.parent = result.layers[v.parent!.index];
     if (v.matte != null) layer.matte = result.layers[v.matte!.index];
   }
-  return result;
 }
 
 bool _primeSceneNode(Object value) => switch (value) {
