@@ -10,6 +10,7 @@ import 'package:fastsvg_example/data/alpine.dart';
 import 'package:fastsvg_example/demos/archive.dart';
 import 'package:fastsvg_example/demos/experiments.dart';
 import 'package:fastsvg_example/demos/icons.dart';
+import 'package:fastsvg_example/demos/morph.dart';
 import 'package:fastsvg_example/services/remote_svg_service.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,9 +28,12 @@ void main() {
       for (final demo in Experiment.values) demo.sample(),
       for (var i = 1; i <= 3; i++) ribbon(effect: i),
       textile(0, 1, 0, 2),
+      for (final set in morphSets)
+        for (final item in set.items) item.svg,
     ]) {
       final scene = FastSvgDocument.parse(source);
-      expect(scene.diagnostics, isEmpty, reason: source.substring(0, 120));
+      final preview = source.length <= 120 ? source : source.substring(0, 120);
+      expect(scene.diagnostics, isEmpty, reason: preview);
     }
   });
   test('Every bundled print decodes', () async {
@@ -198,6 +202,40 @@ void main() {
       );
       await t.pump();
       expect(find.textContaining('paths'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'MorphDemo supports spring interruption, set switching, and scrub mode',
+    (t) async {
+      await t.pumpWidget(const MaterialApp(home: MorphDemo()));
+      await t.pumpAndSettle();
+
+      expect(find.byType(AnimatedFastSvgMorph), findsOneWidget);
+
+      // Tap shapes rapidly to verify mid-flight spring interruption.
+      await t.tap(find.text('Pause'));
+      await t.pump(const Duration(milliseconds: 60));
+      await t.tap(find.text('Star'));
+      await t.pumpAndSettle();
+
+      // Switch to Strokes (open paths + currentColor) and Weather (#id multi-layer).
+      await t.tap(find.text('Strokes'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Close'));
+      await t.pumpAndSettle();
+
+      await t.tap(find.text('Weather'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Moon'));
+      await t.pumpAndSettle();
+
+      // Switch to Scrub mode and verify FastSvgMorph + Slider.
+      await t.tap(find.text('Scrub'));
+      await t.pumpAndSettle();
+      expect(find.byType(FastSvgMorph), findsOneWidget);
+      expect(find.byType(Slider), findsOneWidget);
+      expect(t.takeException(), isNull);
     },
   );
 }

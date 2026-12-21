@@ -8,6 +8,7 @@ import 'demos/editor.dart';
 import 'demos/experiments.dart';
 import 'demos/icons.dart';
 import 'demos/landscape.dart';
+import 'demos/morph.dart';
 import 'demos/postcard.dart';
 import 'demos/wave.dart';
 import 'gallery/ui.dart';
@@ -162,6 +163,12 @@ class _Exhibits extends StatelessWidget {
   const _Exhibits();
   static final cards =
       <({String title, Color color, Widget picture, Widget page})>[
+        (
+          title: 'SVG morph',
+          color: midnight,
+          picture: const MorphCardPreview(),
+          page: const MorphDemo(),
+        ),
         (
           title: 'Tap to paint',
           color: lilac,
