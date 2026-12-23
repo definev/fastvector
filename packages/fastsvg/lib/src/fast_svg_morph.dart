@@ -320,7 +320,7 @@ final class _AnimatedFastSvgMorphState extends State<AnimatedFastSvgMorph>
 
     final nextScene = _resolveScene(widget);
     if (identical(nextScene, _settledScene) && !_transitioning) return;
-    _retarget(nextScene);
+    _retarget(nextScene, oldWidget);
   }
 
   @override
@@ -341,7 +341,7 @@ final class _AnimatedFastSvgMorphState extends State<AnimatedFastSvgMorph>
     _settledScene = target;
   }
 
-  void _retarget(FastSvgScene nextScene) {
+  void _retarget(FastSvgScene nextScene, AnimatedFastSvgMorph oldWidget) {
     if (_disableAnimations || !_isValidSpring(widget.spring)) {
       _settle(nextScene);
       return;
@@ -354,7 +354,17 @@ final class _AnimatedFastSvgMorphState extends State<AnimatedFastSvgMorph>
 
     final FastSvgMorphPlan nextPlan;
     if (_transitioning && _plan != null) {
-      final snap = _plan!.snapshot(_controller.value);
+      final previous = oldWidget;
+      final color =
+          previous.currentColor ??
+          (_plan!.usesCurrentColor ? IconTheme.of(context).color : null);
+      final snap = _plan!.snapshot(
+        _controller.value,
+        context: FastSvgDrawContext(
+          currentColor: color == null ? null : Color32(color.toARGB32()),
+          tokens: _convertTokens(previous.tokens),
+        ),
+      );
       nextPlan = FastSvgMorphPlan.fromSnapshot(
         snap,
         nextScene,

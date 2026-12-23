@@ -172,6 +172,9 @@ List<MorphCubicContour> extractMorphContours(
   final contours = <MorphCubicContour>[];
   MorphContourBuilder? builder;
   var ci = 0;
+  var originX = mapX(0, 0), originY = mapY(0, 0);
+  MorphContourBuilder start() =>
+      MorphContourBuilder()..moveTo(originX, originY);
 
   void flush({required bool closed}) {
     final current = builder;
@@ -188,14 +191,16 @@ List<MorphCubicContour> extractMorphContours(
         final x = coords[ci];
         final y = coords[ci + 1];
         ci += 2;
-        builder = MorphContourBuilder()..moveTo(mapX(x, y), mapY(x, y));
+        originX = mapX(x, y);
+        originY = mapY(x, y);
+        builder = start();
       case PathVerb.lineTo:
         final x = coords[ci];
         final y = coords[ci + 1];
         ci += 2;
         final mx = mapX(x, y);
         final my = mapY(x, y);
-        builder ??= MorphContourBuilder()..moveTo(mx, my);
+        builder ??= start();
         builder!.lineTo(mx, my);
       case PathVerb.quadTo:
         final x1 = coords[ci];
@@ -203,7 +208,7 @@ List<MorphCubicContour> extractMorphContours(
         final x2 = coords[ci + 2];
         final y2 = coords[ci + 3];
         ci += 4;
-        builder ??= MorphContourBuilder()..moveTo(mapX(x1, y1), mapY(x1, y1));
+        builder ??= start();
         builder!.quadraticTo(
           mapX(x1, y1),
           mapY(x1, y1),
@@ -218,7 +223,7 @@ List<MorphCubicContour> extractMorphContours(
         final x3 = coords[ci + 4];
         final y3 = coords[ci + 5];
         ci += 6;
-        builder ??= MorphContourBuilder()..moveTo(mapX(x1, y1), mapY(x1, y1));
+        builder ??= start();
         builder!.cubicTo(
           mapX(x1, y1),
           mapY(x1, y1),

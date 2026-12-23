@@ -93,6 +93,28 @@ void _resampleClosed(
   ];
   final counts = _apportionIntervals(runLengths, pointCount);
 
+  final writeIndex = _sampleRuns(
+    points,
+    lengths,
+    runs,
+    runLengths,
+    counts,
+    output,
+  );
+  if (writeIndex != pointCount) {
+    throw StateError('Sampler wrote $writeIndex of $pointCount points');
+  }
+}
+
+int _sampleRuns(
+  Float64List points,
+  List<double> lengths,
+  List<(int, int)> runs,
+  List<double> runLengths,
+  List<int> counts,
+  Float64List output,
+) {
+  final segmentCount = lengths.length;
   var writeIndex = 0;
   for (var runIndex = 0; runIndex < runs.length; runIndex++) {
     final (start, end) = runs[runIndex];
@@ -104,6 +126,8 @@ void _resampleClosed(
     writeIndex++;
 
     var segment = start;
+    var lastSegment = -1;
+    var linear = false;
     var accumulated = 0.0;
     for (var interval = 1; interval < intervalCount; interval++) {
       final target = runLength * interval / intervalCount;
@@ -113,22 +137,22 @@ void _resampleClosed(
         segment++;
       }
       final wrappedSegment = segment % segmentCount;
+      if (wrappedSegment != lastSegment) {
+        lastSegment = wrappedSegment;
+        linear = _isElevatedLine(points, wrappedSegment);
+      }
       final segmentLength = lengths[wrappedSegment];
-      final t = segmentLength > _lengthEpsilon
-          ? _invertArcLength(
-              points,
-              wrappedSegment,
-              target - accumulated,
-              segmentLength,
-            )
-          : 0.0;
+      final distance = target - accumulated;
+      final t = segmentLength <= _lengthEpsilon
+          ? 0.0
+          : linear
+          ? (distance / segmentLength).clamp(0.0, 1.0)
+          : _invertArcLength(points, wrappedSegment, distance, segmentLength);
       _writePoint(points, wrappedSegment, t, output, 2 * writeIndex);
       writeIndex++;
     }
   }
-  if (writeIndex != pointCount) {
-    throw StateError('Sampler wrote $writeIndex of $pointCount points');
-  }
+  return writeIndex;
 }
 
 void _resampleOpen(
@@ -156,38 +180,15 @@ void _resampleOpen(
   ];
   final counts = _apportionIntervals(runLengths, totalIntervals);
 
-  var writeIndex = 0;
-  for (var runIndex = 0; runIndex < runs.length; runIndex++) {
-    final (start, end) = runs[runIndex];
-    final intervalCount = counts[runIndex];
-    final runLength = runLengths[runIndex];
-    final pointOffset = 6 * start;
-    output[2 * writeIndex] = points[pointOffset];
-    output[2 * writeIndex + 1] = points[pointOffset + 1];
-    writeIndex++;
+  var writeIndex = _sampleRuns(
+    points,
+    lengths,
+    runs,
+    runLengths,
+    counts,
+    output,
+  );
 
-    var segment = start;
-    var accumulated = 0.0;
-    for (var interval = 1; interval < intervalCount; interval++) {
-      final target = runLength * interval / intervalCount;
-      while (segment < end - 1 && accumulated + lengths[segment] < target) {
-        accumulated += lengths[segment];
-        segment++;
-      }
-      final segmentLength = lengths[segment];
-      final t = segmentLength > _lengthEpsilon
-          ? _invertArcLength(
-              points,
-              segment,
-              target - accumulated,
-              segmentLength,
-            )
-          : 0.0;
-      _writePoint(points, segment, t, output, 2 * writeIndex);
-      writeIndex++;
-    }
-  }
-  // Exact end point of the open contour.
   final endOffset = 6 * segmentCount;
   output[2 * writeIndex] = points[endOffset];
   output[2 * writeIndex + 1] = points[endOffset + 1];
@@ -275,6 +276,33 @@ MorphShape sampledMorphShapeFromBuffers(
     return MorphShape(const <MorphSampledContour>[], fillRule: fillRule);
   }
 
+  // A single contour has no nesting or sorting. Preserve the same canonical
+  // winding for sampled points and exact cubics under either fill rule.
+  if (pointBuffers.length == 1) {
+    final points = pointBuffers.single;
+    if (points.length < 4 || points.length.isOdd) {
+      throw const FormatException('Invalid sampled point buffer');
+    }
+    final closed = isClosed.single;
+    final area = closed ? _signedPolygonArea(points) : 0.0;
+    final reverse = area < 0;
+    return MorphShape(
+      [
+        MorphSampledContour(
+          reverse ? _reversedClosedBuffer(points) : points,
+          isClosed: closed,
+          signedArea: reverse ? -area : area,
+          depth: 0,
+          parent: null,
+        ),
+      ],
+      exactContours: reverse && exactContours != null
+          ? [_reversedCubicContour(exactContours.single)]
+          : exactContours,
+      fillRule: fillRule,
+    );
+  }
+
   final sampled = <Float64List>[];
   for (final points in pointBuffers) {
     if (points.length < 4 || points.length.isOdd) {
@@ -285,7 +313,7 @@ MorphShape sampledMorphShapeFromBuffers(
         throw const FormatException('Non-finite sampled point buffer');
       }
     }
-    sampled.add(Float64List.fromList(points));
+    sampled.add(points); // MorphSampledContour copies on construction.
   }
 
   final closedIndices = <int>[];
@@ -697,6 +725,18 @@ List<int> _apportionIntervals(List<double> lengths, int intervalCount) {
     remaining++;
   }
   return counts;
+}
+
+// Only cubics elevated from lines have these uniformly spaced controls.
+// Collinearity alone does not imply constant speed.
+bool _isElevatedLine(Float64List points, int segment) {
+  final i = 6 * segment;
+  final x = points[i], y = points[i + 1];
+  final dx = points[i + 6] - x, dy = points[i + 7] - y;
+  return points[i + 2] == x + dx / 3 &&
+      points[i + 3] == y + dy / 3 &&
+      points[i + 4] == x + 2 * dx / 3 &&
+      points[i + 5] == y + 2 * dy / 3;
 }
 
 double _invertArcLength(

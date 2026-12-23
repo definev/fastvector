@@ -205,6 +205,43 @@ void main() {
     },
   );
 
+  for (final width in [320.0, 1080.0]) {
+    testWidgets('Morph playback and endpoint editing at $width', (t) async {
+      t.view.physicalSize = Size(width, 800);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        MaterialApp(theme: ThemeData.dark(), home: const MorphDemo()),
+      );
+      await t.tap(find.byTooltip('Auto cycle'));
+      await t.pump(const Duration(milliseconds: 1000));
+      expect(find.byTooltip('Pause cycle'), findsOneWidget);
+      await t.tap(find.text('Scrub'));
+      await t.pumpAndSettle();
+      expect(find.text('50%'), findsOneWidget);
+      await t.tap(find.text('FROM'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Heart').first);
+      await t.pumpAndSettle();
+      expect(find.text('Heart'), findsNWidgets(2));
+      await t.tap(find.byTooltip('Swap shapes'));
+      await t.pumpAndSettle();
+      expect(
+        t.getCenter(find.text('Heart').last).dx,
+        greaterThan(t.getCenter(find.byTooltip('Swap shapes')).dx),
+      );
+      await t.drag(
+        find.byType(Slider),
+        Offset(t.getSize(find.byType(Slider)).width, 0),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('100%'), findsOneWidget);
+      await t.tap(find.text('Spring'));
+      await t.pumpAndSettle();
+      expect(find.byTooltip('Auto cycle'), findsOneWidget);
+      expect(find.text('HEART'), findsOneWidget);
+    });
+  }
   testWidgets(
     'MorphDemo supports spring interruption, set switching, and scrub mode',
     (t) async {

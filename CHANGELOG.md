@@ -1,3 +1,25 @@
+## SVG morphing (#115)
+
+### fastsvg_core 0.2.0
+
+- Added contour sampling, path matching, and SVG scene morphing with `FastSvgMorphPlan`, reusable scratch buffers and snapshots for retargeting.
+- Resting frames draw the original scenes. Intermediate frames use sampled geometry and approximate gradient colors. Images and patterns do not participate in the morph.
+- Optimized straight strokes and projection during interpolation.
+
+### fastsvg 0.2.0
+
+- Added `FastSvgMorph` for animation-driven transitions and `AnimatedFastSvgMorph` for interruptible spring transitions. Both accept compiled scenes or SVG strings.
+- Added spring presets and support for the system setting to disable implicit animations.
+- Added `FastSvgMorphFrames` for prewarming and replaying discrete frames, and opt-in Android scheduling hints via `FastSvgMorphPerformanceHint`.
+
+### fastvector 0.2.1
+
+- Added the optional `VectorLineCanvas` interface for drawing a single stroked line without building a path.
+
+### fastvector_flutter 0.2.1
+
+- Implemented `VectorLineCanvas` in `FlutterVectorCanvas` using `Canvas.drawLine`.
+
 ## 2.1.1 (Workspace Release: `fastvector 0.2.0`, `fastvector_flutter 0.2.0`, `fastlottie_core 2.1.1`, `fastlottie 2.1.1`, `fastsvg_core 0.1.0`, `fastsvg 0.1.0`)
 
 ### New Packages

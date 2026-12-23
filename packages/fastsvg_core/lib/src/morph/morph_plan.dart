@@ -32,9 +32,11 @@ List<int> solveMinCostAssignment(
   int largeCount,
   double Function(int small, int large) cost,
 ) {
-  if (smallCount == 0) return const <int>[];
-  assert(smallCount <= largeCount);
+  if (smallCount < 0 || smallCount > largeCount) {
+    throw ArgumentError("Expected 0 <= rows <= columns");
+  }
 
+  if (smallCount == 0) return const <int>[];
   final n = smallCount;
   final m = largeCount;
   final u = Float64List(n + 1);
@@ -55,6 +57,9 @@ List<int> solveMinCostAssignment(
       for (var j = 1; j <= m; j++) {
         if (used[j] != 0) continue;
         final cur = cost(i0 - 1, j - 1) - u[i0] - v[j];
+        if (!cur.isFinite) {
+          throw ArgumentError("Assignment costs must be finite");
+        }
         if (cur < minv[j]) {
           minv[j] = cur;
           way[j] = j0;
@@ -217,7 +222,12 @@ final class MorphPathPlan {
 
   /// Interpolates at [t] (`0` = source, `1` = target; overshoots within
   /// `[-0.25, 1.25]` for spring physics) into caller-owned [output] buffers.
-  void interpolate(double t, List<Float64List> output) {
+  /// Optional [transform] projects the points into destination coordinates.
+  void interpolate(
+    double t,
+    List<Float64List> output, {
+    Affine2D transform = Affine2D.identity,
+  }) {
     if (!t.isFinite) {
       throw ArgumentError.value(t, 't', 'Must be finite');
     }
@@ -231,7 +241,7 @@ final class MorphPathPlan {
       if (points.length != item.source.length) {
         throw ArgumentError.value(points.length, 'output[$index].length');
       }
-      _interpolateItem(item, boundedT, points);
+      _interpolateItem(item, boundedT, points, transform);
     }
   }
 
@@ -256,6 +266,9 @@ final class MorphPathPlan {
   /// interior vertices within [collinearTolerance] are simplified, and
   /// collapsed contours below [minTotalLength] are omitted when
   /// [skipCollapsedDegenerate] is `true`.
+  /// With positive [collinearTolerance], [strokeTolerance] optionally removes
+  /// isolated shallow joins within that extra distance in output coordinates.
+  /// Intended for round strokes without a fill.
   bool writeToPath(
     double t,
     VectorPath target, {
@@ -264,26 +277,16 @@ final class MorphPathPlan {
     Affine2D transform = Affine2D.identity,
     double minSegmentLength = 0.0,
     double collinearTolerance = 0.0,
+    double strokeTolerance = 0.0,
     double minTotalLength = 0.0,
     bool skipCollapsedDegenerate = false,
   }) {
     final buffers = scratch ?? allocateOutput();
-    interpolate(t, buffers);
+    interpolate(t, buffers, transform: transform);
     target
       ..reset()
       ..fillType = fillRule ?? this.fillRule;
 
-    final isIdentity =
-        identical(transform, Affine2D.identity) ||
-        (transform.a == 1 &&
-            transform.b == 0 &&
-            transform.c == 0 &&
-            transform.d == 1 &&
-            transform.tx == 0 &&
-            transform.ty == 0);
-    final a = transform.a, b = transform.b;
-    final c = transform.c, d = transform.d;
-    final tx = transform.tx, ty = transform.ty;
     final minSegSq = minSegmentLength * minSegmentLength;
     var emittedAnyContour = false;
 
@@ -292,8 +295,8 @@ final class MorphPathPlan {
       final pts = buffers[i];
       if (pts.length < 4) continue;
 
-      final startX = isIdentity ? pts[0] : a * pts[0] + c * pts[1] + tx;
-      final startY = isIdentity ? pts[1] : b * pts[0] + d * pts[1] + ty;
+      final startX = pts[0];
+      final startY = pts[1];
 
       // Measure total contour length in output space so degenerate collapsed
       // strokes are never submitted to the rasterizer.
@@ -304,8 +307,8 @@ final class MorphPathPlan {
         var prevX = startX;
         var prevY = startY;
         for (var k = 2; k < pts.length; k += 2) {
-          final x = isIdentity ? pts[k] : a * pts[k] + c * pts[k + 1] + tx;
-          final y = isIdentity ? pts[k + 1] : b * pts[k] + d * pts[k + 1] + ty;
+          final x = pts[k];
+          final y = pts[k + 1];
           final dx = x - prevX;
           final dy = y - prevY;
           total += math.sqrt(dx * dx + dy * dy);
@@ -324,22 +327,13 @@ final class MorphPathPlan {
       var hasPending = false;
       var pendingX = startX;
       var pendingY = startY;
-      var emittedSegments = 0;
-
-      void emitVertex(double x, double y) {
-        if (!started) {
-          target.moveTo(startX, startY);
-          started = true;
-        }
-        target.lineTo(x, y);
-        anchorX = x;
-        anchorY = y;
-        emittedSegments++;
-      }
+      var lastX = startX;
+      var lastY = startY;
+      var buffered = false;
 
       for (var k = 2; k < pts.length; k += 2) {
-        final x = isIdentity ? pts[k] : a * pts[k] + c * pts[k + 1] + tx;
-        final y = isIdentity ? pts[k + 1] : b * pts[k] + d * pts[k + 1] + ty;
+        final x = pts[k];
+        final y = pts[k + 1];
         final isLast = k + 2 == pts.length;
 
         final refX = hasPending ? pendingX : anchorX;
@@ -354,7 +348,13 @@ final class MorphPathPlan {
         }
 
         if (collinearTolerance <= 0) {
-          emitVertex(x, y);
+          if (!started) {
+            target.moveTo(startX, startY);
+            started = true;
+          }
+          target.lineTo(x, y);
+          anchorX = x;
+          anchorY = y;
           continue;
         }
 
@@ -381,25 +381,55 @@ final class MorphPathPlan {
             (cross * cross) <=
                 collinearTolerance * collinearTolerance * chordLenSq;
 
-        if (isCollinear) {
-          pendingX = x;
-          pendingY = y;
-        } else {
-          emitVertex(pendingX, pendingY);
-          pendingX = x;
-          pendingY = y;
+        if (!isCollinear) {
+          if (!started) {
+            target.moveTo(startX, startY);
+            started = true;
+          }
+          if (strokeTolerance > 0) {
+            // Test alternating vertices after simplification. Dropping
+            // consecutive samples would allow chord error to accumulate.
+            if (buffered) {
+              final ux = anchorX - lastX, uy = anchorY - lastY;
+              final vx = pendingX - anchorX, vy = pendingY - anchorY;
+              final turn = ux * vy - uy * vx;
+              final forward = ux * vx + uy * vy;
+              final cx = ux + vx, cy = uy + vy;
+              if (forward <= 0 ||
+                  turn.abs() > 0.25 * forward ||
+                  turn * turn >
+                      strokeTolerance * strokeTolerance * (cx * cx + cy * cy)) {
+                target.lineTo(anchorX, anchorY);
+              }
+              target.lineTo(pendingX, pendingY);
+              lastX = pendingX;
+              lastY = pendingY;
+            }
+            buffered = !buffered;
+          } else {
+            target.lineTo(pendingX, pendingY);
+          }
+          anchorX = pendingX;
+          anchorY = pendingY;
         }
+        pendingX = x;
+        pendingY = y;
       }
 
+      if (buffered) target.lineTo(anchorX, anchorY);
       if (hasPending) {
         final dx = pendingX - anchorX;
         final dy = pendingY - anchorY;
         if (dx * dx + dy * dy > 1e-12) {
-          emitVertex(pendingX, pendingY);
+          if (!started) {
+            target.moveTo(startX, startY);
+            started = true;
+          }
+          target.lineTo(pendingX, pendingY);
         }
       }
 
-      if (emittedSegments > 0) {
+      if (started) {
         // When morphing open -> closed, let the curve curl smoothly into a loop
         // and seal the final segment only near the end instead of drawing a
         // straight chord across an open line at frame 1.
@@ -417,7 +447,10 @@ final class MorphPathPlan {
   /// active transition can be interrupted and retargeted seamlessly.
   MorphShape snapshot(double t) => sampledMorphShapeFromBuffers(
     interpolatedCopy(t),
-    isClosed: <bool>[for (final item in items) item.isClosed],
+    isClosed: <bool>[
+      for (final item in items)
+        item.isClosed && (item.sourceClosed || t >= 0.85),
+    ],
     fillRule: fillRule,
   );
 }
@@ -613,6 +646,12 @@ Float64List _resamplePolyline(
 }
 
 List<(int?, int?)> _matchContours(MorphShape source, MorphShape target) {
+  if (source.contours.length == 1 &&
+      target.contours.length == 1 &&
+      !source.contours.single.isHole &&
+      !target.contours.single.isHole) {
+    return const [(0, 0)];
+  }
   final sourceClosedOuter = <int>[];
   final sourceClosedHole = <int>[];
   final sourceOpen = <int>[];
@@ -690,6 +729,20 @@ List<(int?, int?)> _matchRole(
     return <(int?, int?)>[(sourceIndices.single, targetIndices.single)];
   }
 
+  // Bound the dense assignment matrix and worst-case cubic work.
+  if (sourceIndices.length * targetIndices.length > 65536) {
+    return [
+      for (
+        var i = 0;
+        i < math.max(sourceIndices.length, targetIndices.length);
+        i++
+      )
+        (
+          i < sourceIndices.length ? sourceIndices[i] : null,
+          i < targetIndices.length ? targetIndices[i] : null,
+        ),
+    ];
+  }
   final sourceScale = _characteristicScale(source, sourceIndices);
   final targetScale = _characteristicScale(target, targetIndices);
   final sourceMetrics = <_ContourMetrics>[
@@ -1252,7 +1305,12 @@ void _applyGlobalAlignment(List<MorphPathPlanItem> items) {
   }
 }
 
-void _interpolateItem(MorphPathPlanItem item, double t, Float64List output) {
+void _interpolateItem(
+  MorphPathPlanItem item,
+  double t,
+  Float64List output,
+  Affine2D transform,
+) {
   // Clamp overshoot for collapsing/emerging contours so a vanished contour
   // never inverts and pops back out past its endpoint.
   final effectiveT = (item.sourceCollapsed || item.targetCollapsed)
@@ -1282,16 +1340,27 @@ void _interpolateItem(MorphPathPlanItem item, double t, Float64List output) {
         item.sourceCentroid.$2 +
         (item.targetCentroid.$2 - item.sourceCentroid.$2) * effectiveT;
   }
+  // SVG viewports normally have no shear. Fuse projection into interpolation
+  // so simplification only reads projected coordinates, even for short strokes.
+  final src = item.sourceCentered, dst = item.targetInSourceFrame;
+  if (transform.b != 0 || transform.c != 0) {
+    for (var i = 0; i < output.length; i += 2) {
+      final x = src[i] + (dst[i] - src[i]) * effectiveT;
+      final y = src[i + 1] + (dst[i + 1] - src[i + 1]) * effectiveT;
+      final u = centerX + x * cosine - y * sine;
+      final v = centerY + x * sine + y * cosine;
+      output[i] = transform.a * u + transform.c * v + transform.tx;
+      output[i + 1] = transform.b * u + transform.d * v + transform.ty;
+    }
+    return;
+  }
+  final a = transform.a, d = transform.d;
+  final tx = transform.tx, ty = transform.ty;
   for (var i = 0; i < output.length; i += 2) {
-    final x =
-        item.sourceCentered[i] +
-        (item.targetInSourceFrame[i] - item.sourceCentered[i]) * effectiveT;
-    final y =
-        item.sourceCentered[i + 1] +
-        (item.targetInSourceFrame[i + 1] - item.sourceCentered[i + 1]) *
-            effectiveT;
-    output[i] = centerX + x * cosine - y * sine;
-    output[i + 1] = centerY + x * sine + y * cosine;
+    final x = src[i] + (dst[i] - src[i]) * effectiveT;
+    final y = src[i + 1] + (dst[i + 1] - src[i + 1]) * effectiveT;
+    output[i] = a * (centerX + x * cosine - y * sine) + tx;
+    output[i + 1] = d * (centerY + x * sine + y * cosine) + ty;
   }
 }
 

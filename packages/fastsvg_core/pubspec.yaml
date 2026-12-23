@@ -1,6 +1,6 @@
 name: fastsvg_core
 description: Pure-Dart SVG parser, security sandbox, static scene compiler, and FastVector renderer.
-version: 0.1.0
+version: 0.2.0
 repository: https://github.com/definev/fastvector/tree/main/packages/fastsvg_core
 issue_tracker: https://github.com/definev/fastvector/issues
 topics:
@@ -16,7 +16,7 @@ environment:
   sdk: ^3.14.0
 
 dependencies:
-  fastvector: ^0.2.0
+  fastvector: ^0.2.1
   web: ^1.1.1
 
 dev_dependencies:

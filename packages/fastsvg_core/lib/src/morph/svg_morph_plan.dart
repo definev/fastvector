@@ -155,7 +155,8 @@ final class FastSvgMorphScratch {
 
   final FastSvgMorphPlan _plan;
   final List<List<Float64List>> _buffers;
-  final VectorPaint _paint = VectorPaint();
+  final VectorPaint _fill = VectorPaint();
+  final VectorPaint _stroke = VectorPaint()..style = VectorStyle.stroke;
   VectorPath? _path;
   Type? _pathFactoryType;
 
@@ -170,7 +171,7 @@ final class FastSvgMorphScratch {
 }
 
 final class _MorphLayerPair {
-  const _MorphLayerPair({
+  _MorphLayerPair({
     required this.pathPlan,
     required this.fromFill,
     required this.toFill,
@@ -193,6 +194,9 @@ final class _MorphLayerPair {
     required this.id,
   });
 
+  // Retain the complete correspondence for snapshots. Only the draw plan
+  // can omit points which are redundant throughout the entire transition.
+  late final MorphPathPlan drawPlan = _compactLinearRuns(pathPlan);
   final MorphPathPlan pathPlan;
   final _MorphPaint fromFill;
   final _MorphPaint toFill;
@@ -213,6 +217,52 @@ final class _MorphLayerPair {
   final Color32 fromDefaultColor;
   final Color32 toDefaultColor;
   final String? id;
+}
+
+// An evenly sampled open line stays straight throughout interpolation
+// when both aligned endpoints have the same uniform parameterization.
+bool _uniformLine(Float64List p) {
+  final end = p.length - 2;
+  final dx = p[end] - p[0], dy = p[end + 1] - p[1];
+  for (var i = 2; i < end; i += 2) {
+    final t = i / end;
+    if ((p[i] - p[0] - t * dx).abs() > 1e-12 ||
+        (p[i + 1] - p[1] - t * dy).abs() > 1e-12) {
+      return false;
+    }
+  }
+  return true;
+}
+
+MorphPathPlan _compactLinearRuns(MorphPathPlan plan) {
+  if (plan.items.length != 1) return plan;
+  final item = plan.items.single;
+  if (item.sourceClosed ||
+      item.isClosed ||
+      item.source.length <= 4 ||
+      !_uniformLine(item.sourceCentered) ||
+      !_uniformLine(item.targetInSourceFrame)) {
+    return plan;
+  }
+  Float64List ends(Float64List p) =>
+      Float64List.fromList([p[0], p[1], p[p.length - 2], p.last]);
+  return MorphPathPlan([
+    MorphPathPlanItem(
+      source: ends(item.source),
+      sourceCentered: ends(item.sourceCentered),
+      targetInSourceFrame: ends(item.targetInSourceFrame),
+      orientedTarget: ends(item.orientedTarget),
+      sourceCentroid: item.sourceCentroid,
+      targetCentroid: item.targetCentroid,
+      theta: item.theta,
+      logScale: item.logScale,
+      residual: item.residual,
+      isClosed: false,
+      sourceClosed: false,
+      sourceCollapsed: item.sourceCollapsed,
+      targetCollapsed: item.targetCollapsed,
+    ),
+  ], fillRule: plan.fillRule);
 }
 
 /// Reusable, immutable morph plan between two compiled [FastSvgScene]s (or from
@@ -369,12 +419,16 @@ final class FastSvgMorphPlan {
   /// Allocates reusable scratch storage for zero-allocation [draw] calls.
   FastSvgMorphScratch createScratch() =>
       FastSvgMorphScratch._(this, <List<Float64List>>[
-        for (final pair in _pairs) pair.pathPlan.allocateOutput(),
+        for (final pair in _pairs) pair.drawPlan.allocateOutput(),
       ]);
 
   /// Freezes the interpolated visual state at [t] so a running animation can
   /// be interrupted and retargeted via [FastSvgMorphPlan.fromSnapshot].
-  FastSvgMorphSnapshot snapshot(double t) {
+  /// Pass the same [context] used for drawing to capture runtime colors.
+  FastSvgMorphSnapshot snapshot(
+    double t, {
+    FastSvgDrawContext context = const FastSvgDrawContext(),
+  }) {
     if (!t.isFinite) {
       throw ArgumentError.value(t, 't', 'Must be finite');
     }
@@ -404,6 +458,7 @@ final class FastSvgMorphPlan {
       );
 
       final fillPaint = _snapshotPaint(
+        context,
         pair.fromFill,
         pair.toFill,
         pair.fromDefaultColor,
@@ -411,6 +466,7 @@ final class FastSvgMorphPlan {
         clampedStyleT,
       );
       final strokePaint = _snapshotPaint(
+        context,
         pair.fromStroke,
         pair.toStroke,
         pair.fromDefaultColor,
@@ -515,7 +571,6 @@ final class FastSvgMorphPlan {
     );
     final viewportScale = _averageAffineScale(boxXf);
     final path = activeScratch._obtainPath(canvas.paths);
-    final paint = activeScratch._paint;
     final strokeScale = context.strokeWidthScale * viewportScale;
 
     try {
@@ -538,18 +593,44 @@ final class FastSvgMorphPlan {
         if (!drawFill && !drawStroke) continue;
 
         final buffers = activeScratch._buffers[i];
-        final hasGeometry = pair.pathPlan.writeToPath(
-          t,
-          path,
-          scratch: buffers,
-          fillRule: pair.fillRule,
-          transform: boxXf,
-          minSegmentLength: 0.25,
-          collinearTolerance: 0.03,
-          minTotalLength: drawFill ? 0.0 : 0.75,
-          skipCollapsedDegenerate: !drawFill,
-        );
-        if (!hasGeometry) continue;
+        final drawPlan = pair.drawPlan;
+        final line =
+            !drawFill &&
+            canvas is VectorLineCanvas &&
+            buffers.length == 1 &&
+            buffers.single.length == 4 &&
+            !drawPlan.items.single.isClosed;
+        if (line) {
+          drawPlan.interpolate(t, buffers, transform: boxXf);
+          final pts = buffers.single;
+          final dx = pts[2] - pts[0], dy = pts[3] - pts[1];
+          final lengthSq = dx * dx + dy * dy;
+          final item = drawPlan.items.single;
+          if (lengthSq <= 1e-12 ||
+              ((item.sourceCollapsed || item.targetCollapsed) &&
+                  lengthSq < .75 * .75)) {
+            continue;
+          }
+        } else {
+          final hasGeometry = pair.drawPlan.writeToPath(
+            t,
+            path,
+            scratch: buffers,
+            fillRule: pair.fillRule,
+            transform: boxXf,
+            minSegmentLength: 0.25,
+            collinearTolerance: 0.03,
+            // Only coalesce shallow joins on round strokes. Miter and bevel
+            // joins can amplify even small changes in the incoming tangent.
+            strokeTolerance:
+                drawStroke && !drawFill && pair.strokeJoin == StrokeJoin2D.round
+                ? (0.18 / strokeWidth).clamp(0.0, 0.05)
+                : 0.0,
+            minTotalLength: drawFill ? 0.0 : 0.75,
+            skipCollapsedDegenerate: !drawFill,
+          );
+          if (!hasGeometry) continue;
+        }
 
         // Fill pass.
         if (drawFill) {
@@ -564,14 +645,8 @@ final class FastSvgMorphPlan {
           if (fillColor != null) {
             final finalColor = _multiplyAlpha(fillColor, fillOpacity);
             if ((finalColor.argb >>> 24) > 0) {
-              paint
-                ..style = VectorStyle.fill
-                ..color = finalColor
-                ..isAntiAlias = true
-                ..shader = null
-                ..colorFilter = null
-                ..blendMode = BlendMode2D.srcOver;
-              canvas.drawBezierPath(path, paint);
+              activeScratch._fill.color = finalColor;
+              canvas.drawBezierPath(path, activeScratch._fill);
             }
           }
         }
@@ -589,18 +664,24 @@ final class FastSvgMorphPlan {
           if (strokeColor != null) {
             final finalColor = _multiplyAlpha(strokeColor, strokeOpacity);
             if ((finalColor.argb >>> 24) > 0) {
-              paint
-                ..style = VectorStyle.stroke
+              activeScratch._stroke
                 ..color = finalColor
                 ..strokeWidth = strokeWidth
                 ..strokeCap = pair.strokeCap
                 ..strokeJoin = pair.strokeJoin
-                ..strokeMiterLimit = pair.strokeMiterLimit
-                ..isAntiAlias = true
-                ..shader = null
-                ..colorFilter = null
-                ..blendMode = BlendMode2D.srcOver;
-              canvas.drawBezierPath(path, paint);
+                ..strokeMiterLimit = pair.strokeMiterLimit;
+              if (line) {
+                final pts = buffers.single;
+                (canvas as VectorLineCanvas).drawStrokeLine(
+                  pts[0],
+                  pts[1],
+                  pts[2],
+                  pts[3],
+                  activeScratch._stroke,
+                );
+              } else {
+                canvas.drawBezierPath(path, activeScratch._stroke);
+              }
             }
           }
         }
@@ -611,10 +692,38 @@ final class FastSvgMorphPlan {
   }
 }
 
-(double, double, List<_MorphLayer>) _extractSceneLayers(
-  FastSvgScene scene, {
-  int? pointCount,
-}) {
+typedef _SceneLayers = (double, double, List<_MorphLayer>);
+
+// Keep one sampling resolution per live scene. Plans and scratch buffers are
+// transition-specific and must never be shared through this cache.
+final _layerCache = Expando<_CachedLayers>('fastsvg morph layers');
+
+final class _CachedLayers {
+  _CachedLayers(FastSvgScene scene, this.pointCount, this.layers)
+    : revisions = [for (final path in scene.geometries) path.revision];
+
+  final int? pointCount;
+  final _SceneLayers layers;
+  final List<int> revisions;
+
+  bool matches(FastSvgScene scene, int? count) {
+    if (pointCount != count) return false;
+    for (var i = 0; i < revisions.length; i++) {
+      if (scene.geometries[i].revision != revisions[i]) return false;
+    }
+    return true;
+  }
+}
+
+_SceneLayers _extractSceneLayers(FastSvgScene scene, {int? pointCount}) {
+  final cached = _layerCache[scene];
+  if (cached != null && cached.matches(scene, pointCount)) return cached.layers;
+  final layers = _sampleSceneLayers(scene, pointCount: pointCount);
+  _layerCache[scene] = _CachedLayers(scene, pointCount, layers);
+  return layers;
+}
+
+_SceneLayers _sampleSceneLayers(FastSvgScene scene, {int? pointCount}) {
   final w = scene.width > 0 ? scene.width : 1.0;
   final h = scene.height > 0 ? scene.height : 1.0;
   final maxDim = math.max(w, h);
@@ -843,7 +952,15 @@ List<_MorphLayerPair> _buildLayerPairs(
       if (!usedTo[j]) j,
   ];
 
-  if (remFrom.isNotEmpty && remTo.isNotEmpty) {
+  // Retain exact ID matches and use paint order above the dense solver budget.
+  if (remFrom.length * remTo.length > 65536) {
+    for (var i = 0; i < math.max(remFrom.length, remTo.length); i++) {
+      matched.add((
+        i < remFrom.length ? remFrom[i] : null,
+        i < remTo.length ? remTo[i] : null,
+      ));
+    }
+  } else if (remFrom.isNotEmpty && remTo.isNotEmpty) {
     final fromCount = math.max(1, fromLayers.length - 1);
     final toCount = math.max(1, toLayers.length - 1);
     final costs = <Float64List>[
@@ -1153,24 +1270,35 @@ MorphShape _collapsedShapeFrom(MorphShape template, (double, double) point) {
 }
 
 _MorphPaint _snapshotPaint(
+  FastSvgDrawContext context,
   _MorphPaint from,
   _MorphPaint to,
   Color32 fromDefault,
   Color32 toDefault,
   double t,
 ) {
-  if (!from.isVisible && !to.isVisible) return _MorphPaint.none;
-  if (!from.isVisible) return to;
-  if (!to.isVisible) return from;
+  if (from.tokenName != null &&
+      from.tokenName == to.tokenName &&
+      from.fallbackColor == to.fallbackColor &&
+      from.usesCurrentColor == to.usesCurrentColor) {
+    return from;
+  }
   if (from.usesCurrentColor &&
       to.usesCurrentColor &&
       from.tokenName == null &&
       to.tokenName == null) {
     return const _MorphPaint(usesCurrentColor: true);
   }
-  final c0 = from.representativeColor ?? fromDefault;
-  final c1 = to.representativeColor ?? toDefault;
-  return _MorphPaint(color: _lerpColor32(c0, c1, t));
+  return _MorphPaint(
+    color: _resolveInterpolatedColor(
+      from,
+      to,
+      fromDefault,
+      toDefault,
+      t,
+      context,
+    ),
+  );
 }
 
 Color32? _resolveInterpolatedColor(

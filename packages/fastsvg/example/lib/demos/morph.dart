@@ -209,7 +209,7 @@ class MorphDemo extends StatefulWidget {
 
 class _MorphDemoState extends State<MorphDemo> {
   int _setIndex = 0;
-  int _selected = 0;
+  int _selected = 3;
   int _mode = 0; // 0 = Spring (implicit/interruptible), 1 = Scrub (controlled)
   int _springIndex = 0; // 0 = Snappy, 1 = Smooth, 2 = Bouncy
   int _scrubFrom = 0;
@@ -248,213 +248,520 @@ class _MorphDemoState extends State<MorphDemo> {
     });
   }
 
-  void _selectShape(int index) {
-    if (_mode == 0) {
-      setState(() => _selected = index);
-    } else {
-      setState(() {
-        if (index != _scrubTo) {
-          _scrubFrom = _scrubTo;
-          _scrubTo = index;
-        }
-      });
-    }
+  bool _editingFrom = false;
+
+  void _stop() {
+    _autoTimer?.cancel();
+    _autoTimer = null;
   }
 
-  void _cycleNext() {
-    final len = _currentScenes.length;
-    if (len < 2) return;
+  void _selectShape(int index) {
     setState(() {
-      _selected = (_selected + 1) % len;
+      _stop();
+      if (_mode == 0) {
+        _selected = index;
+      } else if (_editingFrom) {
+        if (index == _scrubTo) _scrubTo = _scrubFrom;
+        _scrubFrom = index;
+      } else {
+        if (index == _scrubFrom) _scrubFrom = _scrubTo;
+        _scrubTo = index;
+      }
     });
   }
+
+  void _changeMode(int mode) {
+    if (_mode == mode) return;
+    setState(() {
+      _stop();
+      if (mode == 1) {
+        _scrubFrom = _selected;
+        _scrubTo = (_selected + 1) % _currentScenes.length;
+        _editingFrom = false;
+        _progress = .5;
+      } else {
+        _selected = _progress < .5 ? _scrubFrom : _scrubTo;
+      }
+      _mode = mode;
+    });
+  }
+
+  void _advance(int delta) => setState(() {
+    _selected = (_selected + delta) % _currentScenes.length;
+  });
 
   void _toggleAutoPlay() {
     if (_autoTimer != null) {
-      _autoTimer!.cancel();
-      setState(() => _autoTimer = null);
+      setState(_stop);
       return;
     }
-    if (_mode != 0) {
-      setState(() => _mode = 0);
-    }
-    _cycleNext();
-    setState(() {
-      _autoTimer = Timer.periodic(
-        const Duration(milliseconds: 950),
-        (_) => _cycleNext(),
-      );
-    });
+    _advance(1);
+    _autoTimer = Timer.periodic(
+      const Duration(milliseconds: 950),
+      (_) => _advance(1),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final set = _currentSet;
     final scenes = _currentScenes;
-    final currentSvg = set.items[_mode == 0 ? _selected : _scrubTo].svg;
-    final activeColor = set.usesCurrentColor ? _tintColor : null;
-
-    final stage = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: _mode == 0 ? _cycleNext : null,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(36),
-            child: LayoutBuilder(
-              builder: (context, c) {
-                final dim =
-                    (c.maxWidth < c.maxHeight ? c.maxWidth : c.maxHeight).clamp(
-                      96.0,
-                      260.0,
-                    );
-                if (_mode == 0) {
-                  return AnimatedFastSvgMorph.scene(
-                    scenes[_selected],
-                    width: dim,
-                    height: dim,
-                    spring: _springs[_springIndex],
-                    currentColor: activeColor,
-                  );
-                }
-                return FastSvgMorph.scenes(
-                  from: scenes[_scrubFrom],
-                  to: scenes[_scrubTo],
-                  progress: AlwaysStoppedAnimation<double>(_progress),
-                  width: dim,
-                  height: dim,
-                  currentColor: activeColor,
-                );
-              },
+    final spring = _mode == 0;
+    final target = spring
+        ? _selected
+        : _editingFrom
+        ? _scrubFrom
+        : _scrubTo;
+    final tint = set.usesCurrentColor ? _tintColor : null;
+    final lightStage = tint != null && tint.computeLuminance() < .12;
+    final fg = lightStage ? ink : paper;
+    final accent =
+        tint ??
+        switch (_setIndex) {
+          0 => [
+            orange,
+            butter,
+            mint,
+            const Color(0xffff6b8b),
+            lilac,
+            const Color(0xffffbf28),
+          ][target],
+          _ => [butter, lilac, mint, const Color(0xff94a3b8)][target],
+        };
+    final stage = ClipRRect(
+      borderRadius: BorderRadius.circular(26),
+      child: ColoredBox(
+        color: lightStage ? const Color(0xffe5e3f0) : midnight,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned.fill(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 420),
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    radius: .68,
+                    colors: [
+                      accent.withValues(alpha: .25),
+                      accent.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+                child: CustomPaint(painter: _Grid(fg)),
+              ),
             ),
-          ),
-          Positioned(
-            bottom: 14,
-            child: Text(
-              _mode == 0
-                  ? '${set.items[_selected].name} · Tap stage or shapes rapidly to interrupt'
-                  : '${set.items[_scrubFrom].name} → ${set.items[_scrubTo].name} '
-                        '(${(_progress * 100).round()}%)',
-              style: mono.copyWith(color: Colors.white60),
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: spring ? () => _advance(1) : null,
+                child: Center(
+                  child: LayoutBuilder(
+                    builder: (context, c) {
+                      final dim = (c.biggest.shortestSide * .7).clamp(
+                        0.0,
+                        340.0,
+                      );
+                      return spring
+                          ? AnimatedFastSvgMorph.scene(
+                              scenes[_selected],
+                              width: dim,
+                              height: dim,
+                              spring: _springs[_springIndex],
+                              currentColor: tint,
+                            )
+                          : FastSvgMorph.scenes(
+                              from: scenes[_scrubFrom],
+                              to: scenes[_scrubTo],
+                              progress: AlwaysStoppedAnimation<double>(
+                                _progress,
+                              ),
+                              width: dim,
+                              height: dim,
+                              currentColor: tint,
+                            );
+                    },
+                  ),
+                ),
+              ),
             ),
-          ),
-        ],
+            Positioned(
+              top: 16,
+              left: 18,
+              right: 18,
+              child: Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: accent,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    spring ? set.items[target].name.toUpperCase() : 'SCRUB',
+                    style: label.copyWith(
+                      color: fg,
+                      fontSize: 12,
+                      letterSpacing: 1.4,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    spring
+                        ? '0${target + 1} / 0${scenes.length}'
+                        : '${(_progress * 100).round()}%',
+                    style: mono.copyWith(color: fg),
+                  ),
+                ],
+              ),
+            ),
+            Positioned(
+              bottom: 10,
+              left: 12,
+              right: 12,
+              child: IconTheme(
+                data: IconThemeData(color: fg),
+                child: spring
+                    ? Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          IconButton(
+                            tooltip: 'Previous shape',
+                            onPressed: () => _advance(-1),
+                            icon: const Icon(Icons.skip_previous_rounded),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton.filled(
+                            style: IconButton.styleFrom(
+                              backgroundColor: fg,
+                              foregroundColor: lightStage ? paper : midnight,
+                            ),
+                            tooltip: _autoTimer == null
+                                ? 'Auto cycle'
+                                : 'Pause cycle',
+                            onPressed: _toggleAutoPlay,
+                            icon: Icon(
+                              _autoTimer == null
+                                  ? Icons.play_arrow_rounded
+                                  : Icons.pause_rounded,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton(
+                            tooltip: 'Next shape',
+                            onPressed: () => _advance(1),
+                            icon: const Icon(Icons.skip_next_rounded),
+                          ),
+                        ],
+                      )
+                    : Row(
+                        children: [
+                          for (final i in [_scrubFrom, _scrubTo]) ...[
+                            FastSvg.scene(
+                              scenes[i],
+                              width: 30,
+                              height: 30,
+                              currentColor: tint,
+                              renderMode: vector,
+                            ),
+                            if (i == _scrubFrom)
+                              Expanded(
+                                child: Slider(
+                                  activeColor: fg,
+                                  inactiveColor: fg.withValues(alpha: .22),
+                                  value: _progress,
+                                  onChanged: (v) =>
+                                      setState(() => _progress = v),
+                                ),
+                              ),
+                          ],
+                        ],
+                      ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
 
-    final shapeChips = Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      alignment: WrapAlignment.center,
+    final controls = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (var i = 0; i < set.items.length; i++)
-          _ShapeChip(
-            scene: scenes[i],
-            name: set.items[i].name,
-            selected: _mode == 0 ? i == _selected : i == _scrubTo,
-            secondary: _mode == 1 && i == _scrubFrom,
-            currentColor: set.usesCurrentColor
-                ? (context.dark ? paper : ink)
-                : null,
-            onTap: () => _selectShape(i),
-          ),
-      ],
-    );
-
-    return PageShell(
-      'SVG morph',
-      Studio(stage, [
-        Choices([for (final s in morphSets) s.title], _setIndex, _selectSet),
-        shapeChips,
-        Choices(const ['Spring', 'Scrub'], _mode, (v) {
-          if (v == 1 && _autoTimer != null) {
-            _autoTimer!.cancel();
-            _autoTimer = null;
-          }
-          setState(() => _mode = v);
-        }),
-        if (_mode == 0)
-          Choices(
-            const ['Snappy', 'Smooth', 'Bouncy'],
-            _springIndex,
-            (v) => setState(() => _springIndex = v),
+        _Segments([for (final s in morphSets) s.title], _setIndex, _selectSet),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, c) {
+            final columns = scenes.length == 4 ? (c.maxWidth < 300 ? 2 : 4) : 3;
+            return Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < scenes.length; i++)
+                  SizedBox(
+                    width: (c.maxWidth - 8 * (columns - 1)) / columns,
+                    child: _Tile(
+                      selected: i == target,
+                      onTap: () => _selectShape(i),
+                      name: set.items[i].name,
+                      icon: FastSvg.scene(
+                        scenes[i],
+                        width: 34,
+                        height: 34,
+                        renderMode: vector,
+                        currentColor: i == target ? paper : context.foreground,
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 20),
+        _Segments(const ['Spring', 'Scrub'], _mode, _changeMode),
+        const SizedBox(height: 12),
+        if (spring)
+          Row(
+            children: [
+              for (var i = 0; i < _springs.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(
+                  child: _Tile(
+                    selected: i == _springIndex,
+                    onTap: () => setState(() => _springIndex = i),
+                    name: const ['Snappy', 'Smooth', 'Bouncy'][i],
+                    icon: CustomPaint(
+                      size: const Size(52, 23),
+                      painter: _Curve(
+                        i,
+                        i == _springIndex ? lilac : context.foreground,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
           )
         else
-          Dial(
-            'Progress',
-            _progress,
-            0,
-            1,
-            (v) => setState(() => _progress = v),
+          Row(
+            children: [
+              for (final from in [true, false]) ...[
+                if (!from)
+                  IconButton(
+                    tooltip: 'Swap shapes',
+                    icon: const Icon(Icons.swap_horiz_rounded),
+                    onPressed: () => setState(() {
+                      final previous = _scrubFrom;
+                      _scrubFrom = _scrubTo;
+                      _scrubTo = previous;
+                    }),
+                  ),
+                Expanded(
+                  child: _Tile(
+                    selected: _editingFrom == from,
+                    onTap: () => setState(() => _editingFrom = from),
+                    name: set.items[from ? _scrubFrom : _scrubTo].name,
+                    icon: Text(
+                      from ? 'FROM' : 'TO',
+                      style: mono.copyWith(
+                        color: _editingFrom == from
+                            ? lilac
+                            : context.foreground,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
-        if (set.usesCurrentColor)
+        if (set.usesCurrentColor) ...[
+          const SizedBox(height: 16),
           Swatches(_tintColor, (c) => setState(() => _tintColor = c)),
-      ], background: midnight),
-      actions: [
-        IconButton(
-          tooltip: _autoTimer != null ? 'Pause cycle' : 'Auto cycle',
-          icon: Icon(
-            _autoTimer != null ? Icons.pause_rounded : Icons.play_arrow_rounded,
-          ),
-          onPressed: _toggleAutoPlay,
-        ),
-        EditButton(currentSvg),
+        ],
       ],
+    );
+    return PageShell(
+      'SVG morph',
+      LayoutBuilder(
+        builder: (context, c) {
+          final wide = c.maxWidth >= 820;
+          return SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: wide
+                ? Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: (c.maxHeight - 24).clamp(440.0, 720.0),
+                          child: stage,
+                        ),
+                      ),
+                      const SizedBox(width: 28),
+                      SizedBox(width: 380, child: controls),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      SizedBox(
+                        height: (c.maxHeight - 412).clamp(228.0, 420.0),
+                        child: stage,
+                      ),
+                      const SizedBox(height: 16),
+                      controls,
+                    ],
+                  ),
+          );
+        },
+      ),
+      actions: [EditButton(set.items[target].svg)],
     );
   }
 }
 
-class _ShapeChip extends StatelessWidget {
-  const _ShapeChip({
-    required this.scene,
-    required this.name,
-    required this.selected,
-    required this.secondary,
-    required this.currentColor,
-    required this.onTap,
-  });
+class _Segments extends StatelessWidget {
+  const _Segments(this.names, this.index, this.select);
+  final List<String> names;
+  final int index;
+  final ValueChanged<int> select;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(4),
+    decoration: BoxDecoration(
+      color: context.panel,
+      borderRadius: BorderRadius.circular(24),
+    ),
+    child: Row(
+      children: [
+        for (var i = 0; i < names.length; i++)
+          Expanded(
+            child: Semantics(
+              selected: index == i,
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  minimumSize: const Size(0, 40),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  backgroundColor: index == i ? context.foreground : null,
+                  foregroundColor: index == i
+                      ? Theme.of(context).scaffoldBackgroundColor
+                      : context.foreground,
+                ),
+                onPressed: () => select(i),
+                child: FittedBox(child: Text(names[i], style: label)),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+}
 
-  final FastSvgScene scene;
-  final String name;
+class _Tile extends StatelessWidget {
+  const _Tile({
+    required this.selected,
+    required this.onTap,
+    required this.name,
+    required this.icon,
+  });
   final bool selected;
-  final bool secondary;
-  final Color? currentColor;
   final VoidCallback onTap;
+  final String name;
+  final Widget icon;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    selected: selected,
+    button: true,
+    child: Material(
+      color: selected ? midnight : context.panel,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          width: 2,
+          color: selected ? lilac : Colors.transparent,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 5),
+          child: Column(
+            children: [
+              icon,
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  name,
+                  style: label.copyWith(
+                    fontSize: 13,
+                    color: selected ? paper : context.foreground,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _Grid extends CustomPainter {
+  const _Grid(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final paint = Paint()..color = color.withValues(alpha: .15);
+    for (double x = center.dx % 18; x < size.width; x += 18) {
+      for (double y = center.dy % 18; y < size.height; y += 18) {
+        canvas.drawCircle(Offset(x, y), .85, paint);
+      }
+    }
+    paint
+      ..style = PaintingStyle.stroke
+      ..color = color.withValues(alpha: .09);
+    for (final r in [.35, .46]) {
+      canvas.drawCircle(center, size.shortestSide * r, paint);
+    }
+  }
 
   @override
-  Widget build(BuildContext context) {
-    final fg = selected
-        ? Theme.of(context).scaffoldBackgroundColor
-        : context.foreground;
-    final bg = selected
-        ? context.foreground
-        : secondary
-        ? orange.withValues(alpha: .2)
-        : context.panel;
-    return TextButton(
-      style: TextButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        minimumSize: const Size(0, 40),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        foregroundColor: fg,
-        backgroundColor: bg,
-      ),
-      onPressed: onTap,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          FastSvg.scene(
-            scene,
-            width: 18,
-            height: 18,
-            currentColor: selected ? fg : currentColor,
-            renderMode: vector,
-          ),
-          const SizedBox(width: 7),
-          Text(name, style: label.copyWith(fontSize: 14)),
-        ],
-      ),
+  bool shouldRepaint(_Grid old) => color != old.color;
+}
+
+class _Curve extends CustomPainter {
+  const _Curve(this.index, this.color);
+  final int index;
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()..moveTo(1, 21);
+    switch (index) {
+      case 0:
+        path
+          ..cubicTo(9, 21, 7, 2, 17, 5)
+          ..quadraticBezierTo(24, 8, 32, 7);
+      case 1:
+        path.cubicTo(17, 21, 17, 7, 42, 7);
+      case 2:
+        path
+          ..cubicTo(8, 21, 9, -7, 18, 5)
+          ..cubicTo(28, 21, 28, 1, 38, 7)
+          ..quadraticBezierTo(43, 10, 47, 7);
+    }
+    canvas.drawPath(
+      path..lineTo(51, 7),
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..strokeCap = StrokeCap.round,
     );
   }
+
+  @override
+  bool shouldRepaint(_Curve old) => index != old.index || color != old.color;
 }

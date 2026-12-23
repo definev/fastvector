@@ -378,6 +378,31 @@ final hit = scene.hitTest(
 debugPrint(hit?.nearestId);
 ```
 
+## Android scheduling hints for morphs
+
+For a group of continuously animating icons, wrap the group once and rebuild
+with `enabled: false` when playback stops.
+
+```dart
+FastSvgMorphPerformanceHint(
+  enabled: isPlaying,
+  target: const Duration(microseconds: 3200),
+  child: morphGrid,
+)
+```
+
+On Android 12 and later this requests a CPU scheduling hint for the platform
+thread. Use it when Flutter runs UI work on that thread. The target covers
+synchronous paint work only. Put the wrapper inside any repaint boundary
+that paints the group independently. Active groups share one session with
+the shortest requested target. The session closes when the app becomes
+inactive or all groups are disabled or detached.
+
+The wrapper is optional and works with direct drawing. It changes neither
+path sampling nor caching. Unsupported platforms and unavailable sessions
+continue drawing normally. Measure on your target devices before enabling
+it since sustained hints may increase power use.
+
 ## Rendering and performance
 
 <p align="center">

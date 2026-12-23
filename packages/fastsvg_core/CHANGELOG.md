@@ -1,3 +1,9 @@
+## 0.2.0
+
+- Added contour sampling, path matching, and SVG scene morphing with `FastSvgMorphPlan`, reusable scratch buffers and snapshots for retargeting.
+- Resting frames draw the original scenes. Intermediate frames use sampled geometry and approximate gradient colors. Images and patterns do not participate in the morph.
+- Optimized straight strokes and projection during interpolation.
+
 ## 0.1.0
 
 ### New APIs

@@ -41,9 +41,9 @@ Uint8List _renderMorphPixels(
   FastSvgMorphScratch? scratch,
 }) {
   final surface = PixelBufferSurface(width, height);
+  final backend = SoftwareVectorBackend();
+  final canvas = backend.openCanvas(surface);
   try {
-    final backend = SoftwareVectorBackend();
-    final canvas = backend.openCanvas(surface);
     plan.draw(
       canvas,
       t,
@@ -53,6 +53,8 @@ Uint8List _renderMorphPixels(
     );
     return surface.copyBgraBytes();
   } finally {
+    canvas.dispose();
+    backend.dispose();
     surface.dispose();
   }
 }
@@ -112,6 +114,22 @@ void main() {
       expect(hasCorner(10, 10), isTrue);
       expect(hasCorner(0, 10), isTrue);
     });
+
+    test(
+      'samples a line followed by a nonuniform collinear cubic by distance',
+      () {
+        final path = DartVectorPath()
+          ..moveTo(0, 0)
+          ..lineTo(12, 0)
+          ..cubicTo(13, 0, 14, 0, 24, 0);
+        final contour = extractMorphContours(path).single;
+        final samples = resampleMorphContour(contour, pointCount: 9);
+        for (var i = 0; i < 9; i++) {
+          expect(samples[2 * i], closeTo(3.0 * i, 1e-8));
+          expect(samples[2 * i + 1], 0);
+        }
+      },
+    );
 
     test('handles contours with more sharp corners than pointCount', () {
       // 40-pointed star = 80 sharp corners, sampled with only 64 points.
@@ -215,6 +233,61 @@ void main() {
   });
 
   group('MorphPathPlan', () {
+    test(
+      'stroke simplification adapts to output scale and preserves corners',
+      () {
+        final shape = sampledMorphShapeFromBuffers(
+          [
+            Float64List.fromList([0, 0, 1, .04, 2, 0, 2, 2, 3, 2, 4, 3]),
+          ],
+          isClosed: [false],
+        );
+        final plan = buildMorphPathPlan(shape, shape);
+        DartVectorPath draw(double scale, double tolerance) {
+          final path = DartVectorPath();
+          plan.writeToPath(
+            .5,
+            path,
+            transform: Affine2D(scale, 0, 0, scale, 0, 0),
+            collinearTolerance: .03,
+            strokeTolerance: tolerance,
+          );
+          return path;
+        }
+
+        final compact = draw(1, .05);
+        expect(compact.verbCount, 5);
+        expect(
+          compact.coordsView,
+          orderedEquals([0, 0, 2, 0, 2, 2, 3, 2, 4, 3]),
+        );
+        expect(draw(1, 0).verbCount, 6);
+        expect(draw(4, .05).verbCount, 6);
+      },
+    );
+
+    test('projected interpolation matches the full affine transform', () {
+      final plan = MorphPathPlan.fromPaths(
+        _rectPath(0, 0, 10, 20),
+        _rectPath(2, 4, 25, 5),
+      );
+      final scratch = plan.allocateOutput();
+      for (final xf in const [
+        Affine2D(2, 0, 0, -3, 4, 8),
+        Affine2D(1, 2, -.5, 1, 8, 4),
+      ]) {
+        for (final t in [-.1, .45, 1.1]) {
+          final points = plan.interpolatedCopy(t).single;
+          plan.interpolate(t, scratch, transform: xf);
+          for (var i = 0; i < points.length; i += 2) {
+            final p = xf.transformPoint(Offset2D(points[i], points[i + 1]));
+            expect(scratch.single[i], p.dx);
+            expect(scratch.single[i + 1], p.dy);
+          }
+        }
+      }
+    });
+
     test('interpolates exact endpoints and preserves rigid rotation', () {
       final horizontal = _rectPath(2, 8, 20, 4);
       final vertical = _rectPath(10, 0, 4, 20);
@@ -327,6 +400,78 @@ void main() {
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
         '<rect id="main" x="6" y="6" width="12" height="12" fill="#34C759"/>'
         '</svg>';
+
+    test('straight strokes preserve the full snapshot on retarget', () {
+      FastSvgScene line(String d) => FastSvgDocument.parse(
+        '<svg viewBox="0 0 24 24"><path d="$d" stroke="black" fill="none"/></svg>',
+      );
+      final a = line('M2 2L20 2');
+      final b = line('M3 4L20 18');
+      final curve = line('M1 2Q12 23 22 2');
+      final full = FastSvgMorphPlan(from: a, to: b, pointCount: 64);
+      final short = FastSvgMorphPlan(from: a, to: b, pointCount: 2);
+      final before = full.snapshot(.5);
+      expect(
+        _renderMorphPixels(full, .5),
+        orderedEquals(_renderMorphPixels(short, .5)),
+      );
+      final after = full.snapshot(.5);
+      expect(
+        _renderMorphPixels(FastSvgMorphPlan.fromSnapshot(after, curve), .4),
+        orderedEquals(
+          _renderMorphPixels(FastSvgMorphPlan.fromSnapshot(before, curve), .4),
+        ),
+      );
+    });
+
+    test('reused scenes respect sampling changes and path edits', () {
+      final from = FastSvgDocument.parse(playSvg);
+      final to = FastSvgDocument.parse(stopSvg);
+      FastSvgMorphPlan build(int? count) =>
+          FastSvgMorphPlan(from: from, to: to, pointCount: count);
+      final original = build(null);
+      final pixels = _renderMorphPixels(original, .45);
+      for (final count in [8, 8, 128, null]) {
+        final reference = FastSvgMorphPlan.fromStrings(
+          playSvg,
+          stopSvg,
+          pointCount: count,
+        );
+        expect(
+          _renderMorphPixels(build(count), .45),
+          orderedEquals(_renderMorphPixels(reference, .45)),
+        );
+      }
+      from.geometries.single.reset();
+      expect(
+        _renderMorphPixels(build(null), .45),
+        isNot(orderedEquals(pixels)),
+      );
+      expect(_renderMorphPixels(original, .45), orderedEquals(pixels));
+    });
+
+    test('repeated interruptions keep scratch rendering deterministic', () {
+      final scenes = [
+        for (final svg in [playSvg, pauseSvg, stopSvg])
+          FastSvgDocument.parse(svg),
+      ];
+      var plan = FastSvgMorphPlan(from: scenes.first, to: scenes[1]);
+      for (var i = 0; i < 300; i++) {
+        final t = (i % 9 + 1) / 10;
+        plan = FastSvgMorphPlan.fromSnapshot(
+          plan.snapshot(t),
+          scenes[(i + 2) % 3],
+        );
+        expect(plan.layerCount, inInclusiveRange(1, 2));
+        if (i % 30 != 0) continue;
+        final scratch = plan.createScratch();
+        _renderMorphPixels(plan, 1.1, scratch: scratch);
+        expect(
+          _renderMorphPixels(plan, t, scratch: scratch),
+          orderedEquals(_renderMorphPixels(plan, t)),
+        );
+      }
+    });
 
     test(
       'renders exact original scenes at t=0 and t=1 and smooth midframes',
