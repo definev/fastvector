@@ -35,7 +35,7 @@ const _flutterCapabilities = VectorBackendCapabilities(
 /// Draws vector commands directly into a Flutter canvas or picture recorder.
 final class FlutterVectorCanvas
     with VectorCanvasEffects
-    implements VectorCanvas {
+    implements VectorCanvas, VectorLineCanvas {
   FlutterVectorCanvas(this.canvas, {this.imageCache, this.onImagePending});
 
   final ui.Canvas canvas;
@@ -128,6 +128,19 @@ final class FlutterVectorCanvas
         radius,
         _paint(paint, imageCache, onImagePending, _markPendingImage),
       );
+
+  @override
+  void drawStrokeLine(
+    double x0,
+    double y0,
+    double x1,
+    double y1,
+    VectorPaint paint,
+  ) => canvas.drawLine(
+    ui.Offset(x0, y0),
+    ui.Offset(x1, y1),
+    _paint(paint, imageCache, onImagePending, _markPendingImage),
+  );
 
   @override
   void drawBezierPath(VectorPath path, VectorPaint paint) => canvas.drawPath(

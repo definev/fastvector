@@ -1,3 +1,7 @@
+## 0.2.1
+
+- Added the optional `VectorLineCanvas` interface for drawing a single stroked line without building a path.
+
 ## 0.2.0
 
 ### Breaking Changes

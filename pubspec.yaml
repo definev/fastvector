@@ -17,8 +17,8 @@ workspace:
 
 dev_dependencies:
   fastlottie_core: ^2.1.1
-  fastsvg_core: ^0.1.0
-  fastvector: ^0.2.0
+  fastsvg_core: ^0.2.0
+  fastvector: ^0.2.1
   ffi: ^2.2.0
   lints: ^6.0.0
   melos: ^8.11.0

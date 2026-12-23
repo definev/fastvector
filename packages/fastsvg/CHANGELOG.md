@@ -1,3 +1,9 @@
+## 0.2.0
+
+- Added `FastSvgMorph` for animation-driven transitions and `AnimatedFastSvgMorph` for interruptible spring transitions. Both accept compiled scenes or SVG strings.
+- Added spring presets and support for the system setting to disable implicit animations.
+- Added `FastSvgMorphFrames` for prewarming and replaying discrete frames, and opt-in Android scheduling hints via `FastSvgMorphPerformanceHint`.
+
 ## 0.1.0
 
 ### New APIs

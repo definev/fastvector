@@ -1,3 +1,7 @@
+## 0.2.1
+
+- Implemented `VectorLineCanvas` in `FlutterVectorCanvas` using `Canvas.drawLine`.
+
 ## 0.2.0
 
 ### New APIs

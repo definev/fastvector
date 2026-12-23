@@ -36,6 +36,17 @@ abstract interface class VectorBackend<S extends VectorSurface> {
 /// Destination for drawing. The creator retains ownership of its storage.
 abstract interface class VectorSurface {}
 
+/// Optional backend shortcut for a single open stroke with two endpoints.
+abstract interface class VectorLineCanvas {
+  void drawStrokeLine(
+    double x0,
+    double y0,
+    double x1,
+    double y1,
+    VectorPaint paint,
+  );
+}
+
 /// Paths created by a backend can be reused across its canvases.
 abstract interface class VectorPath {
   FillRule2D get fillType;

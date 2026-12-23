@@ -10,6 +10,7 @@ import 'package:fastsvg_example/data/alpine.dart';
 import 'package:fastsvg_example/demos/archive.dart';
 import 'package:fastsvg_example/demos/experiments.dart';
 import 'package:fastsvg_example/demos/icons.dart';
+import 'package:fastsvg_example/demos/morph.dart';
 import 'package:fastsvg_example/services/remote_svg_service.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,9 +28,12 @@ void main() {
       for (final demo in Experiment.values) demo.sample(),
       for (var i = 1; i <= 3; i++) ribbon(effect: i),
       textile(0, 1, 0, 2),
+      for (final set in morphSets)
+        for (final item in set.items) item.svg,
     ]) {
       final scene = FastSvgDocument.parse(source);
-      expect(scene.diagnostics, isEmpty, reason: source.substring(0, 120));
+      final preview = source.length <= 120 ? source : source.substring(0, 120);
+      expect(scene.diagnostics, isEmpty, reason: preview);
     }
   });
   test('Every bundled print decodes', () async {
@@ -198,6 +202,77 @@ void main() {
       );
       await t.pump();
       expect(find.textContaining('paths'), findsOneWidget);
+    },
+  );
+
+  for (final width in [320.0, 1080.0]) {
+    testWidgets('Morph playback and endpoint editing at $width', (t) async {
+      t.view.physicalSize = Size(width, 800);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        MaterialApp(theme: ThemeData.dark(), home: const MorphDemo()),
+      );
+      await t.tap(find.byTooltip('Auto cycle'));
+      await t.pump(const Duration(milliseconds: 1000));
+      expect(find.byTooltip('Pause cycle'), findsOneWidget);
+      await t.tap(find.text('Scrub'));
+      await t.pumpAndSettle();
+      expect(find.text('50%'), findsOneWidget);
+      await t.tap(find.text('FROM'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Heart').first);
+      await t.pumpAndSettle();
+      expect(find.text('Heart'), findsNWidgets(2));
+      await t.tap(find.byTooltip('Swap shapes'));
+      await t.pumpAndSettle();
+      expect(
+        t.getCenter(find.text('Heart').last).dx,
+        greaterThan(t.getCenter(find.byTooltip('Swap shapes')).dx),
+      );
+      await t.drag(
+        find.byType(Slider),
+        Offset(t.getSize(find.byType(Slider)).width, 0),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('100%'), findsOneWidget);
+      await t.tap(find.text('Spring'));
+      await t.pumpAndSettle();
+      expect(find.byTooltip('Auto cycle'), findsOneWidget);
+      expect(find.text('HEART'), findsOneWidget);
+    });
+  }
+  testWidgets(
+    'MorphDemo supports spring interruption, set switching, and scrub mode',
+    (t) async {
+      await t.pumpWidget(const MaterialApp(home: MorphDemo()));
+      await t.pumpAndSettle();
+
+      expect(find.byType(AnimatedFastSvgMorph), findsOneWidget);
+
+      // Tap shapes rapidly to verify mid-flight spring interruption.
+      await t.tap(find.text('Pause'));
+      await t.pump(const Duration(milliseconds: 60));
+      await t.tap(find.text('Star'));
+      await t.pumpAndSettle();
+
+      // Switch to Strokes (open paths + currentColor) and Weather (#id multi-layer).
+      await t.tap(find.text('Strokes'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Close'));
+      await t.pumpAndSettle();
+
+      await t.tap(find.text('Weather'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Moon'));
+      await t.pumpAndSettle();
+
+      // Switch to Scrub mode and verify FastSvgMorph + Slider.
+      await t.tap(find.text('Scrub'));
+      await t.pumpAndSettle();
+      expect(find.byType(FastSvgMorph), findsOneWidget);
+      expect(find.byType(Slider), findsOneWidget);
+      expect(t.takeException(), isNull);
     },
   );
 }

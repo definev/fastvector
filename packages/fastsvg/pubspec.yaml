@@ -1,6 +1,6 @@
 name: fastsvg
 description: High-performance SVG widgets and Flutter renderer powered by fastsvg_core and fastvector_flutter.
-version: 0.1.0
+version: 0.2.0
 repository: https://github.com/definev/fastvector/tree/main/packages/fastsvg
 issue_tracker: https://github.com/definev/fastvector/issues
 topics:
@@ -25,9 +25,9 @@ environment:
   flutter: ">=3.50.0"
 
 dependencies:
-  fastsvg_core: ^0.1.0
-  fastvector: ^0.2.0
-  fastvector_flutter: ^0.2.0
+  fastsvg_core: ^0.2.0
+  fastvector: ^0.2.1
+  fastvector_flutter: ^0.2.1
   flutter:
     sdk: flutter
 
@@ -35,3 +35,10 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   flutter_test:
     sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.fastvector.fastsvg
+        pluginClass: FastSvgPlugin
