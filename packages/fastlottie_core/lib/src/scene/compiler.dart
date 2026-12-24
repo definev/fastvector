@@ -45,17 +45,32 @@ typedef _TrackDecoder = Float32List Function(
   int width,
 );
 
-enum _LayerEffect { fill, setMatte, control, blur, dropShadow }
+enum _LayerEffect { fill, setMatte, control, passiveControl, blur, dropShadow }
 
-_LayerEffect? _layerEffect(Map<String, dynamic> effect) =>
-    switch ((effect['ty'], effect['mn'])) {
-      (21, 'ADBE Fill') => _LayerEffect.fill,
-      (28, 'ADBE Set Matte3') => _LayerEffect.setMatte,
-      (5, 'ADBE Layer Control') => _LayerEffect.control,
-      (29, 'ADBE Gaussian Blur 2') || (29, null) => _LayerEffect.blur,
-      (25, 'ADBE Drop Shadow') || (25, null) => _LayerEffect.dropShadow,
-      _ => null,
-    };
+bool _isPassiveEffectControl(Object? mn) {
+  if (mn is! String) return false;
+  return mn.startsWith('Pseudo/') ||
+      mn == 'ADBE Slider Control' ||
+      mn == 'ADBE Checkbox Control' ||
+      mn == 'ADBE Angle Control' ||
+      mn == 'ADBE Point Control' ||
+      mn == 'ADBE Point3D Control' ||
+      mn == 'ADBE Color Control' ||
+      mn == 'ADBE Dropdown Control';
+}
+
+_LayerEffect? _layerEffect(Map<String, dynamic> effect) => switch ((
+  effect['ty'],
+  effect['mn'],
+)) {
+  (21, 'ADBE Fill') => _LayerEffect.fill,
+  (28, 'ADBE Set Matte3') => _LayerEffect.setMatte,
+  (5, 'ADBE Layer Control') => _LayerEffect.control,
+  (5, final mn) when _isPassiveEffectControl(mn) => _LayerEffect.passiveControl,
+  (29, 'ADBE Gaussian Blur 2') || (29, null) => _LayerEffect.blur,
+  (25, 'ADBE Drop Shadow') || (25, null) => _LayerEffect.dropShadow,
+  _ => null,
+};
 
 final class _EasingPool {
   final EasingTable table = EasingTable(Float64List(64));
@@ -476,6 +491,40 @@ class _Compiler {
   _Compiler(this.options, [this._overrides = const {}]);
   Map<String, Track> _overrides;
   static const _optionalLayerMetadata = {'hix'};
+  static const _layerFields = {
+    'ddd',
+    'ind',
+    'ty',
+    'nm',
+    'sr',
+    'st',
+    'ip',
+    'op',
+    'ks',
+    'shapes',
+    'parent',
+    'ao',
+    'bm',
+    'tt',
+    'td',
+    'tp',
+    'masksProperties',
+    'hasMask',
+    'ef',
+    'hd',
+    'cl',
+    'ln',
+    'refId',
+    'w',
+    'h',
+    'ct',
+    'sw',
+    'sh',
+    'sc',
+    'tm',
+    'sy',
+  };
+  static const _layerFieldsWithHix = {..._layerFields, 'hix'};
   static const double _maxFrameSpan = 36000;
   static const double _minFrameRate = 1e-3;
   static const double _maxFrameRate = 10000;
@@ -873,39 +922,12 @@ class _Compiler {
       final path = layersPath.index(i);
       _chargeCommands(1, path);
       final m = map(list[i], path);
-      check(m, path, const {
-        'ddd',
-        'ind',
-        'ty',
-        'nm',
-        'sr',
-        'st',
-        'ip',
-        'op',
-        'ks',
-        'shapes',
-        'parent',
-        'ao',
-        'bm',
-        'tt',
-        'td',
-        'tp',
-        'masksProperties',
-        'hasMask',
-        'ef',
-        'hd',
-        'cl',
-        'ln',
-        'refId',
-        'w',
-        'h',
-        'ct',
-        'sw',
-        'sh',
-        'sc',
-        'tm',
-        'sy',
-      }, optionalMetadata: _optionalLayerMetadata);
+      check(
+        m,
+        path,
+        m['hix'] is int ? _layerFieldsWithHix : _layerFields,
+        optionalMetadata: _optionalLayerMetadata,
+      );
       final bm = _asIntOrDefault(m['bm'], 0);
       if (bm == null || bm < 0 || bm > 16) {
         fail(path.field('bm'), 'Blend mode ${m['bm']}');
@@ -983,56 +1005,60 @@ class _Compiler {
         final sw = number(m['sw'] ?? 0, path.field('sw'));
         final sh = number(m['sh'] ?? 0, path.field('sh'));
         final sc = m['sc'];
-        if (sc is! String || !sc.startsWith('#')) {
-          fail(path.field('sc'), 'Invalid solid color');
-        }
-        final hex = sc.substring(1);
-        final int? parsedRgb;
-        if (hex.length == 6 && _isHexDigits(hex)) {
-          parsedRgb = int.tryParse(hex, radix: 16);
-        } else if (hex.length == 3 && _isHexDigits(hex)) {
-          final v = int.tryParse(hex, radix: 16);
-          if (v == null) {
-            parsedRgb = null;
-          } else {
-            final r4 = (v >> 8) & 0xf;
-            final g4 = (v >> 4) & 0xf;
-            final b4 = v & 0xf;
-            parsedRgb = ((r4 * 17) << 16) | ((g4 * 17) << 8) | (b4 * 17);
-          }
+        if (sc is String && sc.isEmpty) {
+          // Empty solid color string represents a transparent solid (no draw).
         } else {
-          parsedRgb = null;
+          if (sc is! String || !sc.startsWith('#')) {
+            fail(path.field('sc'), 'Invalid solid color');
+          }
+          final hex = sc.substring(1);
+          final int? parsedRgb;
+          if (hex.length == 6 && _isHexDigits(hex)) {
+            parsedRgb = int.tryParse(hex, radix: 16);
+          } else if (hex.length == 3 && _isHexDigits(hex)) {
+            final v = int.tryParse(hex, radix: 16);
+            if (v == null) {
+              parsedRgb = null;
+            } else {
+              final r4 = (v >> 8) & 0xf;
+              final g4 = (v >> 4) & 0xf;
+              final b4 = v & 0xf;
+              parsedRgb = ((r4 * 17) << 16) | ((g4 * 17) << 8) | (b4 * 17);
+            }
+          } else {
+            parsedRgb = null;
+          }
+          if (parsedRgb == null) {
+            fail(path.field('sc'), 'Invalid solid color');
+          }
+          final rgb = parsedRgb;
+          final r = ((rgb >> 16) & 0xff) / 255.0;
+          final g = ((rgb >> 8) & 0xff) / 255.0;
+          final b = (rgb & 0xff) / 255.0;
+          final pos = (_staticTrackPool ??= _StaticTrackPool()).intern2(
+            sw * 0.5,
+            sh * 0.5,
+          );
+          final size = _staticTrackPool!.intern2(sw, sh);
+          final radius = Track.zero;
+          final shape = _Primitive(false, pos, size, radius, false);
+          final color = _staticTrackPool!.intern3(r, g, b, gamma: true);
+          final opacity = Track.hundred;
+          final width = Track.one;
+          final style = _Style(
+            [shape],
+            color,
+            opacity,
+            width,
+            false,
+            false,
+            1,
+            1,
+            4.0,
+          );
+          group = _Group([shape], [style], _Transform.identity());
+          index?.paint(style, m);
         }
-        if (parsedRgb == null) {
-          fail(path.field('sc'), 'Invalid solid color');
-        }
-        final rgb = parsedRgb;
-        final r = ((rgb >> 16) & 0xff) / 255.0;
-        final g = ((rgb >> 8) & 0xff) / 255.0;
-        final b = (rgb & 0xff) / 255.0;
-        final pos = (_staticTrackPool ??= _StaticTrackPool()).intern2(
-          sw * 0.5,
-          sh * 0.5,
-        );
-        final size = _staticTrackPool!.intern2(sw, sh);
-        final radius = Track.zero;
-        final shape = _Primitive(false, pos, size, radius, false);
-        final color = _staticTrackPool!.intern3(r, g, b, gamma: true);
-        final opacity = Track.hundred;
-        final width = Track.one;
-        final style = _Style(
-          [shape],
-          color,
-          opacity,
-          width,
-          false,
-          false,
-          1,
-          1,
-          4.0,
-        );
-        group = _Group([shape], [style], _Transform.identity());
-        index?.paint(style, m);
       }
       _Compiler? child;
       LottieImageAsset? imageAsset;
@@ -1643,10 +1669,32 @@ class _Compiler {
       'rz',
       'or',
     });
-    if (m['rx'] != null) fail(path.field('rx'), '3D transform');
-    if (m['ry'] != null) fail(path.field('ry'), '3D transform');
-    if (m['rz'] != null) fail(path.field('rz'), '3D transform');
-    if (m['or'] != null) fail(path.field('or'), '3D transform');
+    void requireZero3dComponent(
+      dynamic raw,
+      String field,
+      int dimensions,
+      List<double> zeros,
+    ) {
+      if (raw == null) return;
+      final fieldPath = path.field(field);
+      final track = _track(raw, fieldPath, dimensions, zeros);
+      final constant = track.constant;
+      if (constant == null) {
+        fail(fieldPath, '3D transform');
+      }
+      for (var i = 0; i < constant.length; i++) {
+        if (constant[i] != 0.0) {
+          fail(fieldPath, '3D transform');
+        }
+      }
+    }
+
+    requireZero3dComponent(m['rx'], 'rx', 1, const [0.0]);
+    requireZero3dComponent(m['ry'], 'ry', 1, const [0.0]);
+    requireZero3dComponent(m['or'], 'or', 3, const [0.0, 0.0, 0.0]);
+    if (m['r'] != null && m['rz'] != null) {
+      fail(path.field('rz'), '3D transform');
+    }
     final rawSk = m['sk'];
     final sk = rawSk == null
         ? Track.zero
@@ -1690,10 +1738,11 @@ class _Compiler {
     final scale = rawS == null
         ? Track.hundred2
         : _track(rawS, path.field('s'), 2, const [100.0, 100.0], z: 100);
-    final rawR = _property(m['r'], slots, path);
+    final rawR = _property(m['r'] ?? m['rz'], slots, path);
+    final rotField = m['r'] != null ? 'r' : 'rz';
     final rot = rawR == null
         ? Track.zero
-        : _track(rawR, path.field('r'), 1, const [0.0]);
+        : _track(rawR, path.field(rotField), 1, const [0.0]);
     final rawO = _property(m['o'], slots, path);
     final opacity = rawO == null
         ? Track.hundred
@@ -1739,6 +1788,11 @@ class _Compiler {
     _DropShadow? dropShadow;
     for (var i = 0; i < raw.length; i++) {
       final at = path.index(i), effect = map(raw[i], path.index(i));
+      final en = effect['en'];
+      if (en != null && en != 0 && en != 1 && en != false && en != true) {
+        fail(at.field('en'), 'Invalid effect enabled flag');
+      }
+      if (en == 0 || en == false) continue;
       final kind = _layerEffect(effect);
       if (kind == null && _lenient && effect['ty'] is int) {
         _warn(at, 'Ignored unsupported visual effect');
@@ -1748,9 +1802,12 @@ class _Compiler {
       if (kind == null) {
         fail(at, 'Unsupported visual effect');
       }
-      if (effect['en'] == 0 || effect['en'] == false) continue;
-      if (effect['en'] != null && effect['en'] != 1 && effect['en'] != true) {
-        fail(at.field('en'), 'Invalid effect enabled flag');
+      if (kind == _LayerEffect.passiveControl) {
+        final parameters = effect['ef'];
+        if (parameters != null && parameters is! List) {
+          fail(at.field('ef'), 'Invalid effect parameters');
+        }
+        continue;
       }
       if (kind == _LayerEffect.blur) {
         final parameters = effect['ef'];
@@ -1865,7 +1922,11 @@ class _Compiler {
           final p = at.field('ef').index(index);
           final value = map(parameters[index], p);
           check(value, p, const {'ty', 'nm', 'mn', 'ix', 'v'});
-          if (value['ty'] != types[index] || value['v'] == null) {
+          final actualType = value['ty'];
+          final validType =
+              actualType == types[index] ||
+              (isFill && index == 0 && actualType == 3);
+          if (!validType || value['v'] == null) {
             fail(p, 'Invalid effect parameter');
           }
           return _track(value['v'], p.field('v'), dimensions, []);
@@ -2757,8 +2818,18 @@ class _Compiler {
             't',
             'h',
             'a',
+            'fillEnabled',
           });
           final stroke = type == 'st' || type == 'gs';
+          final fillEnabled = m['fillEnabled'];
+          if (fillEnabled != null) {
+            if (stroke) {
+              fail(p.field('fillEnabled'), 'Unsupported field');
+            }
+            if (fillEnabled is! bool) {
+              fail(p.field('fillEnabled'), 'Expected boolean fillEnabled');
+            }
+          }
           if (stroke) {
             hasStroke = true;
           }
@@ -2791,7 +2862,7 @@ class _Compiler {
                         1,
                         const [1.0],
                       ));
-          if (!hidden) {
+          if (!hidden && fillEnabled != false) {
             // Account for the copied source-reference list before allocating it.
             _chargeCommands(sources.length + 2, p);
             draws.add(

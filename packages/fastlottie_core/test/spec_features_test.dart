@@ -633,4 +633,355 @@ void main() {
       expect(streamed.marker('missing'), isNull);
     });
   });
+
+  group('After Effects / Bodymovin compatibility quirks', () {
+    test('accepts integer hix in strict mode and keeps non-int hix strict-rejected', () {
+      final doc = _doc([
+        {
+          'ind': 1,
+          'hix': 10,
+          'ty': 4,
+          'ip': 0,
+          'op': 60,
+          'ks': _ks(p: [32, 32]),
+          'shapes': [
+            _rectShape(16, 16, [1, 0, 0]),
+          ],
+        },
+      ]);
+      final bytes = Uint8List.fromList(utf8.encode(jsonEncode(doc)));
+      final streamed = LottieScene.fromBytes(bytes);
+      final dom = LottieScene.compile(doc, const FastLottieOptions());
+      addTearDown(() {
+        streamed.dispose();
+        dom.dispose();
+      });
+      expect(streamed.contentKey, dom.contentKey);
+      expect(_render(doc)[32 * 64 + 32], 0xFFFF0000);
+
+      final badHix = _doc([
+        {
+          'ind': 1,
+          'hix': {'note': 'non-int'},
+          'ty': 4,
+          'ip': 0,
+          'op': 60,
+          'ks': _ks(),
+          'shapes': [
+            _rectShape(8, 8, [1, 0, 0]),
+          ],
+        },
+      ]);
+      expect(
+        () => LottieScene.compile(badHix, const FastLottieOptions()),
+        throwsA(isA<UnsupportedLottieException>()),
+      );
+    });
+
+    test(
+      'treats rz with static-zero rx/ry/or as 2D rotation and rejects real 3D',
+      () {
+        // 24x4 horizontal red bar rotated 90 deg via rz -> becomes vertical at (32, 32).
+        final doc = _doc([
+          {
+            'ind': 1,
+            'ty': 4,
+            'ip': 0,
+            'op': 60,
+            'ks': {
+              'a': {
+                'a': 0,
+                'k': [0, 0],
+              },
+              'p': {
+                'a': 0,
+                'k': [32, 32],
+              },
+              's': {
+                'a': 0,
+                'k': [100, 100],
+              },
+              'o': {'a': 0, 'k': 100},
+              'rx': {'a': 0, 'k': 0},
+              'ry': {'a': 0, 'k': 0},
+              'or': {
+                'a': 0,
+                'k': [0, 0, 0],
+              },
+              'rz': {'a': 0, 'k': 90},
+            },
+            'shapes': [
+              _rectShape(24, 4, [1, 0, 0]),
+            ],
+          },
+        ]);
+        final px = _render(doc);
+        expect(px[24 * 64 + 32], 0xFFFF0000);
+        expect(px[40 * 64 + 32], 0xFFFF0000);
+        expect(px[32 * 64 + 22], 0);
+        expect(px[32 * 64 + 42], 0);
+
+        // Nonzero rx must still be rejected as 3D transform.
+        final real3d = _doc([
+          {
+            'ind': 1,
+            'ty': 4,
+            'ip': 0,
+            'op': 60,
+            'ks': {
+              'rx': {'a': 0, 'k': 15},
+              'rz': {'a': 0, 'k': 90},
+            },
+            'shapes': [
+              _rectShape(8, 8, [1, 0, 0]),
+            ],
+          },
+        ]);
+        expect(
+          () => LottieScene.compile(real3d, const FastLottieOptions()),
+          throwsA(
+            isA<UnsupportedLottieException>().having(
+              (e) => e.message,
+              'message',
+              contains('3D transform'),
+            ),
+          ),
+        );
+      },
+    );
+
+    test('treats empty solid color sc: "" as transparent solid', () {
+      final doc = _doc([
+        {
+          'ind': 1,
+          'ty': 1,
+          'sw': 64,
+          'sh': 64,
+          'sc': '',
+          'ip': 0,
+          'op': 60,
+          'ks': _ks(),
+        },
+      ]);
+      final px = _render(doc);
+      expect(px.every((c) => c == 0), isTrue);
+    });
+
+    test(
+      'accepts legacy ADBE Fill mask param ty: 3 and fillEnabled on fills',
+      () {
+        final doc = _doc([
+          {
+            'ind': 1,
+            'ty': 4,
+            'ip': 0,
+            'op': 60,
+            'ks': _ks(p: [32, 32]),
+            'ef': [
+              {
+                'ty': 21,
+                'mn': 'ADBE Fill',
+                'ef': [
+                  {
+                    'ty': 3,
+                    'mn': 'ADBE Fill-0001',
+                    'v': {'k': 0},
+                  },
+                  {
+                    'ty': 7,
+                    'mn': 'ADBE Fill-0007',
+                    'v': {'k': 0},
+                  },
+                  {
+                    'ty': 2,
+                    'mn': 'ADBE Fill-0002',
+                    'v': {
+                      'k': [0, 0, 1, 1],
+                    },
+                  },
+                  {
+                    'ty': 7,
+                    'mn': 'ADBE Fill-0006',
+                    'v': {'k': 0},
+                  },
+                  {
+                    'ty': 0,
+                    'mn': 'ADBE Fill-0003',
+                    'v': {'k': 0},
+                  },
+                  {
+                    'ty': 0,
+                    'mn': 'ADBE Fill-0004',
+                    'v': {'k': 0},
+                  },
+                  {
+                    'ty': 0,
+                    'mn': 'ADBE Fill-0005',
+                    'v': {'k': 1},
+                  },
+                ],
+              },
+            ],
+            'shapes': [
+              {
+                'ty': 'gr',
+                'it': [
+                  {
+                    'ty': 'rc',
+                    'p': {
+                      'a': 0,
+                      'k': [0, 0],
+                    },
+                    's': {
+                      'a': 0,
+                      'k': [20, 20],
+                    },
+                    'r': {'a': 0, 'k': 0},
+                  },
+                  {
+                    'ty': 'fl',
+                    'fillEnabled': true,
+                    'c': {
+                      'a': 0,
+                      'k': [1, 0, 0],
+                    },
+                    'o': {'a': 0, 'k': 100},
+                    'r': 1,
+                  },
+                  {'ty': 'tr', ..._ks()},
+                ],
+              },
+            ],
+          },
+        ]);
+        // ADBE Fill recolors red shape to blue.
+        expect(_render(doc)[32 * 64 + 32], 0xFF0000FF);
+
+        // fillEnabled: false suppresses the fill cleanly.
+        final disabledFill = _doc([
+          {
+            'ind': 1,
+            'ty': 4,
+            'ip': 0,
+            'op': 60,
+            'ks': _ks(p: [32, 32]),
+            'shapes': [
+              {
+                'ty': 'gr',
+                'it': [
+                  {
+                    'ty': 'rc',
+                    'p': {
+                      'a': 0,
+                      'k': [0, 0],
+                    },
+                    's': {
+                      'a': 0,
+                      'k': [20, 20],
+                    },
+                    'r': {'a': 0, 'k': 0},
+                  },
+                  {
+                    'ty': 'fl',
+                    'fillEnabled': false,
+                    'c': {
+                      'a': 0,
+                      'k': [1, 0, 0],
+                    },
+                    'o': {'a': 0, 'k': 100},
+                    'r': 1,
+                  },
+                  {'ty': 'tr', ..._ks()},
+                ],
+              },
+            ],
+          },
+        ]);
+        expect(_render(disabledFill)[32 * 64 + 32], 0);
+      },
+    );
+
+    test('ignores disabled unknown effects (en: 0) and passive AE control rigs, while rejecting active visual ty: 5 effects', () {
+      final doc = _doc([
+        {
+          'ind': 1,
+          'ty': 4,
+          'ip': 0,
+          'op': 60,
+          'ks': _ks(p: [32, 32]),
+          'ef': [
+            {
+              'ty': 5,
+              'nm': 'Starglow',
+              'mn': 'tc Starglow',
+              'en': 0,
+              'ef': [
+                {
+                  'ty': 0,
+                  'v': {'a': 0, 'k': 1, 'x': 'ignoredDisabledExpr()'},
+                },
+              ],
+            },
+            {
+              'ty': 5,
+              'nm': 'Controller',
+              'mn': 'Pseudo/DUIK controller',
+              'en': 1,
+              'ef': [],
+            },
+            {
+              'ty': 5,
+              'nm': 'Slider',
+              'mn': 'ADBE Slider Control',
+              'en': 1,
+              'ef': [
+                {
+                  'ty': 0,
+                  'mn': 'ADBE Slider Control-0001',
+                  'v': {'a': 0, 'k': 42},
+                },
+              ],
+            },
+          ],
+          'shapes': [
+            _rectShape(16, 16, [0, 1, 0]),
+          ],
+        },
+      ]);
+      expect(_render(doc)[32 * 64 + 32], 0xFF00FF00);
+
+      // Active visual custom effect (e.g. ADBE 4ColorGradient) stays rejected in strict mode.
+      final activeVisual = _doc([
+        {
+          'ind': 1,
+          'ty': 4,
+          'ip': 0,
+          'op': 60,
+          'ks': _ks(p: [32, 32]),
+          'ef': [
+            {
+              'ty': 5,
+              'nm': '4-Color Gradient',
+              'mn': 'ADBE 4ColorGradient',
+              'en': 1,
+              'ef': [],
+            },
+          ],
+          'shapes': [
+            _rectShape(16, 16, [0, 1, 0]),
+          ],
+        },
+      ]);
+      expect(
+        () => LottieScene.compile(activeVisual, const FastLottieOptions()),
+        throwsA(
+          isA<UnsupportedLottieException>().having(
+            (e) => e.message,
+            'message',
+            contains('Unsupported visual effect'),
+          ),
+        ),
+      );
+    });
+  });
 }

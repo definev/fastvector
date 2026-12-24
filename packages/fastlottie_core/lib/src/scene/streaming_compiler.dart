@@ -1105,10 +1105,11 @@ final class _StreamingLottieCompiler {
             _keyEq2(ks, ke, 0x74, 0x64) || // td
             _keyEq2(ks, ke, 0x63, 0x6C) || // cl
             _keyEq2(ks, ke, 0x6C, 0x6E) || // ln
-            _keyEq2(ks, ke, 0x63, 0x74) || // ct
-            _keyEq3(ks, ke, 0x68, 0x69, 0x78)) {
-          // hix (optional metadata)
+            _keyEq2(ks, ke, 0x63, 0x74)) {
           _skipValue();
+        } else if (_keyEq3(ks, ke, 0x68, 0x69, 0x78)) {
+          // hix (standard integer hierarchy index; non-int bails to DOM)
+          _readInt();
         } else {
           throw _streamBail;
         }

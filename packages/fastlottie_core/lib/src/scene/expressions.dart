@@ -90,10 +90,15 @@ class _ExpressionResolver {
         segments.removeLast();
       }
     } else if (value is List && value is! TypedData) {
-      final skipUnknownEffects =
-          _compiler._lenient && segments.length == 1 && segments.single == 'ef';
+      final isEffectsList = segments.length == 1 && segments.single == 'ef';
+      final skipUnknownEffects = _compiler._lenient && isEffectsList;
       for (var i = 0; i < value.length; i++) {
         final child = value[i];
+        if (isEffectsList &&
+            child is Map<String, dynamic> &&
+            (child['en'] == 0 || child['en'] == false)) {
+          continue;
+        }
         if (skipUnknownEffects &&
             child is Map<String, dynamic> &&
             child['ty'] is int &&
