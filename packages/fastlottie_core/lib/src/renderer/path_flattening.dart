@@ -317,6 +317,10 @@ void _flattenLeaf(
   double flatnessSq,
   PolyPath out,
 ) {
+  if (src is _OffsetPathGeometry) {
+    src.flatten(frame, flatnessSq, out);
+    return;
+  }
   if (src is _RoundedGeometry) {
     src.flatten(frame, flatnessSq, out);
     return;

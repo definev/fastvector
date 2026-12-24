@@ -565,7 +565,10 @@ final class _FlatScene {
             !layer.hasActiveMasks &&
             layer.blendMode == 0 &&
             layer.innerShadow == null &&
-            layer.fillEffect == null;
+            layer.fillEffect == null &&
+            layer.blurEffect == null &&
+            layer.dropShadow == null &&
+            !(layer.group?.hasDynamicRepeater ?? false);
 
         // 1. Simple shape or image layer
         if (isSimpleBase &&

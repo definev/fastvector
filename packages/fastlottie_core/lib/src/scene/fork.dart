@@ -48,6 +48,7 @@ class _Fork {
           pos != null || v.y == null ? null : track(v.y!),
           v.skew == null ? null : track(v.skew!),
           v.skewAxis == null ? null : track(v.skewAxis!),
+          v.autoOrient,
         );
       }
     }
@@ -65,6 +66,7 @@ class _Fork {
             v.y == null ? null : track(v.y!),
             v.skew == null ? null : track(v.skew!),
             v.skewAxis == null ? null : track(v.skewAxis!),
+            v.autoOrient,
           ),
         );
   }
@@ -79,6 +81,17 @@ class _Fork {
       return _remember(
         v,
         _MergePathSource(v.sources.map(source).toList(growable: false), v.mode),
+      );
+    }
+    if (v is _OffsetPathGeometry) {
+      return _remember(
+        v,
+        _OffsetPathGeometry(
+          source(v.input) as _Geometry,
+          track(v.amount),
+          v.lineJoin,
+          track(v.miterLimit),
+        ),
       );
     }
     if (v is _RoundedGeometry) {
@@ -128,6 +141,20 @@ class _Fork {
     final cached = _memo[v];
     if (cached != null) return cached as _Draw;
     if (v is _Group) return _group(v);
+    if (v is _RepeaterDraw) {
+      return _remember(
+        v,
+        _RepeaterDraw(
+          group(v.content),
+          track(v.copies),
+          track(v.offset),
+          track(v.startOpacity),
+          track(v.endOpacity),
+          transform(v.step, v),
+          v.mode,
+        ),
+      );
+    }
     if (v is _Style) {
       return _remember(
         v,
@@ -253,6 +280,24 @@ class _Fork {
                     track(v.fillEffect!.color),
                     track(v.fillEffect!.opacity),
                   ),
+            blurEffect: v.blurEffect == null
+                ? null
+                : _BlurEffect(
+                    track(v.blurEffect!.blurriness),
+                    v.blurEffect!.dimensions,
+                  ),
+            dropShadow: v.dropShadow == null
+                ? null
+                : _DropShadow(
+                    color: track(v.dropShadow!.color),
+                    opacity: track(v.dropShadow!.opacity),
+                    angle: track(v.dropShadow!.angle),
+                    distance: track(v.dropShadow!.distance),
+                    softness: track(v.dropShadow!.softness),
+                    opacityScale: v.dropShadow!.opacityScale,
+                    isLayerStyle: v.dropShadow!.isLayerStyle,
+                    shadowOnly: v.dropShadow!.shadowOnly,
+                  ),
             innerShadow: v.innerShadow == null
                 ? null
                 : _InnerShadow(
@@ -296,7 +341,8 @@ _Compiler _copyMetadata(_Compiler v, FastLottieOptions options) =>
       ..hasStroke = v.hasStroke
       ..needsVectorWorker = v.needsVectorWorker
       ..hasSharedParents = v.hasSharedParents
-      ..imageAssets = v.imageAssets;
+      ..imageAssets = v.imageAssets
+      ..markers = v.markers;
 
 // Share descendants only between undrawn templates, or when the previous
 // player relinquishes ownership. Rebuild root nodes so cached bounds, parent
@@ -325,6 +371,8 @@ _Compiler _copyLayers(
           blendMode: v.blendMode,
           usesSetMatte: v.usesSetMatte,
           fillEffect: v.fillEffect,
+          blurEffect: v.blurEffect,
+          dropShadow: v.dropShadow,
           innerShadow: v.innerShadow,
         )
         ..index = v.index

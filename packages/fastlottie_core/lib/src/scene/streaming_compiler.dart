@@ -651,6 +651,7 @@ final class _StreamingLottieCompiler {
     var assetsPos = -1;
     var compsPos = -1;
     var layersPos = -1;
+    var markersPos = -1;
 
     if (_pos < _len && _b[_pos] != 0x7D) {
       while (true) {
@@ -691,10 +692,12 @@ final class _StreamingLottieCompiler {
             _keyEqStr(ks, ke, 'slots') ||
             _keyEqStr(ks, ke, 'props')) {
           _expectEmpty();
+        } else if (_keyEqStr(ks, ke, 'markers')) {
+          markersPos = _pos;
+          _validateValue();
         } else if (_keyEq1(ks, ke, 0x76) || // v
             _keyEq2(ks, ke, 0x6E, 0x6D) || // nm
             _keyEq3(ks, ke, 0x74, 0x67, 0x73) || // tgs
-            _keyEqStr(ks, ke, 'markers') ||
             _keyEqStr(ks, ke, 'meta') ||
             _keyEqStr(ks, ke, 'metadata') ||
             _keyEqStr(ks, ke, 'fitz')) {
@@ -746,7 +749,85 @@ final class _StreamingLottieCompiler {
         _compiledImages.values,
       );
     }
+    if (markersPos >= 0) {
+      root.markers = _parseMarkers(markersPos);
+    }
     return root;
+  }
+
+  List<LottieMarker> _parseMarkers(int arrayPos) {
+    _pos = arrayPos;
+    _skipWs();
+    if (_pos >= _len || _b[_pos] != 0x5B) return const <LottieMarker>[];
+    _pos++;
+    _skipWs();
+    if (_pos < _len && _b[_pos] == 0x5D) {
+      _pos++;
+      return const <LottieMarker>[];
+    }
+    final out = <LottieMarker>[];
+    while (true) {
+      _skipWs();
+      if (_pos < _len && _b[_pos] == 0x7B) {
+        _pos++;
+        _skipWs();
+        String? cm;
+        double? tm;
+        double dr = 0.0;
+        if (_pos < _len && _b[_pos] != 0x7D) {
+          while (true) {
+            final ks = _readKeyStart();
+            final ke = _readKeyEnd(ks);
+            _skipWs();
+            _expectByte(0x3A);
+            _skipWs();
+            if (_keyEq2(ks, ke, 0x63, 0x6D) &&
+                _pos < _len &&
+                _b[_pos] == 0x22) {
+              cm = _readString();
+            } else if (_keyEq2(ks, ke, 0x74, 0x6D)) {
+              tm = _readDouble();
+            } else if (_keyEq2(ks, ke, 0x64, 0x72)) {
+              final v = _readDouble();
+              if (v.isFinite && v >= 0.0) dr = v;
+            } else {
+              _validateValue();
+            }
+            _skipWs();
+            if (_pos < _len && _b[_pos] == 0x2C) {
+              _pos++;
+              _skipWs();
+              continue;
+            }
+            if (_pos < _len && _b[_pos] == 0x7D) {
+              _pos++;
+              break;
+            }
+            throw _streamBail;
+          }
+        } else {
+          _expectByte(0x7D);
+        }
+        if (cm != null && tm != null && tm.isFinite) {
+          out.add(LottieMarker(name: cm, startFrame: tm, durationFrames: dr));
+        }
+      } else {
+        _validateValue();
+      }
+      _skipWs();
+      if (_pos < _len && _b[_pos] == 0x2C) {
+        _pos++;
+        continue;
+      }
+      if (_pos < _len && _b[_pos] == 0x5D) {
+        _pos++;
+        break;
+      }
+      throw _streamBail;
+    }
+    return out.isEmpty
+        ? const <LottieMarker>[]
+        : List<LottieMarker>.unmodifiable(out);
   }
 
   void _indexAssets(int arrayPos) {

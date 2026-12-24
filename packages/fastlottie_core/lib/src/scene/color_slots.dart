@@ -79,6 +79,8 @@ List<_Style> _slotPaints(_Compiler root) {
       final draw = group.drawAt(i);
       if (draw is _Group) {
         visit(draw);
+      } else if (draw is _RepeaterDraw) {
+        visit(draw.content);
       } else if (draw is _Style && draw.colorSlot != null) {
         paints.add(draw);
       }

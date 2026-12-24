@@ -115,6 +115,7 @@ class _Transform {
     this.y, [
     this.skew,
     this.skewAxis,
+    this.autoOrient = false,
   ]) : _flags = _computeFlags(
          anchor,
          position,
@@ -125,6 +126,7 @@ class _Transform {
          y,
          skew,
          skewAxis,
+         autoOrient,
        );
 
   static final _Transform _identityInstance = _Transform(
@@ -155,17 +157,21 @@ class _Transform {
     Track? y,
     Track? skew,
     Track? skewAxis,
+    bool autoOrient,
   ) {
+    final posStatic = x == null && y == null
+        ? position.isStatic
+        : ((x?.isStatic ?? true) && (y?.isStatic ?? true));
+    final activeAutoOrient = autoOrient && !posStatic;
     final spatialStatic =
         anchor.isStatic &&
-        position.isStatic &&
+        posStatic &&
         scale.isStatic &&
         rotation.isStatic &&
         (skew?.isStatic ?? true) &&
-        (skewAxis?.isStatic ?? true) &&
-        (x?.isStatic ?? true) &&
-        (y?.isStatic ?? true);
-    final axisAligned = _isConst1(rotation, 0) && _isConst1(skew, 0);
+        (skewAxis?.isStatic ?? true);
+    final axisAligned =
+        !activeAutoOrient && _isConst1(rotation, 0) && _isConst1(skew, 0);
     final translationOnly = axisAligned && _isConst2(scale, 100, 100);
     final spatialIdentity =
         translationOnly &&
@@ -186,6 +192,7 @@ class _Transform {
   final Track anchor, position, scale, rotation, opacity;
   final Track? x, y;
   final Track? skew, skewAxis;
+  final bool autoOrient;
   final int _flags;
   // Only non-translation transforms need storage. Match the six-value
   // layout used by the flat scene and the software matrix stack.
@@ -224,17 +231,85 @@ class _Transform {
     _dy = (py == null ? p![1] : py.scalar(frame)) - a[1];
   }
 
+  double _autoOrientRadians(double frame) {
+    const half = 0.5;
+    final px = x, py = y;
+    double x0, y0, x1, y1;
+    if (px == null && py == null) {
+      final p0 = position.at(frame - half);
+      x0 = p0[0];
+      y0 = p0[1];
+      final p1 = position.at(frame + half);
+      x1 = p1[0];
+      y1 = p1[1];
+    } else {
+      x0 = px == null ? position.at(frame - half)[0] : px.scalar(frame - half);
+      y0 = py == null ? position.at(frame - half)[1] : py.scalar(frame - half);
+      x1 = px == null ? position.at(frame + half)[0] : px.scalar(frame + half);
+      y1 = py == null ? position.at(frame + half)[1] : py.scalar(frame + half);
+    }
+    var dx = x1 - x0;
+    var dy = y1 - y0;
+    if (dx == 0.0 && dy == 0.0) {
+      const eps = 0.05;
+      if (px == null && py == null) {
+        final pc = position.at(frame);
+        final cx = pc[0], cy = pc[1];
+        final pf = position.at(frame + eps);
+        dx = pf[0] - cx;
+        dy = pf[1] - cy;
+        if (dx == 0.0 && dy == 0.0) {
+          final pb = position.at(frame - eps);
+          dx = cx - pb[0];
+          dy = cy - pb[1];
+        }
+      } else {
+        final cx = px == null ? position.at(frame)[0] : px.scalar(frame);
+        final cy = py == null ? position.at(frame)[1] : py.scalar(frame);
+        dx =
+            (px == null
+                ? position.at(frame + eps)[0]
+                : px.scalar(frame + eps)) -
+            cx;
+        dy =
+            (py == null
+                ? position.at(frame + eps)[1]
+                : py.scalar(frame + eps)) -
+            cy;
+        if (dx == 0.0 && dy == 0.0) {
+          dx =
+              cx -
+              (px == null
+                  ? position.at(frame - eps)[0]
+                  : px.scalar(frame - eps));
+          dy =
+              cy -
+              (py == null
+                  ? position.at(frame - eps)[1]
+                  : py.scalar(frame - eps));
+        }
+      }
+    }
+    return (dx == 0.0 && dy == 0.0) ? 0.0 : math.atan2(dy, dx);
+  }
+
   Float64List matrix(double frame) {
     if (_lastFrame == frame || (isSpatialStatic && !_lastFrame.isNaN)) {
       return _matrixData!;
     }
     _lastFrame = frame;
     final m = _matrixData ??= Float64List(6);
-    final a = anchor.at(frame), p = position.at(frame), s = scale.at(frame);
+    final a = anchor.at(frame), s = scale.at(frame);
+    final ax = a[0], ay = a[1], sx = s[0] / 100, sy = s[1] / 100;
+    final px = x, py = y;
+    final p = px == null || py == null ? position.at(frame) : null;
+    final posX = px == null ? p![0] : px.scalar(frame);
+    final posY = py == null ? p![1] : py.scalar(frame);
     final rotDeg = rotation.scalar(frame);
-    final cos = rotDeg.abs() < 1e-5 ? 1.0 : math.cos(rotDeg * math.pi / 180);
-    final sin = rotDeg.abs() < 1e-5 ? 0.0 : math.sin(rotDeg * math.pi / 180);
-    final sx = s[0] / 100, sy = s[1] / 100;
+    final autoRad = autoOrient ? _autoOrientRadians(frame) : 0.0;
+    final totalRad = rotDeg * (math.pi / 180) + autoRad;
+    final cos = totalRad.abs() < 1e-7 ? 1.0 : math.cos(totalRad);
+    final sin = totalRad.abs() < 1e-7 ? 0.0 : math.sin(totalRad);
     m[0] = cos * sx;
     m[1] = sin * sx;
     m[2] = -sin * sy;
@@ -259,9 +334,8 @@ class _Transform {
       m[2] = (cos * md - sin * me) * sy;
       m[3] = (sin * md + cos * me) * sy;
     }
-    final px = x, py = y;
-    m[4] = (px == null ? p[0] : px.scalar(frame)) - m[0] * a[0] - m[2] * a[1];
-    m[5] = (py == null ? p[1] : py.scalar(frame)) - m[1] * a[0] - m[3] * a[1];
+    m[4] = posX - m[0] * ax - m[2] * ay;
+    m[5] = posY - m[1] * ax - m[3] * ay;
     return m;
   }
 
@@ -892,6 +966,52 @@ final class LottieImageAsset {
   }
 }
 
+/// A named timeline marker defined in a Lottie document (`markers`).
+final class LottieMarker {
+  const LottieMarker({
+    required this.name,
+    required this.startFrame,
+    required this.durationFrames,
+  });
+
+  /// Marker comment / label (`cm`).
+  final String name;
+
+  /// Start frame in composition frame coordinates (`tm`).
+  final double startFrame;
+
+  /// Duration in frames (`dr`, non-negative).
+  final double durationFrames;
+
+  /// End frame (`startFrame + durationFrames`).
+  double get endFrame => startFrame + durationFrames;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LottieMarker &&
+      other.name == name &&
+      other.startFrame == startFrame &&
+      other.durationFrames == durationFrames;
+
+  @override
+  int get hashCode => Object.hash(name, startFrame, durationFrames);
+
+  @override
+  String toString() =>
+      'LottieMarker($name, start: $startFrame, duration: $durationFrames)';
+}
+
+LottieMarker? _findMarker(List<LottieMarker> markers, String name) {
+  for (var i = 0; i < markers.length; i++) {
+    if (markers[i].name == name) return markers[i];
+  }
+  final trimmed = name.trim();
+  for (var i = 0; i < markers.length; i++) {
+    if (markers[i].name.trim() == trimmed) return markers[i];
+  }
+  return null;
+}
+
 class _LayerCanvasState {
   _LayerCanvasState(this.blendMode);
   final int blendMode;
@@ -905,6 +1025,87 @@ class _LayerCanvasState {
   late final VectorPaint maskAlphaPaint = VectorPaint();
   VectorPath? cachedCombinedMask;
   double lastCombinedMaskFrame = double.nan;
+}
+
+class _BlurEffect {
+  _BlurEffect(this.blurriness, [this.dimensions = 1]);
+  final Track blurriness;
+
+  /// 1 = Horizontal & Vertical, 2 = Horizontal only, 3 = Vertical only.
+  final int dimensions;
+
+  late final bool isStatic = blurriness.isStatic;
+
+  /// Matches Skia/Flutter MaskFilter & package:lottie (`r * 0.57735 + 0.5`).
+  static double sigmaForRadius(double radius) =>
+      radius <= 0.0 ? 0.0 : radius * 0.57735 + 0.5;
+
+  (double, double) sigmas(double frame) {
+    final r = blurriness.scalar(frame);
+    if (r <= 0.0) return (0.0, 0.0);
+    final s = sigmaForRadius(r);
+    return switch (dimensions) {
+      2 => (s, 0.0),
+      3 => (0.0, s),
+      _ => (s, s),
+    };
+  }
+}
+
+class _DropShadow {
+  _DropShadow({
+    required this.color,
+    required this.opacity,
+    required this.angle,
+    required this.distance,
+    required this.softness,
+    required this.opacityScale,
+    required this.isLayerStyle,
+    this.shadowOnly = false,
+  });
+
+  final Track color; // RGB 0..1
+  final Track opacity; // 0..255 (ef.ty:25) or 0..100 (sy.ty:1)
+  final Track angle; // degrees
+  final Track distance;
+  final Track softness;
+
+  /// 1.0 for ef.ty:25 (0..255), 2.55 for sy.ty:1 (0..100%).
+  final double opacityScale;
+
+  /// true for sy.ty:1 (light angle Y-up: dx=-cos*d, dy=sin*d);
+  /// false for ef.ty:25 (direction clockwise from up: dx=sin*d, dy=-cos*d).
+  final bool isLayerStyle;
+  final bool shadowOnly;
+
+  late final bool isStatic =
+      color.isStatic &&
+      opacity.isStatic &&
+      angle.isStatic &&
+      distance.isStatic &&
+      softness.isStatic;
+
+  (double dx, double dy, double sigma, int argb) evaluate(double frame) {
+    final op = (opacity.scalar(frame) * opacityScale).round().clamp(0, 255);
+    final rgb = color.at(frame);
+    final argb =
+        (op << 24) |
+        ((rgb[0] * 255).round().clamp(0, 255) << 16) |
+        ((rgb[1] * 255).round().clamp(0, 255) << 8) |
+        (rgb[2] * 255).round().clamp(0, 255);
+    final dist = math.max(0.0, distance.scalar(frame));
+    final rad = (angle.scalar(frame) % 360.0) * (math.pi / 180.0);
+    final double dx, dy;
+    if (isLayerStyle) {
+      dx = -math.cos(rad) * dist;
+      dy = math.sin(rad) * dist;
+    } else {
+      dx = math.sin(rad) * dist;
+      dy = -math.cos(rad) * dist;
+    }
+    final sigma = _BlurEffect.sigmaForRadius(softness.scalar(frame));
+    return (dx, dy, sigma, argb);
+  }
 }
 
 class _Layer {
@@ -924,12 +1125,14 @@ class _Layer {
     this.blendMode = 0,
     this.innerShadow,
     this.fillEffect,
+    this.blurEffect,
+    this.dropShadow,
     this.usesSetMatte = false,
   });
   final _Transform transform;
   _Group? group;
   double ip, op;
-  final bool hidden;
+  bool hidden;
   _Compiler? child;
   LottieImageAsset? image;
   final double offset, stretch;
@@ -939,6 +1142,8 @@ class _Layer {
   final int blendMode;
   _InnerShadow? innerShadow;
   _FillEffect? fillEffect;
+  _BlurEffect? blurEffect;
+  _DropShadow? dropShadow;
   final bool usesSetMatte;
   _Layer? matte;
   bool isMatteSource = false;
@@ -960,6 +1165,8 @@ class _Layer {
     masks = null;
     innerShadow = null;
     fillEffect = null;
+    blurEffect = null;
+    dropShadow = null;
     matte = null;
   }
 
@@ -1000,6 +1207,8 @@ class _Layer {
             !(timeRemap?.isStatic ?? true) ||
             !(group?.isStatic ?? true) ||
             !(fillEffect?.isStatic ?? true) ||
+            !(blurEffect?.isStatic ?? true) ||
+            !(dropShadow?.isStatic ?? true) ||
             !(masks?.every((m) => m.isStatic) ?? true))) {
       flags |= _dynamicProps;
     }
@@ -1218,6 +1427,45 @@ class _Layer {
       r = out4[2];
       b = out4[3];
     }
+    final blur = blurEffect;
+    if (blur != null) {
+      final (sx, sy) = blur.sigmas(frame);
+      if (sx > 0.0) {
+        final px = (sx * 3.0).ceilToDouble();
+        l -= px;
+        r += px;
+      }
+      if (sy > 0.0) {
+        final py = (sy * 3.0).ceilToDouble();
+        t -= py;
+        b += py;
+      }
+    }
+    final ds = dropShadow;
+    if (ds != null) {
+      final (dx, dy, sigma, argb) = ds.evaluate(frame);
+      if ((argb >>> 24) > 0) {
+        final pad = sigma > 0.0 ? (sigma * 3.0).ceilToDouble() : 1.0;
+        final sl = l + dx - pad;
+        final st = t + dy - pad;
+        final sr = r + dx + pad;
+        final sb = b + dy + pad;
+        if (ds.shadowOnly) {
+          l = sl;
+          t = st;
+          r = sr;
+          b = sb;
+        } else {
+          if (sl < l) l = sl;
+          if (st < t) t = st;
+          if (sr > r) r = sr;
+          if (sb > b) b = sb;
+        }
+      } else if (ds.shadowOnly) {
+        _wbHas = false;
+        return false;
+      }
+    }
     _wbHas = true;
     _wbL = l;
     _wbT = t;
@@ -1259,6 +1507,36 @@ class _Layer {
     }
     for (_Layer? p = this; p != null; p = p.parent) {
       bounds = p.transform.transformRect(bounds!, frame);
+    }
+    final blur = blurEffect;
+    if (blur != null) {
+      final (sx, sy) = blur.sigmas(frame);
+      if (sx > 0.0 || sy > 0.0) {
+        final px = sx > 0.0 ? (sx * 3.0).ceilToDouble() : 0.0;
+        final py = sy > 0.0 ? (sy * 3.0).ceilToDouble() : 0.0;
+        bounds = Rect2D.fromLTRB(
+          bounds!.left - px,
+          bounds.top - py,
+          bounds.right + px,
+          bounds.bottom + py,
+        );
+      }
+    }
+    final ds = dropShadow;
+    if (ds != null) {
+      final (dx, dy, sigma, argb) = ds.evaluate(frame);
+      if ((argb >>> 24) > 0) {
+        final pad = sigma > 0.0 ? (sigma * 3.0).ceilToDouble() : 1.0;
+        final sRect = Rect2D.fromLTRB(
+          bounds!.left + dx - pad,
+          bounds.top + dy - pad,
+          bounds.right + dx + pad,
+          bounds.bottom + dy + pad,
+        );
+        bounds = ds.shadowOnly ? sRect : _unionRect(bounds, sRect);
+      } else if (ds.shadowOnly) {
+        return _cachedWorldBounds = null;
+      }
     }
     return _cachedWorldBounds = bounds;
   }
@@ -1333,6 +1611,8 @@ class _Layer {
     int parentAlpha, {
     bool alphaOnly = false,
     bool applyBlendMode = true,
+    bool applyDropShadow = true,
+    bool applyBlur = true,
   }) {
     if (!visible(frame)) return;
     final alpha = layerAlpha(frame, parentAlpha);
@@ -1340,6 +1620,71 @@ class _Layer {
     if (alpha == 0 || maskAlpha == 0) return;
     final cf = child != null ? childFrame(frame) : 0.0;
     final uiBlendMode = applyBlendMode ? _resolveBlendMode(blendMode) : null;
+    final ds = applyDropShadow && !alphaOnly ? dropShadow : null;
+    if (ds != null) {
+      final (dx, dy, sigma, argb) = ds.evaluate(frame);
+      final rawBounds = worldBounds(frame)?.inflate(1);
+      final shadowAlpha = SwarBlender.div255(
+        (argb >>> 24) * SwarBlender.div255(alpha * maskAlpha),
+      );
+      if (shadowAlpha > 0 && rawBounds != null) {
+        final shadowColor = Color32((argb & 0xFFFFFF) | (shadowAlpha << 24));
+        final filter = VectorColorFilter.mode(shadowColor, BlendMode2D.srcIn);
+        canvas.save();
+        if (dx != 0.0 || dy != 0.0) canvas.translate(dx, dy);
+        if (sigma > 0.0) {
+          canvas.saveBlurLayer(rawBounds, sigma, sigma, colorFilter: filter);
+        } else {
+          canvas.saveLayer(
+            rawBounds,
+            VectorPaint()
+              ..blendMode = uiBlendMode ?? BlendMode2D.srcOver
+              ..colorFilter = filter,
+          );
+        }
+        draw(
+          canvas,
+          frame,
+          255,
+          alphaOnly: true,
+          applyBlendMode: false,
+          applyDropShadow: false,
+          applyBlur: applyBlur,
+        );
+        canvas.restore();
+        canvas.restore();
+      }
+      if (ds.shadowOnly) return;
+      draw(
+        canvas,
+        frame,
+        parentAlpha,
+        alphaOnly: alphaOnly,
+        applyBlendMode: applyBlendMode,
+        applyDropShadow: false,
+        applyBlur: applyBlur,
+      );
+      return;
+    }
+    final blur = applyBlur ? blurEffect : null;
+    if (blur != null) {
+      final (sx, sy) = blur.sigmas(frame);
+      if (sx > 0.0 || sy > 0.0) {
+        final bounds = worldBounds(frame)?.inflate(1);
+        canvas.saveBlurLayer(bounds, sx, sy);
+        draw(
+          canvas,
+          frame,
+          parentAlpha,
+          alphaOnly: alphaOnly,
+          applyBlendMode: applyBlendMode,
+          applyDropShadow: false,
+          applyBlur: false,
+        );
+        canvas.restore();
+        return;
+      }
+    }
     final fill = fillEffect?.argb(frame);
     if (fill != null && (!alphaOnly || fill >>> 24 != 255)) {
       final bounds = worldBounds(frame)?.inflate(1);
@@ -1865,6 +2210,8 @@ class _Group implements _PathSource, _Draw {
       final d = drawAt(i);
       final ok = d is _Style
           ? d.writeDrawBounds(frame, out4, tmp4)
+          : d is _RepeaterDraw
+          ? d.writeDrawBounds(frame, out4, tmp4)
           : (d as _Group).writeDrawBounds(frame, out4, tmp4);
       if (ok) {
         if (!has) {
@@ -1904,6 +2251,17 @@ class _Group implements _PathSource, _Draw {
     return ui.cachedDrawBounds = transform.transformRect(acc, frame);
   }
 
+  late final bool hasDynamicRepeater = _computeHasDynamicRepeater();
+
+  bool _computeHasDynamicRepeater() {
+    for (var i = 0; i < drawCount; i++) {
+      final d = drawAt(i);
+      if (d is _RepeaterDraw) return true;
+      if (d is _Group && d.hasDynamicRepeater) return true;
+    }
+    return false;
+  }
+
   @override
   void draw(VectorCanvas canvas, double frame, int alpha) {
     alpha =
@@ -1940,6 +2298,158 @@ class _Group implements _PathSource, _Draw {
       drawAt(i).draw(canvas, frame, alpha);
     }
     canvas.restore();
+  }
+}
+
+class _RepeaterDraw extends _Draw {
+  _RepeaterDraw(
+    this.content,
+    this.copies,
+    this.offset,
+    this.startOpacity,
+    this.endOpacity,
+    this.step,
+    this.mode,
+  );
+
+  final _Group content;
+  final Track copies, offset, startOpacity, endOpacity;
+  final _Transform step;
+  final int mode; // 1 = below, 2 = above
+
+  static const int maxCopies = 256;
+
+  @override
+  late final bool isStatic =
+      content.isStatic &&
+      copies.isStatic &&
+      offset.isStatic &&
+      startOpacity.isStatic &&
+      endOpacity.isStatic &&
+      step.isStatic;
+
+  int copyCount(double frame) {
+    final c = copies.scalar(frame);
+    if (!(c > 0.0)) return 0;
+    return c.ceil().clamp(0, maxCopies);
+  }
+
+  /// Writes the copy affine matrix `[a, b, c, d, tx, ty]` for copy parameter [t].
+  /// Matches After Effects / Lottie repeater transform order:
+  /// `T(anchor + pos*t) * S(scale^t) * R(rot*t) * T(-anchor)`.
+  void writeCopyMatrix(double frame, double t, Float64List out6) {
+    final a = step.anchor.at(frame);
+    final ax = a[0], ay = a[1];
+    final s = step.scale.at(frame);
+    final sxBase = s[0] / 100.0;
+    final syBase = s[1] / 100.0;
+    final sx = sxBase == 1.0
+        ? 1.0
+        : (sxBase <= 0.0 && t != t.truncateToDouble())
+        ? 0.0
+        : math.pow(sxBase, t).toDouble();
+    final sy = syBase == 1.0
+        ? 1.0
+        : (syBase <= 0.0 && t != t.truncateToDouble())
+        ? 0.0
+        : math.pow(syBase, t).toDouble();
+    final px = step.x, py = step.y;
+    final p = px == null || py == null ? step.position.at(frame) : null;
+    final dx = px == null ? p![0] : px.scalar(frame);
+    final dy = py == null ? p![1] : py.scalar(frame);
+    final rotDeg = step.rotation.scalar(frame) * t;
+    final rad = rotDeg * (math.pi / 180.0);
+    final cos = rad.abs() < 1e-7 ? 1.0 : math.cos(rad);
+    final sin = rad.abs() < 1e-7 ? 0.0 : math.sin(rad);
+    // S(sx, sy) * R(rad) rotates before scaling around anchor.
+    final m0 = sx * cos;
+    final m1 = sy * sin;
+    final m2 = -sx * sin;
+    final m3 = sy * cos;
+    out6[0] = m0;
+    out6[1] = m1;
+    out6[2] = m2;
+    out6[3] = m3;
+    out6[4] = ax + dx * t - m0 * ax - m2 * ay;
+    out6[5] = ay + dy * t - m1 * ax - m3 * ay;
+  }
+
+  int copyAlpha(double frame, int baseAlpha, int i, int n) {
+    final so = _clampOpacityPercent(startOpacity.scalar(frame));
+    final eo = _clampOpacityPercent(endOpacity.scalar(frame));
+    final pct = n <= 1 ? so : so + (eo - so) * i / (n - 1);
+    return (baseAlpha * pct / 100.0).round().clamp(0, 255);
+  }
+
+  final Float64List _mat6 = Float64List(6);
+  final Float64List _childBounds4 = Float64List(4);
+
+  bool writeDrawBounds(double frame, Float64List out4, Float64List tmp4) {
+    final n = copyCount(frame);
+    if (n <= 0) return false;
+    final cb = _childBounds4;
+    if (!content.writeDrawBounds(frame, cb, tmp4)) return false;
+    final cl = cb[0], ct = cb[1], cr = cb[2], cbot = cb[3];
+    final cx = (cl + cr) * 0.5, cy = (ct + cbot) * 0.5;
+    final hw = (cr - cl) * 0.5, hh = (cbot - ct) * 0.5;
+    final shift = offset.scalar(frame);
+    final m = _mat6;
+    var has = false;
+    double l = 0, top = 0, r = 0, b = 0;
+    for (var i = 0; i < n; i++) {
+      if (copyAlpha(frame, 255, i, n) == 0) continue;
+      final t = (mode == 1 ? i : n - 1 - i) + shift;
+      writeCopyMatrix(frame, t, m);
+      final ncx = m[0] * cx + m[2] * cy + m[4];
+      final ncy = m[1] * cx + m[3] * cy + m[5];
+      final nhw = m[0].abs() * hw + m[2].abs() * hh;
+      final nhh = m[1].abs() * hw + m[3].abs() * hh;
+      final ll = ncx - nhw, lt = ncy - nhh, lr = ncx + nhw, lb = ncy + nhh;
+      if (!has) {
+        has = true;
+        l = ll;
+        top = lt;
+        r = lr;
+        b = lb;
+      } else {
+        if (ll < l) l = ll;
+        if (lt < top) top = lt;
+        if (lr > r) r = lr;
+        if (lb > b) b = lb;
+      }
+    }
+    if (!has) return false;
+    out4[0] = l;
+    out4[1] = top;
+    out4[2] = r;
+    out4[3] = b;
+    return true;
+  }
+
+  @override
+  Rect2D? drawBounds(double frame) {
+    final out4 = Float64List(4);
+    final tmp4 = Float64List(4);
+    if (!writeDrawBounds(frame, out4, tmp4)) return null;
+    return Rect2D.fromLTRB(out4[0], out4[1], out4[2], out4[3]);
+  }
+
+  @override
+  void draw(VectorCanvas canvas, double frame, int alpha) {
+    final n = copyCount(frame);
+    if (n <= 0 || alpha == 0) return;
+    final shift = offset.scalar(frame);
+    final m = _mat6;
+    for (var i = n - 1; i >= 0; i--) {
+      final a = copyAlpha(frame, alpha, i, n);
+      if (a == 0) continue;
+      final t = (mode == 1 ? i : n - 1 - i) + shift;
+      writeCopyMatrix(frame, t, m);
+      canvas.save();
+      canvas.transform(Affine2D(m[0], m[1], m[2], m[3], m[4], m[5]));
+      content.draw(canvas, frame, a);
+      canvas.restore();
+    }
   }
 }
 

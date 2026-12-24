@@ -271,7 +271,9 @@ SceneCensusReport debugCollectSceneCensus(
           l.matte == null &&
           l.blendMode == 0 &&
           l.innerShadow == null &&
-          l.fillEffect == null;
+          l.fillEffect == null &&
+          l.blurEffect == null &&
+          l.dropShadow == null;
       if (!simpleLayer) {
         flushSolidBatch();
       }

@@ -14,6 +14,7 @@ library;
 export 'package:fastlottie_core/fastlottie_core.dart'
     show
         FastLottieStyle,
+        LottieMarker,
         LottieTarget,
         LottieBinding,
         LottieProperty,

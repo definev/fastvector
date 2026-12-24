@@ -74,7 +74,9 @@ void _classifyPrimitives(
     while (cur is _Shape) {
       cur = cur.content;
     }
-    if (cur is _RoundedGeometry) {
+    if (cur is _OffsetPathGeometry) {
+      visit(cur.input);
+    } else if (cur is _RoundedGeometry) {
       visit(cur.input);
     } else if (cur is _BezierGeometry) {
       profiler.primBezier++;

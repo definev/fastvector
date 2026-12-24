@@ -1246,6 +1246,15 @@ final class RasterWorkspace {
   static const int _maxNativeImagePixels = 32 * 1024 * 1024;
   final Map<int, NativePixelBuffer> _nativeImages = <int, NativePixelBuffer>{};
   int _nativeImagePixels = 0;
+  final Int32List _blurOutRect = Int32List(4);
+  final Float64List _blurWeights = Float64List(64);
+  Uint32List? _blurTemp;
+
+  Uint32List _acquireBlurTemp(int count) {
+    final existing = _blurTemp;
+    if (existing != null && existing.length >= count) return existing;
+    return _blurTemp = Uint32List(count);
+  }
 
   NativePixelBuffer? _obtainNativeImage(PixelVectorImage image) {
     final key = image.imageId;
@@ -1313,6 +1322,7 @@ final class RasterWorkspace {
     _polyPathStorage = _workPolyAStorage = _workPolyBStorage = null;
     _strokePolyStorage = _flattenLeafPolyStorage = null;
     _lengthScratch = null;
+    _blurTemp = null;
     _trimPolyPool.clear();
     _trimOutPool.clear();
     _mergeCutPolyPool.clear();
