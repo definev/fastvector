@@ -74,24 +74,25 @@ final class FlutterVectorImageHandle {
 ///    keyed by 64-bit content hash for `fastsvg` and `fastlottie` assets.
 final class FlutterVectorImageCache {
   FlutterVectorImageCache({
-    this.maxGpuBytes = 32 * 1024 * 1024,
-    this.maxPixelBytes = 32 * 1024 * 1024,
+    this.maxGpuBytes = 96 * 1024 * 1024,
+    this.maxPixelBytes = 64 * 1024 * 1024,
     FlutterPlatformImageDecoder? decoder,
   }) : _decoder = decoder ?? const FlutterPlatformImageDecoder();
 
   /// Shared default cache used by [FlutterVectorCanvas] when none is provided.
   static final FlutterVectorImageCache instance = FlutterVectorImageCache();
 
-  /// Maximum retained GPU RGBA payload in bytes (default 32 MiB).
+  /// Maximum retained GPU RGBA payload in bytes (default 96 MiB).
   final int maxGpuBytes;
 
-  /// Maximum retained CPU [PixelVectorImage] payload in bytes (default 32 MiB).
+  /// Maximum retained CPU [PixelVectorImage] payload in bytes (default 64 MiB).
   final int maxPixelBytes;
 
   final FlutterPlatformImageDecoder _decoder;
 
   // GPU textures keyed by either `int` (PixelVectorImage.imageId) or `_EncodedKey`.
   final _gpuEntries = <Object, FlutterVectorImageHandle>{};
+  final _gpuKeyByImage = Map<FlutterVectorImage, Object>.identity();
   final _pendingUploads = <int, List<_UploadWaiter>>{};
   final _pendingGpuDecodes = <_EncodedKey, Future<FlutterVectorImageHandle?>>{};
   int _currentGpuBytes = 0;
@@ -119,6 +120,19 @@ final class FlutterVectorImageCache {
       return hit;
     }
     return null;
+  }
+
+  /// Promotes [image] to most-recently-used in the GPU LRU map when it belongs
+  /// to this cache, preventing actively rendered textures from being evicted
+  /// ahead of idle off-screen assets.
+  void touchGpuImage(FlutterVectorImage image) {
+    if (_gpuEntries.length <= 1) return;
+    final key = _gpuKeyByImage[image];
+    if (key == null) return;
+    final hit = _gpuEntries[key];
+    if (hit == null || hit.isDisposed) return;
+    _gpuEntries.remove(key);
+    _gpuEntries[key] = hit;
   }
 
   /// Synchronous lookup for an arbitrary caller-supplied GPU cache [key]
@@ -321,11 +335,13 @@ final class FlutterVectorImageCache {
   void _insertGpu(Object key, FlutterVectorImageHandle handle) {
     final prev = _gpuEntries.remove(key);
     if (prev != null) {
+      _gpuKeyByImage.remove(prev.vectorImage);
       _currentGpuBytes -= prev.byteSize;
       prev._markEvicted();
     }
     _evictGpuIfNeeded(handle.byteSize);
     _gpuEntries[key] = handle;
+    _gpuKeyByImage[handle.vectorImage] = key;
     _currentGpuBytes += handle.byteSize;
   }
 
@@ -344,6 +360,7 @@ final class FlutterVectorImageCache {
       for (final k in toEvict) {
         final removed = _gpuEntries.remove(k);
         if (removed != null) {
+          _gpuKeyByImage.remove(removed.vectorImage);
           _currentGpuBytes -= removed.byteSize;
           removed._markEvicted();
         }
@@ -355,6 +372,7 @@ final class FlutterVectorImageCache {
       final oldestKey = _gpuEntries.keys.first;
       final removed = _gpuEntries.remove(oldestKey);
       if (removed != null) {
+        _gpuKeyByImage.remove(removed.vectorImage);
         _currentGpuBytes -= removed.byteSize;
         removed._markEvicted();
       }
@@ -385,6 +403,7 @@ final class FlutterVectorImageCache {
       handle._markEvicted();
     }
     _gpuEntries.clear();
+    _gpuKeyByImage.clear();
     if (_pendingUploads.isNotEmpty) {
       final cancelled = _pendingUploads.values.toList(growable: false);
       _pendingUploads.clear();

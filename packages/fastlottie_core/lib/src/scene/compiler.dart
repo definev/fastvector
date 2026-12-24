@@ -491,6 +491,7 @@ class _Compiler {
   late List<_Style> slotPaints = _slotPaints(this);
   Map<String, Track>? _slotTracks;
   bool hasSharedParents = false;
+  List<LottieImageAsset> imageAssets = const <LottieImageAsset>[];
   late final bool isStatic = isStaticInRange(start, end);
   late final bool hasNonNormalBlend = layers.any((l) => l.usesNonNormalBlend);
   List<int>? _commandBudget;
@@ -566,10 +567,13 @@ class _Compiler {
     return _valuesScratch = Float32List(math.max(256, length));
   }
 
-  void _finalizeCompilePools() {
+  void _finalizeCompilePools({bool tightenOpacity = true}) {
     _easingPool?.finalize();
     final easingTable = _easingPool?.table ?? EasingTable.empty;
     _keyframeSlabPool?.finalize(easingTable);
+    if (tightenOpacity) {
+      _tightenLayerLifetimes();
+    }
     _easingPool = null;
     _keyframeSlabPool = null;
     _staticTrackPool = null;
@@ -583,6 +587,20 @@ class _Compiler {
     _commandBudget = null;
     _groupBuilders = null;
     _staticTransforms = null;
+  }
+
+  void _tightenLayerLifetimes() {
+    for (var i = 0; i < layers.length; i++) {
+      final layer = layers[i];
+      if (layer.hidden || !layer.hasContent) continue;
+      final (tightIp, tightOp) = _tightenOpacityLifetime(
+        layer.ip,
+        layer.op,
+        layer.transform.opacity,
+      );
+      layer.ip = tightIp;
+      layer.op = tightOp;
+    }
   }
 
   bool get _lenient => options.compliance == FastLottieCompliance.lenient;
@@ -744,6 +762,8 @@ class _Compiler {
     Map<String, dynamic> json, {
     _JsonPath documentPath = _JsonPath.root,
     Map<String, (Map<String, dynamic>, _JsonPath)>? assetModels,
+    Map<String, Uint8List> bundleImages = const <String, Uint8List>{},
+    Map<String, LottieImageAsset>? compiledImages,
     Map<String, dynamic>? slots,
     _PropertyIndex? index,
     Set<String> precompStack = const {},
@@ -836,6 +856,8 @@ class _Compiler {
     final precomps =
         precompTemplates ??
         <(String, double, double, double, double), _Compiler>{};
+    final imagesById = compiledImages ?? <String, LottieImageAsset>{};
+    final isRootCompile = compiledImages == null;
     final paths = _ShapePathCompiler(this, list, layersPath);
     final byId = <int, _Layer>{};
     final parents = <_Layer, int>{};
@@ -915,7 +937,7 @@ class _Compiler {
         fail(path.field('sr'), 'Invalid zero time stretch');
       }
       final type = m['ty'];
-      if (type != 4 && type != 3 && type != 0 && type != 1) {
+      if (type != 4 && type != 3 && type != 0 && type != 1 && type != 2) {
         fail(path.field('ty'), 'Layer type $type');
       }
       final (fillEffect, setMatte) = _effects(m['ef'], path.field('ef'), list);
@@ -990,7 +1012,62 @@ class _Compiler {
         index?.paint(style, m);
       }
       _Compiler? child;
-      if (type == 0) {
+      LottieImageAsset? imageAsset;
+      if (type == 2) {
+        final id = m['refId'];
+        final definition = assets[id];
+        if (id is! String || definition == null) {
+          fail(path.field('refId'), 'Missing image asset');
+        }
+        imageAsset = imagesById[id];
+        if (imageAsset == null) {
+          final (asset, assetPath) = definition;
+          final rawPath = asset['p'];
+          if (rawPath is! String || rawPath.isEmpty) {
+            fail(assetPath.field('p'), 'Missing image asset path');
+          }
+          final rawDir = asset['u'];
+          final dir = rawDir is String ? rawDir : '';
+          final authoredW = asset['w'] != null
+              ? number(asset['w'], assetPath.field('w'))
+              : 0.0;
+          final authoredH = asset['h'] != null
+              ? number(asset['h'], assetPath.field('h'))
+              : 0.0;
+          final encoded =
+              LottieImageAsset.decodeDataUri(rawPath) ??
+              LottieImageAsset.lookupBundleImage(bundleImages, dir, rawPath);
+          if (encoded == null) {
+            if (_lenient) {
+              _warn(
+                assetPath.field('p'),
+                'Ignored unavailable image asset "$id"',
+              );
+            } else {
+              fail(assetPath.field('p'), 'Missing embedded image data');
+            }
+          } else {
+            final decoded = LottieImageAsset.decodeFromBytes(
+              id: id,
+              bytes: encoded,
+              authoredWidth: authoredW,
+              authoredHeight: authoredH,
+            );
+            if (decoded == null) {
+              if (_lenient) {
+                _warn(
+                  assetPath.field('p'),
+                  'Ignored unsupported or invalid image asset "$id"',
+                );
+              } else {
+                fail(assetPath.field('p'), 'Invalid or unsupported image data');
+              }
+            } else {
+              imageAsset = imagesById[id] = decoded;
+            }
+          }
+        }
+      } else if (type == 0) {
         final id = m['refId'];
         final definition = assets[id];
         if (id is! String ||
@@ -1038,6 +1115,8 @@ class _Compiler {
               },
               documentPath: assetPath,
               assetModels: assets,
+              bundleImages: bundleImages,
+              compiledImages: imagesById,
               slots: slots,
               index: index,
               precompStack: {...precompStack, id},
@@ -1071,6 +1150,7 @@ class _Compiler {
         number(m['op'] ?? end, path.field('op')),
         m['hd'] == true,
         child: child,
+        image: imageAsset,
         offset: number(m['st'] ?? 0, path.field('st')),
         stretch: stretch,
         timeRemap: timeRemap,
@@ -1103,7 +1183,10 @@ class _Compiler {
     _linkMattes(list, byId, setMattes, layersPath);
     _linkParents(byId, parents, layersPath);
     _pruneHiddenLayers();
-    _finalizeCompilePools();
+    if (isRootCompile && imagesById.isNotEmpty) {
+      imageAssets = List<LottieImageAsset>.unmodifiable(imagesById.values);
+    }
+    _finalizeCompilePools(tightenOpacity: index == null);
     _warnings = null;
   }
 
@@ -1235,7 +1318,12 @@ class _Compiler {
     if (kept != layers.length) layers.length = kept;
   }
 
-  bool writeWorldBounds(double frame, Float64List out4, Float64List tmp4) {
+  bool writeWorldBounds(
+    double frame,
+    Float64List out4,
+    Float64List tmp4, {
+    bool clipToBounds = true,
+  }) {
     var has = false;
     double l = 0, t = 0, r = 0, b = 0;
     for (var i = layers.length - 1; i >= 0; i--) {
@@ -1274,11 +1362,13 @@ class _Compiler {
       }
     }
     if (!has) return false;
-    if (l < 0.0) l = 0.0;
-    if (t < 0.0) t = 0.0;
-    if (r > width) r = width;
-    if (b > height) b = height;
-    if (l >= r || t >= b) return false;
+    if (clipToBounds) {
+      if (l < 0.0) l = 0.0;
+      if (t < 0.0) t = 0.0;
+      if (r > width) r = width;
+      if (b > height) b = height;
+      if (l >= r || t >= b) return false;
+    }
     out4[0] = l;
     out4[1] = t;
     out4[2] = r;
@@ -1315,6 +1405,9 @@ class _Compiler {
     return clipped.isEmpty ? null : clipped;
   }
 
+  Float64List? _drawBounds4;
+  Float64List? _drawTmp4;
+
   void draw(VectorCanvas canvas, double frame, [int alpha = 255]) {
     if (hasNonNormalBlend) {
       // Blend modes must composite against a clean transparent composition
@@ -1327,10 +1420,24 @@ class _Compiler {
       );
       canvas.clipRect(boundsRect);
       alpha = 255;
-    } else {
-      canvas.save();
-      canvas.clipRect(boundsRect);
+      flatScene.drawCanvas(this, canvas, frame, alpha);
+      canvas.restore();
+      return;
     }
+    // Skip redundant clipRect (especially expensive rotated stencil clip passes
+    // on Impeller/Vulkan for oversized precomps) whenever all visible content
+    // fits strictly inside [0, 0, width, height].
+    final b4 = _drawBounds4 ??= Float64List(4);
+    final t4 = _drawTmp4 ??= Float64List(4);
+    if (!writeWorldBounds(frame, b4, t4, clipToBounds: false)) return;
+    final needsClip =
+        b4[0] < 0.0 || b4[1] < 0.0 || b4[2] > width || b4[3] > height;
+    if (!needsClip) {
+      flatScene.drawCanvas(this, canvas, frame, alpha);
+      return;
+    }
+    canvas.save();
+    canvas.clipRect(boundsRect);
     flatScene.drawCanvas(this, canvas, frame, alpha);
     canvas.restore();
   }

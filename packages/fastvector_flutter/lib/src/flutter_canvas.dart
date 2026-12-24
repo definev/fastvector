@@ -494,7 +494,12 @@ ui.Image? _resolveUiImage(
   void Function()? onCacheMiss,
 ) {
   if (image is FlutterVectorImage) {
-    return image.isDisposed ? null : image.image;
+    if (image.isDisposed) {
+      onCacheMiss?.call();
+      return null;
+    }
+    (cache ?? FlutterVectorImageCache.instance).touchGpuImage(image);
+    return image.image;
   }
   if (image is PixelVectorImage) {
     final effectiveCache = cache ?? FlutterVectorImageCache.instance;

@@ -50,7 +50,7 @@ final class _FrameChanges {
       if (layer.hasChildren) {
         clock.transform(layer.transform, lo, hi, spatialOnly: true);
       }
-      if (layer.hidden || (layer.group == null && layer.child == null)) {
+      if (layer.hidden || !layer.hasContent) {
         continue;
       }
 

@@ -9,6 +9,7 @@ export 'src/platform/compile_pool_stub.dart'
     show runInCompilePool;
 export 'src/renderer/raster_core.dart'
     show
+        LottieImageAsset,
         LottieScene,
         RasterScene,
         RasterWorkspace,

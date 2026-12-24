@@ -451,6 +451,42 @@ void main() {
     canvas.dispose();
     recorder.endRecording().dispose();
   });
+
+  test('drawing FlutterVectorImage refreshes LRU position so active textures survive eviction', () async {
+    final imgA = _makeTestPattern(size: 8);
+    final imgB = _makeTestPattern(size: 8);
+    final imgC = _makeTestPattern(size: 8);
+    // Budget fits 2 images (2 * 8*8*4 = 512 bytes), so inserting a 3rd evicts LRU.
+    final cache = FlutterVectorImageCache(maxGpuBytes: 512);
+    addTearDown(cache.clear);
+
+    final hA = await cache.prepareGpu(imgA);
+    final hB = await cache.prepareGpu(imgB);
+    expect(hA.isDisposed, isFalse);
+    expect(hB.isDisposed, isFalse);
+
+    // Draw hA.vectorImage via FlutterVectorCanvas -> must promote A to MRU.
+    final rec = ui.PictureRecorder();
+    final canvas = FlutterVectorCanvas(ui.Canvas(rec), imageCache: cache);
+    canvas.drawImage(hA.vectorImage, Offset2D.zero, VectorPaint());
+    canvas.dispose();
+    rec.endRecording().dispose();
+
+    // Inserting C must evict idle B, NOT actively drawn A.
+    final hC = await cache.prepareGpu(imgC);
+    expect(hA.isDisposed, isFalse);
+    expect(hB.isDisposed, isTrue);
+    expect(hC.isDisposed, isFalse);
+
+    // Drawing disposed B must report a pending/missed image rather than silently caching.
+    hB.vectorImage.dispose();
+    final rec2 = ui.PictureRecorder();
+    final canvas2 = FlutterVectorCanvas(ui.Canvas(rec2), imageCache: cache);
+    canvas2.drawImage(hB.vectorImage, Offset2D.zero, VectorPaint());
+    expect(canvas2.hadPendingImage, isTrue);
+    canvas2.dispose();
+    rec2.endRecording().dispose();
+  });
 }
 
 final class _FlakyDecoder extends FlutterPlatformImageDecoder {

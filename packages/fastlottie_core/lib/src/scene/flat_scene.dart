@@ -14,6 +14,7 @@ const int _opDrawStyle = 3;
 const int _opLayerComplex = 4;
 const int _opPushPrecomp = 5;
 const int _opPopPrecomp = 6;
+const int _opDrawImage = 7;
 
 // _opLayerSimple arg3 flags.
 const int _layerFlagDynamicOpacity = 1;
@@ -53,6 +54,7 @@ final class _FlatScene {
     required this.precompMeta,
     required this.precompOpacityTracks,
     required this.styles,
+    required this.images,
     required this.complexLayers,
     required this.complexOwners,
     required this.complexParentXf,
@@ -90,8 +92,9 @@ final class _FlatScene {
   final Float64List precompMeta; // stride 6: [ip, op, offset, invStretch, w, h]
   final List<Track?> precompOpacityTracks;
 
-  // --- Referenced Leaf Styles & Complex Layers ---
+  // --- Referenced Leaf Styles, Images & Complex Layers ---
   final List<_Style> styles;
+  final List<LottieImageAsset> images;
   final List<_Layer> complexLayers;
   final List<_Compiler> complexOwners;
   final Int32List complexParentXf;
@@ -135,6 +138,8 @@ final class _FlatScene {
   }
 
   // --- Lazy Tier C (VectorCanvas) per-scene scratch state ---
+  static final VectorPaint _flatImagePaint = VectorPaint()
+    ..filterQuality = FilterQuality2D.medium;
   Float64List? _canvasWorldMats;
   Int32List? _canvasStamp;
   int _canvasGen = 0;
@@ -242,6 +247,7 @@ final class _FlatScene {
     var precompMetaLen = 0;
     final precompOpacityTracksList = <Track?>[];
     final stylesList = <_Style>[];
+    final imagesList = <LottieImageAsset>[];
     final complexLayersList = <_Layer>[];
     final complexOwnersList = <_Compiler>[];
     final complexParentXfList = <int>[];
@@ -359,8 +365,7 @@ final class _FlatScene {
               }
               if (!p.transform.isSpatialIdentity ||
                   p.childCount > 1 ||
-                  p.group != null ||
-                  p.child != null) {
+                  p.hasContent) {
                 chain.add(p);
               }
             }
@@ -385,10 +390,7 @@ final class _FlatScene {
               ty = tmp6[5];
               // A drawable ancestor or branch point will be requested
               // again. Keep single-use null layers folded into their child.
-              if (i > first &&
-                  (current.childCount > 1 ||
-                      current.group != null ||
-                      current.child != null)) {
+              if (i > first && (current.childCount > 1 || current.hasContent)) {
                 (parentTransforms ??= Map.identity())[current] = addStaticBaked(
                   -1,
                   true,
@@ -554,9 +556,7 @@ final class _FlatScene {
       final layers = comp.layers;
       for (var i = layers.length - 1; i >= 0; i--) {
         final layer = layers[i];
-        if (layer.hidden ||
-            layer.isMatteSource ||
-            (layer.group == null && layer.child == null)) {
+        if (layer.hidden || layer.isMatteSource || !layer.hasContent) {
           continue;
         }
 
@@ -567,8 +567,10 @@ final class _FlatScene {
             layer.innerShadow == null &&
             layer.fillEffect == null;
 
-        // 1. Simple shape layer
-        if (isSimpleBase && layer.child == null && layer.group != null) {
+        // 1. Simple shape or image layer
+        if (isSimpleBase &&
+            layer.child == null &&
+            (layer.group != null || layer.image != null)) {
           final opTrack = layer.transform.opacity;
           var staticLayerAlpha = 255;
           var hasDynOpacity = false;
@@ -606,20 +608,35 @@ final class _FlatScene {
 
           final layerXf = ensureLayerTransform(layer);
           final beforeStyles = opCount;
-          emitGroup(
-            layer.group!,
-            layerXf,
-            false,
-            1.0,
-            0.0,
-            0.0,
-            1.0,
-            0.0,
-            0.0,
-            1.0,
-            0,
-            compStableChain && layer.hasStaticSpatialChain,
-          );
+          if (layer.group != null) {
+            emitGroup(
+              layer.group!,
+              layerXf,
+              false,
+              1.0,
+              0.0,
+              0.0,
+              1.0,
+              0.0,
+              0.0,
+              1.0,
+              0,
+              compStableChain && layer.hasStaticSpatialChain,
+            );
+          }
+          if (layer.image != null) {
+            final imgIdx = imagesList.length;
+            imagesList.add(layer.image!);
+            emitOp(
+              _opDrawImage,
+              imgIdx,
+              layerXf,
+              255,
+              compStableChain && layer.hasStaticSpatialChain
+                  ? _styleFlagStableTransform
+                  : 0,
+            );
+          }
 
           if (opCount == beforeStyles) {
             opCount--;
@@ -640,6 +657,7 @@ final class _FlatScene {
         if (isSimpleBase &&
             child != null &&
             layer.group == null &&
+            layer.image == null &&
             precompDepth < _maxInlinePrecompDepth &&
             layer.timeRemap == null &&
             layer.stretch != 0.0 &&
@@ -787,6 +805,7 @@ final class _FlatScene {
         growable: false,
       ),
       styles: List<_Style>.of(stylesList, growable: false),
+      images: List<LottieImageAsset>.of(imagesList, growable: false),
       complexLayers: List<_Layer>.of(complexLayersList, growable: false),
       complexOwners: List<_Compiler>.of(complexOwnersList, growable: false),
       complexParentXf: Int32List.fromList(complexParentXfList),
@@ -1254,6 +1273,42 @@ final class _FlatScene {
                 }
               }
               styles[args[aBase]].draw(canvas, curFrame, drawAlpha);
+            }
+            pc++;
+
+          case _opDrawImage:
+            if (curAlpha != 0) {
+              final asset = images[args[aBase]];
+              final resolved = canvas.capabilities.supportsNativeBezier
+                  ? asset.vectorImage
+                  : asset.pixelImage;
+              final iw = asset.effectiveWidth;
+              final ih = asset.effectiveHeight;
+              if (resolved != null && iw > 0 && ih > 0) {
+                final xfIdx = args[aBase + 1];
+                if (xfIdx != activeXf) {
+                  if (activeXf != -1) {
+                    canvas.restore();
+                  }
+                  activeXf = xfIdx;
+                  if (xfIdx != -1) {
+                    applyTransformOnCanvas(xfIdx);
+                  }
+                }
+                final paint = _flatImagePaint
+                  ..color = Color32.fromARGB(curAlpha, 0, 0, 0);
+                canvas.drawImageRect(
+                  resolved,
+                  Rect2D.fromLTWH(
+                    0,
+                    0,
+                    resolved.width.toDouble(),
+                    resolved.height.toDouble(),
+                  ),
+                  Rect2D.fromLTWH(0, 0, iw, ih),
+                  paint,
+                );
+              }
             }
             pc++;
 

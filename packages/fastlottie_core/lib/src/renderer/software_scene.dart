@@ -285,6 +285,7 @@ void _renderCompilerInto(
   final precompMeta = flat.precompMeta;
   final precompOpacityTracks = flat.precompOpacityTracks;
   final styles = flat.styles;
+  final images = flat.images;
   final complexLayers = flat.complexLayers;
   final complexParentXf = flat.complexParentXf;
   final alphaStack = ws._alphaStack;
@@ -415,6 +416,61 @@ void _renderCompilerInto(
                 clipMask,
                 ws,
                 styleStable,
+                useNative,
+              );
+            }
+            pc++;
+
+          case _opDrawImage:
+            if (curAlpha != 0) {
+              final xfIdx = args[aBase + 1];
+              final double sa, sb, sc, sd, stx, sty;
+              if (xfIdx < 0) {
+                sa = ma;
+                sb = mb;
+                sc = mc;
+                sd = md;
+                stx = mtx;
+                sty = mty;
+              } else {
+                final base = flat._ensureWorldMatrix(
+                  xfIdx,
+                  frame,
+                  ma,
+                  mb,
+                  mc,
+                  md,
+                  mtx,
+                  mty,
+                  flatSlab!,
+                );
+                final mats = flatSlab.mats;
+                sa = mats[base];
+                sb = mats[base + 1];
+                sc = mats[base + 2];
+                sd = mats[base + 3];
+                stx = mats[base + 4];
+                sty = mats[base + 5];
+              }
+              _renderImageInto(
+                images[args[aBase]],
+                curAlpha,
+                dst,
+                dstOriginX,
+                dstOriginY,
+                dstStride,
+                cx0,
+                cy0,
+                cx1,
+                cy1,
+                sa,
+                sb,
+                sc,
+                sd,
+                stx,
+                sty,
+                clipMask,
+                ws,
                 useNative,
               );
             }
@@ -1650,11 +1706,15 @@ void _renderLayerInto(
 
   final group = layer.group;
   final child = layer.child;
+  final layerImage = layer.image;
   // Isolate layers carrying complex fractional-opacity masks (multi-mask,
   // subtract, or inverted mask with < 100% opacity) so overlapping paints and
   // precomp children are masked once as a unit, matching VectorCanvas saveLayer(dstIn).
   final isRotatedPrecompOnly =
-      group == null && child != null && !(cb.abs() < 1e-9 && cc.abs() < 1e-9);
+      group == null &&
+      layerImage == null &&
+      child != null &&
+      !(cb.abs() < 1e-9 && cc.abs() < 1e-9);
   final isolateComplexMask =
       !isRotatedPrecompOnly &&
       effectiveClipMask != null &&
@@ -1709,6 +1769,31 @@ void _renderLayerInto(
       ws,
       depth + 1,
       stable,
+      useNative,
+      renderBlend,
+    );
+  }
+
+  if (layerImage != null) {
+    _renderImageInto(
+      layerImage,
+      alpha,
+      renderDst,
+      renderOx,
+      renderOy,
+      renderStride,
+      effClipX0,
+      effClipY0,
+      effClipX1,
+      effClipY1,
+      ca,
+      cb,
+      cc,
+      cd,
+      ctx,
+      cty,
+      renderClipMask,
+      ws,
       useNative,
       renderBlend,
     );
@@ -1885,122 +1970,201 @@ void _renderLayerInto(
         }
       }
     } else {
-      // Rotated/skewed precomp clip quad via bounded scratch buffer masked by clip quad RLE.
+      // Rotated/skewed precomp: when there is no blend isolation and all child
+      // content fits strictly inside [0, 0, cw, ch], the precomp rect clips
+      // nothing — render directly into renderDst with zero scratch allocation.
       final childBounds = ws._bounds4;
-      if (child.writeWorldBounds(childFrame, childBounds, ws._tmpBounds4)) {
-        final rx0 = _clampFloor(
-          _transformedMinX4(childBounds, ca, cc, ctx),
-          effClipX0,
-          effClipX1,
-          -1,
-        );
-        final ry0 = _clampFloor(
-          _transformedMinY4(childBounds, cb, cd, cty),
-          effClipY0,
-          effClipY1,
-          -1,
-        );
-        final rx1 = _clampCeil(
-          _transformedMaxX4(childBounds, ca, cc, ctx),
-          effClipX0,
-          effClipX1,
-          1,
-        );
-        final ry1 = _clampCeil(
-          _transformedMaxY4(childBounds, cb, cd, cty),
-          effClipY0,
-          effClipY1,
-          1,
-        );
-        if (rx0 < rx1 && ry0 < ry1) {
-          final bw = rx1 - rx0, bh = ry1 - ry0;
-          final preDepth = isolateComplexMask ? depth + 1 : depth;
-          final preBufPlane = ws._acquireScratch(preDepth * 2, bw * bh);
-          if (useNative) {
-            simdClearPixels(preBufPlane, bw * bh);
-          } else {
-            SwarBlender.clearPixels(preBufPlane.typedList, bw * bh);
-          }
-          final childAlpha = isolateChildBlend ? 255 : alpha;
-          final childCompositeAlpha = isolateChildBlend ? alpha : 255;
-          _renderCompilerInto(
-            child,
-            childFrame,
-            childAlpha,
-            preBufPlane,
-            rx0,
-            ry0,
-            bw,
-            rx0,
-            ry0,
-            rx1,
-            ry1,
-            ca,
-            cb,
-            cc,
-            cd,
-            ctx,
-            cty,
-            null,
-            ws,
-            preDepth + 1,
-            stable,
-            useNative,
+      if (child.writeWorldBounds(
+        childFrame,
+        childBounds,
+        ws._tmpBounds4,
+        clipToBounds: false,
+      )) {
+        final fitsInside =
+            childBounds[0] >= 0.0 &&
+            childBounds[1] >= 0.0 &&
+            childBounds[2] <= cw &&
+            childBounds[3] <= ch;
+        if (fitsInside && !isolateChildBlend) {
+          final rx0 = _clampFloor(
+            _transformedMinX4(childBounds, ca, cc, ctx),
+            effClipX0,
+            effClipX1,
+            -1,
           );
-          // Rasterize transformed precomp clip rect into ws._clipSpans.
-          ws._polyPath
-            ..clear()
-            ..beginContour(true)
-            ..addVertex(ctx, cty)
-            ..addVertex(ca * cw + ctx, cb * cw + cty)
-            ..addVertex(ca * cw + cc * ch + ctx, cb * cw + cd * ch + cty)
-            ..addVertex(cc * ch + ctx, cd * ch + cty)
-            ..endContour();
-          ws._backend.rasterize(
-            ws._polyPath,
-            false,
-            ws._clipSpans,
-            rx0,
-            ry0,
-            rx1,
-            ry1,
+          final ry0 = _clampFloor(
+            _transformedMinY4(childBounds, cb, cd, cty),
+            effClipY0,
+            effClipY1,
+            -1,
           );
-          var spansToBlend = ws._clipSpans;
-          if (renderClipMask != null) {
-            RleSpans.intersect(
-              ws._clipSpans,
+          final rx1 = _clampCeil(
+            _transformedMaxX4(childBounds, ca, cc, ctx),
+            effClipX0,
+            effClipX1,
+            1,
+          );
+          final ry1 = _clampCeil(
+            _transformedMaxY4(childBounds, cb, cd, cty),
+            effClipY0,
+            effClipY1,
+            1,
+          );
+          if (rx0 < rx1 && ry0 < ry1) {
+            _renderCompilerInto(
+              child,
+              childFrame,
+              alpha,
+              renderDst,
+              renderOx,
+              renderOy,
+              renderStride,
+              rx0,
+              ry0,
+              rx1,
+              ry1,
+              ca,
+              cb,
+              cc,
+              cd,
+              ctx,
+              cty,
               renderClipMask,
-              ws._intersectSpans,
+              ws,
+              depth + 1,
+              stable,
+              useNative,
             );
-            spansToBlend = ws._intersectSpans;
           }
-          final count = spansToBlend.spanCount * 2;
-          final sdata = spansToBlend.data;
-          final preBuf = preBufPlane.typedList;
-          final target = renderDst.typedList;
-          for (var k = 0; k < count; k += 2) {
-            final w0 = sdata[k], w1 = sdata[k + 1];
-            final y = w0 >>> 16,
-                x = w0 & 0xFFFF,
-                len = w1 >>> 8,
-                cov = (w1 & 0xFF) + 1;
-            final sRow = (y - ry0) * bw + (x - rx0);
-            final dRow = (y - renderOy) * renderStride + (x - renderOx);
-            for (var c = 0; c < len; c++) {
-              final p = preBuf[sRow + c];
-              if (p != 0) {
-                var scaled = cov == 256 ? p : SwarBlender.scalePremul(p, cov);
-                if (childCompositeAlpha != 255) {
-                  scaled = SwarBlender.scalePremul255(
-                    scaled,
-                    childCompositeAlpha,
-                  );
+        } else {
+          // Clamp child bounds to precomp rect before sizing the scratch plane.
+          if (childBounds[0] < 0.0) childBounds[0] = 0.0;
+          if (childBounds[1] < 0.0) childBounds[1] = 0.0;
+          if (childBounds[2] > cw) childBounds[2] = cw;
+          if (childBounds[3] > ch) childBounds[3] = ch;
+          if (childBounds[0] < childBounds[2] &&
+              childBounds[1] < childBounds[3]) {
+            final rx0 = _clampFloor(
+              _transformedMinX4(childBounds, ca, cc, ctx),
+              effClipX0,
+              effClipX1,
+              -1,
+            );
+            final ry0 = _clampFloor(
+              _transformedMinY4(childBounds, cb, cd, cty),
+              effClipY0,
+              effClipY1,
+              -1,
+            );
+            final rx1 = _clampCeil(
+              _transformedMaxX4(childBounds, ca, cc, ctx),
+              effClipX0,
+              effClipX1,
+              1,
+            );
+            final ry1 = _clampCeil(
+              _transformedMaxY4(childBounds, cb, cd, cty),
+              effClipY0,
+              effClipY1,
+              1,
+            );
+            if (rx0 < rx1 && ry0 < ry1) {
+              final bw = rx1 - rx0, bh = ry1 - ry0;
+              final preDepth = isolateComplexMask ? depth + 1 : depth;
+              final preBufPlane = ws._acquireScratch(preDepth * 2, bw * bh);
+              if (useNative) {
+                simdClearPixels(preBufPlane, bw * bh);
+              } else {
+                SwarBlender.clearPixels(preBufPlane.typedList, bw * bh);
+              }
+              final childAlpha = isolateChildBlend ? 255 : alpha;
+              final childCompositeAlpha = isolateChildBlend ? alpha : 255;
+              _renderCompilerInto(
+                child,
+                childFrame,
+                childAlpha,
+                preBufPlane,
+                rx0,
+                ry0,
+                bw,
+                rx0,
+                ry0,
+                rx1,
+                ry1,
+                ca,
+                cb,
+                cc,
+                cd,
+                ctx,
+                cty,
+                null,
+                ws,
+                preDepth + 1,
+                stable,
+                useNative,
+              );
+              // Rasterize transformed precomp clip rect into ws._clipSpans.
+              ws._polyPath
+                ..clear()
+                ..beginContour(true)
+                ..addVertex(ctx, cty)
+                ..addVertex(ca * cw + ctx, cb * cw + cty)
+                ..addVertex(ca * cw + cc * ch + ctx, cb * cw + cd * ch + cty)
+                ..addVertex(cc * ch + ctx, cd * ch + cty)
+                ..endContour();
+              ws._backend.rasterize(
+                ws._polyPath,
+                false,
+                ws._clipSpans,
+                rx0,
+                ry0,
+                rx1,
+                ry1,
+              );
+              var spansToBlend = ws._clipSpans;
+              if (renderClipMask != null) {
+                RleSpans.intersect(
+                  ws._clipSpans,
+                  renderClipMask,
+                  ws._intersectSpans,
+                );
+                spansToBlend = ws._intersectSpans;
+              }
+              final count = spansToBlend.spanCount * 2;
+              final sdata = spansToBlend.data;
+              final preBuf = preBufPlane.typedList;
+              final target = renderDst.typedList;
+              for (var k = 0; k < count; k += 2) {
+                final w0 = sdata[k], w1 = sdata[k + 1];
+                final y = w0 >>> 16,
+                    x = w0 & 0xFFFF,
+                    len = w1 >>> 8,
+                    cov = (w1 & 0xFF) + 1;
+                final sRow = (y - ry0) * bw + (x - rx0);
+                final dRow = (y - renderOy) * renderStride + (x - renderOx);
+                for (var c = 0; c < len; c++) {
+                  final p = preBuf[sRow + c];
+                  if (p != 0) {
+                    var scaled = cov == 256
+                        ? p
+                        : SwarBlender.scalePremul(p, cov);
+                    if (childCompositeAlpha != 255) {
+                      scaled = SwarBlender.scalePremul255(
+                        scaled,
+                        childCompositeAlpha,
+                      );
+                    }
+                    if (scaled == 0) continue;
+                    final i = dRow + c;
+                    target[i] = renderBlend == 0
+                        ? SwarBlender.blendSrcOver(scaled, target[i])
+                        : SwarBlender.blendPixel(
+                            scaled,
+                            target[i],
+                            renderBlend,
+                          );
+                  }
                 }
-                if (scaled == 0) continue;
-                final i = dRow + c;
-                target[i] = renderBlend == 0
-                    ? SwarBlender.blendSrcOver(scaled, target[i])
-                    : SwarBlender.blendPixel(scaled, target[i], renderBlend);
               }
             }
           }
@@ -2248,6 +2412,259 @@ void _renderGroupInto(
         useNative,
         blendMode,
       );
+    }
+  }
+}
+
+void _renderImageInto(
+  LottieImageAsset asset,
+  int alpha,
+  NativePixelBuffer dst,
+  int dstOriginX,
+  int dstOriginY,
+  int dstStride,
+  int clipX0,
+  int clipY0,
+  int clipX1,
+  int clipY1,
+  double ma,
+  double mb,
+  double mc,
+  double md,
+  double mtx,
+  double mty,
+  RleSpans? clipMask,
+  RasterWorkspace ws, [
+  bool useNative = true,
+  int blendMode = 0,
+]) {
+  if (alpha <= 0) return;
+  final px = asset.pixelImage;
+  if (px == null) return;
+  final iw = asset.effectiveWidth;
+  final ih = asset.effectiveHeight;
+  if (iw <= 0 || ih <= 0) return;
+
+  final det = ma * md - mb * mc;
+  if (!det.isFinite || det.abs() < 1e-12) return;
+
+  // Trim completely transparent outer borders (padded by 1 texel for bilinear
+  // filtering) so shadows/glows with large empty margins skip rasterization.
+  final trim = px.nonZeroBounds;
+  if (trim.right <= trim.left || trim.bottom <= trim.top) return;
+  final invPw = iw / px.width;
+  final invPh = ih / px.height;
+  final qx0 = (trim.left > 0 ? trim.left - 1 : 0) * invPw;
+  final qy0 = (trim.top > 0 ? trim.top - 1 : 0) * invPh;
+  final qx1 = (trim.right < px.width ? trim.right + 1 : px.width) * invPw;
+  final qy1 = (trim.bottom < px.height ? trim.bottom + 1 : px.height) * invPh;
+
+  // Compute transformed quad corners (qx0,qy0), (qx1,qy0), (qx1,qy1), (qx0,qy1).
+  final x00 = ma * qx0 + mc * qy0 + mtx;
+  final y00 = mb * qx0 + md * qy0 + mty;
+  final x10 = ma * qx1 + mc * qy0 + mtx;
+  final y10 = mb * qx1 + md * qy0 + mty;
+  final x11 = ma * qx1 + mc * qy1 + mtx;
+  final y11 = mb * qx1 + md * qy1 + mty;
+  final x01 = ma * qx0 + mc * qy1 + mtx;
+  final y01 = mb * qx0 + md * qy1 + mty;
+
+  var minX = x00;
+  var maxX = x00;
+  if (x10 < minX) minX = x10;
+  if (x10 > maxX) maxX = x10;
+  if (x11 < minX) minX = x11;
+  if (x11 > maxX) maxX = x11;
+  if (x01 < minX) minX = x01;
+  if (x01 > maxX) maxX = x01;
+
+  var minY = y00;
+  var maxY = y00;
+  if (y10 < minY) minY = y10;
+  if (y10 > maxY) maxY = y10;
+  if (y11 < minY) minY = y11;
+  if (y11 > maxY) maxY = y11;
+  if (y01 < minY) minY = y01;
+  if (y01 > maxY) maxY = y01;
+
+  final x0 = _clampFloor(minX, clipX0, clipX1);
+  final y0 = _clampFloor(minY, clipY0, clipY1);
+  final x1 = _clampCeil(maxX, clipX0, clipX1);
+  final y1 = _clampCeil(maxY, clipY0, clipY1);
+  if (x0 >= x1 || y0 >= y1) return;
+
+  final poly = ws._workPolyB
+    ..clear()
+    ..beginContour(true)
+    ..addVertex(x00, y00)
+    ..addVertex(x10, y10)
+    ..addVertex(x11, y11)
+    ..addVertex(x01, y01)
+    ..endContour();
+
+  ws._backend.rasterize(poly, false, ws._spans, x0, y0, x1, y1);
+  RleSpans spans = ws._spans;
+  if (clipMask != null) {
+    RleSpans.intersect(spans, clipMask, ws._intersectSpans);
+    spans = ws._intersectSpans;
+  }
+  if (spans.spanCount == 0) return;
+
+  if (ws._tileActive && identical(dst, ws._tileDst)) {
+    ws._flushTilesMidFrame();
+  }
+
+  final invDet = 1.0 / det;
+  final la = md * invDet;
+  final lb = -mb * invDet;
+  final lc = -mc * invDet;
+  final ld = ma * invDet;
+  final ltx = -(la * mtx + lc * mty);
+  final lty = -(lb * mtx + ld * mty);
+  final sx = px.width / iw;
+  final sy = px.height / ih;
+  final deviceToImage = Affine2D(
+    la * sx,
+    lb * sy,
+    lc * sx,
+    ld * sy,
+    ltx * sx,
+    lty * sy,
+  );
+
+  final sampler = SoftwareImageSampler(
+    px,
+    tileX: TileMode2D.clamp,
+    tileY: TileMode2D.clamp,
+    filterQuality: FilterQuality2D.medium,
+    deviceToImage: deviceToImage,
+  );
+
+  if (useNative &&
+      isNativeImageSupported &&
+      blendMode == 0 &&
+      sampler.supportsSingleMipSpans) {
+    final mip = sampler.primaryMip;
+    final srcBuf = ws._obtainNativeImage(mip);
+    if (srcBuf != null) {
+      final mipInv = sampler.mipInverse(deviceToImage);
+      RleSpans nativeSpans = spans;
+      var invTx = mipInv.tx;
+      var invTy = mipInv.ty;
+      if (dstOriginX != 0 || dstOriginY != 0) {
+        final shifted = ws._imageShiftedSpans..clear();
+        final srcWords = spans.data;
+        final spanCount = spans.spanCount;
+        for (var i = 0; i < spanCount * 2; i += 2) {
+          final xy = srcWords[i];
+          final run = srcWords[i + 1];
+          final sy = ((xy >>> 16) & 65535) - dstOriginY;
+          final sx = (xy & 65535) - dstOriginX;
+          if (sy >= 0 && sx >= 0) {
+            shifted.addSpan(sy, sx, run >>> 8, (run & 255) + 1);
+          }
+        }
+        nativeSpans = shifted;
+        invTx += mipInv.a * dstOriginX + mipInv.c * dstOriginY;
+        invTy += mipInv.b * dstOriginX + mipInv.d * dstOriginY;
+      }
+      if (nativeSpans.spanCount == 0) return;
+      if (nativeImageSpans(
+        dst,
+        dstStride,
+        nativeSpans.buffer,
+        nativeSpans.spanCount,
+        srcBuf,
+        mip.width,
+        mip.height,
+        mip.width,
+        mipInv.a,
+        mipInv.b,
+        mipInv.c,
+        mipInv.d,
+        invTx,
+        invTy,
+        TileMode2D.clamp.index,
+        TileMode2D.clamp.index,
+        1, // bilinear
+        alpha,
+      )) {
+        return;
+      }
+    }
+  }
+
+  final dstPx = dst.typedList;
+  final words = spans.data;
+  final a = deviceToImage.a;
+  final b = deviceToImage.b;
+  final c = deviceToImage.c;
+  final d = deviceToImage.d;
+  final tx = deviceToImage.tx;
+  final ty = deviceToImage.ty;
+
+  for (var i = 0; i < spans.spanCount * 2; i += 2) {
+    final xy = words[i];
+    final run = words[i + 1];
+    final y = (xy >>> 16) & 65535;
+    final x = xy & 65535;
+    final len = run >>> 8;
+    final coverage = (run & 255) + 1;
+    final row = (y - dstOriginY) * dstStride - dstOriginX;
+    final py = y + 0.5;
+    var u = a * (x + 0.5) + c * py + tx;
+    var v = b * (x + 0.5) + d * py + ty;
+    final end = x + len;
+
+    if (blendMode == 0) {
+      if (coverage == 256 && alpha == 255) {
+        for (var col = x; col < end; col++) {
+          final s = sampler.sample(u, v);
+          if (s != 0) {
+            final sa = s >>> 24;
+            dstPx[row + col] = sa == 255
+                ? s
+                : SwarBlender.blendSrcOver(s, dstPx[row + col]);
+          }
+          u += a;
+          v += b;
+        }
+      } else {
+        final alphaScale = (alpha * coverage + 128) >> 8;
+        if (alphaScale == 0) continue;
+        for (var col = x; col < end; col++) {
+          final raw = sampler.sample(u, v);
+          if (raw != 0) {
+            final s = alphaScale == 255
+                ? raw
+                : SwarBlender.scalePremul255(raw, alphaScale);
+            if (s != 0) {
+              dstPx[row + col] = SwarBlender.blendSrcOver(s, dstPx[row + col]);
+            }
+          }
+          u += a;
+          v += b;
+        }
+      }
+    } else {
+      final alphaScale = coverage == 256
+          ? alpha
+          : ((alpha * coverage + 128) >> 8);
+      if (alphaScale == 0) continue;
+      for (var col = x; col < end; col++) {
+        final raw = sampler.sample(u, v);
+        if (raw != 0) {
+          final s = alphaScale == 255
+              ? raw
+              : SwarBlender.scalePremul255(raw, alphaScale);
+          if (s != 0) {
+            final idx = row + col;
+            dstPx[idx] = SwarBlender.blendPixel(s, dstPx[idx], blendMode);
+          }
+        }
+        u += a;
+        v += b;
+      }
     }
   }
 }

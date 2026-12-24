@@ -241,7 +241,7 @@ final class _Bundle {
     // at 256 KiB. Avoid preallocating from a ZIP header beyond the default
     // budget even when a caller explicitly allows larger files.
     final size = file.uncompressedSize;
-    if (!stored && size > 2 * 1024 * 1024 && size <= 16 * 1024 * 1024) {
+    if (!stored && size >= 16 * 1024 && size <= 16 * 1024 * 1024) {
       final bytes = tryInflateZipEntry(file);
       if (bytes != null) return bytes;
     }
@@ -321,11 +321,45 @@ final class _ThemeEntry {
   return (bundle, manifest, id);
 }
 
+const _maxDotLottieImageEntryBytes = 16 * 1024 * 1024;
+const _maxDotLottieTotalImageBytes = 32 * 1024 * 1024;
+
+bool _isDotLottieImageEntry(String name) {
+  final lower = name.toLowerCase();
+  if (lower.startsWith('images/') || lower.startsWith('i/')) {
+    return !lower.endsWith('/');
+  }
+  return lower.endsWith('.png') ||
+      lower.endsWith('.jpg') ||
+      lower.endsWith('.jpeg') ||
+      lower.endsWith('.webp') ||
+      lower.endsWith('.gif') ||
+      lower.endsWith('.bmp');
+}
+
 (Uint8List, DotLottieThemes) readDotLottieAnimation(
   List<int> bytes,
   String? animationId,
   int maximumBytes, {
   String? themeId,
+}) {
+  final (json, themes, _) = readDotLottieAnimationWithImages(
+    bytes,
+    animationId,
+    maximumBytes,
+    themeId: themeId,
+    readImages: false,
+  );
+  return (json, themes);
+}
+
+(Uint8List, DotLottieThemes, Map<String, Uint8List>)
+readDotLottieAnimationWithImages(
+  List<int> bytes,
+  String? animationId,
+  int maximumBytes, {
+  String? themeId,
+  bool readImages = true,
 }) {
   final (bundle, manifest, id) = _select(bytes, animationId);
   final json = bundle.read('${manifest._directory}/$id.json', maximumBytes);
@@ -364,7 +398,34 @@ final class _ThemeEntry {
       entries[theme] = const _ThemeEntry(null, 0, 0, false);
     }
   }
-  return (json, DotLottieThemes._(id, manifest.initialThemes[id], entries));
+  Map<String, Uint8List> images = const <String, Uint8List>{};
+  if (readImages) {
+    var imageBudget = _maxDotLottieTotalImageBytes;
+    Map<String, Uint8List>? extracted;
+    for (final entry in bundle._entries.entries) {
+      final entryName = entry.key;
+      if (!_isDotLottieImageEntry(entryName)) continue;
+      final size = entry.value.uncompressedSize;
+      if (size <= 0 ||
+          size > _maxDotLottieImageEntryBytes ||
+          size > imageBudget) {
+        continue;
+      }
+      try {
+        final data = bundle.read(entryName, _maxDotLottieImageEntryBytes);
+        imageBudget -= data.length;
+        (extracted ??= <String, Uint8List>{})[entryName.toLowerCase()] = data;
+      } on FormatException {
+        // Ignore corrupt/unrelated image entries; compiler reports missing refId.
+      }
+    }
+    if (extracted != null) images = extracted;
+  }
+  return (
+    json,
+    DotLottieThemes._(id, manifest.initialThemes[id], entries),
+    images,
+  );
 }
 
 Uint8List decodeDotLottie(

@@ -124,6 +124,9 @@ sealed class FastLottieRenderMode {
     FastLottieRasterCache? cache,
     double? resolutionScale,
   }) = _PosterRenderMode;
+
+  /// Whether this render mode draws directly on the Flutter vector [Canvas].
+  bool get isVector => this is _VectorRenderMode;
 }
 
 final class _RasterRenderMode extends FastLottieRenderMode {
@@ -446,6 +449,12 @@ class FastLottiePlayer extends ChangeNotifier {
       contentSize = Size(pixelWidth.toDouble(), pixelHeight.toDouble());
     }
     final generation = ++_rasterGeneration;
+    if (composition.hasImages) {
+      await composition.prepareImages();
+      if (_disposed || generation != _rasterGeneration) {
+        throw StateError('Raster preparation cancelled');
+      }
+    }
     final images = <ui.Image>[];
     final scene = composition.sceneTemplate.fork();
     try {
@@ -461,7 +470,12 @@ class FastLottiePlayer extends ChangeNotifier {
             contentSize.width / composition.width,
             contentSize.height / composition.height,
           );
-        scene.draw(FlutterVectorCanvas(canvas), composition.startFrame + i);
+        final vecCanvas = FlutterVectorCanvas(
+          canvas,
+          onImagePending: _onImagePending,
+        );
+        scene.draw(vecCanvas, composition.startFrame + i);
+        vecCanvas.dispose();
         final picture = recorder.endRecording();
         try {
           images.add(await picture.toImage(pixelWidth, pixelHeight));
@@ -707,6 +721,10 @@ class FastLottiePlayer extends ChangeNotifier {
     canvas.translate(target.left, target.top);
     canvas.scale(target.width / source.width, target.height / source.height);
     canvas.translate(-source.left, -source.top);
+    final imagesPending = c.hasImages && c.hasUnpreparedVectorImages;
+    if (imagesPending) {
+      _requestImagePrepare();
+    }
     final key = c.isStatic ? c.startFrame : frame;
     final sharedPictures = pictureCache;
     if (useFrameRate &&
@@ -753,28 +771,60 @@ class FastLottiePlayer extends ChangeNotifier {
         if ((sharedUsers || shouldCacheSingleUser) &&
             commandsPerFrame <= cache.maximumCommands) {
           final recorder = ui.PictureRecorder();
-          _scene.draw(FlutterVectorCanvas(Canvas(recorder)), frame);
-          picture = recorder.endRecording();
-          sharedPictures._storeActive(
-            entry,
-            key,
-            picture,
-            maxFrames: sharedUsers ? 2 : 1,
+          final vecCanvas = FlutterVectorCanvas(
+            Canvas(recorder),
+            onImagePending: _onImagePending,
           );
-          canvas.drawPicture(picture);
+          _scene.draw(vecCanvas, frame);
+          final hadPending = imagesPending || vecCanvas.hadPendingImage;
+          vecCanvas.dispose();
+          picture = recorder.endRecording();
+          if (hadPending) {
+            canvas.drawPicture(picture);
+            picture.dispose();
+          } else {
+            sharedPictures._storeActive(
+              entry,
+              key,
+              picture,
+              maxFrames: sharedUsers ? 2 : 1,
+            );
+            canvas.drawPicture(picture);
+          }
         } else {
-          _scene.draw(FlutterVectorCanvas(canvas), frame);
+          final vecCanvas = FlutterVectorCanvas(
+            canvas,
+            onImagePending: _onImagePending,
+          );
+          _scene.draw(vecCanvas, frame);
+          vecCanvas.dispose();
         }
       } else {
         _misses++;
         if (commandsPerFrame <= cache.maximumCommands) {
           final recorder = ui.PictureRecorder();
-          _scene.draw(FlutterVectorCanvas(Canvas(recorder)), frame);
+          final vecCanvas = FlutterVectorCanvas(
+            Canvas(recorder),
+            onImagePending: _onImagePending,
+          );
+          _scene.draw(vecCanvas, frame);
+          final hadPending = imagesPending || vecCanvas.hadPendingImage;
+          vecCanvas.dispose();
           picture = recorder.endRecording();
-          sharedPictures._store(entry, key, picture, cache);
-          canvas.drawPicture(picture);
+          if (hadPending) {
+            canvas.drawPicture(picture);
+            picture.dispose();
+          } else {
+            sharedPictures._store(entry, key, picture, cache);
+            canvas.drawPicture(picture);
+          }
         } else {
-          _scene.draw(FlutterVectorCanvas(canvas), frame);
+          final vecCanvas = FlutterVectorCanvas(
+            canvas,
+            onImagePending: _onImagePending,
+          );
+          _scene.draw(vecCanvas, frame);
+          vecCanvas.dispose();
         }
       }
       canvas.restore();
@@ -796,19 +846,56 @@ class FastLottiePlayer extends ChangeNotifier {
           (_misses != 1 || _sceneState == null) &&
           _scene.commands <= cache.maximumCommands) {
         final recorder = ui.PictureRecorder();
-        _scene.draw(FlutterVectorCanvas(Canvas(recorder)), frame);
+        final vecCanvas = FlutterVectorCanvas(
+          Canvas(recorder),
+          onImagePending: _onImagePending,
+        );
+        _scene.draw(vecCanvas, frame);
+        final hadPending = imagesPending || vecCanvas.hadPendingImage;
+        vecCanvas.dispose();
         picture = recorder.endRecording();
-        _pictures[key] = picture;
-        while (_pictures.length > cache.maximumFrames ||
-            estimatedCachedCommands > cache.maximumCommands) {
-          _pictures.remove(_pictures.keys.first)!.dispose();
+        if (hadPending) {
+          canvas.drawPicture(picture);
+          picture.dispose();
+        } else {
+          _pictures[key] = picture;
+          while (_pictures.length > cache.maximumFrames ||
+              estimatedCachedCommands > cache.maximumCommands) {
+            _pictures.remove(_pictures.keys.first)!.dispose();
+          }
+          canvas.drawPicture(picture);
         }
-        canvas.drawPicture(picture);
       } else {
-        _scene.draw(FlutterVectorCanvas(canvas), frame);
+        final vecCanvas = FlutterVectorCanvas(
+          canvas,
+          onImagePending: _onImagePending,
+        );
+        _scene.draw(vecCanvas, frame);
+        vecCanvas.dispose();
       }
     }
     canvas.restore();
+  }
+
+  bool _preparingImages = false;
+
+  void _requestImagePrepare() {
+    if (_preparingImages || _disposed) return;
+    _preparingImages = true;
+    unawaited(
+      composition.prepareImages().whenComplete(() {
+        _preparingImages = false;
+        if (!_disposed) {
+          notifyListeners();
+        }
+      }),
+    );
+  }
+
+  void _onImagePending(Object _) {
+    if (!_disposed) {
+      notifyListeners();
+    }
   }
 
   /// Resolves or initializes a zero-copy Android HardwareBuffer surface texture

@@ -322,6 +322,7 @@ final class _ContentKeyHasher {
       final hasMasks = masks != null && masks.isNotEmpty;
       final g = l.group;
       final ch = l.child;
+      final img = l.image;
       final fill = l.fillEffect;
       final shadow = l.innerShadow;
       _mixInt(
@@ -335,7 +336,8 @@ final class _ContentKeyHasher {
             (shadow != null ? 1 << 13 : 0) |
             (hasMasks ? 1 << 14 : 0) |
             (g != null ? 1 << 15 : 0) |
-            (ch != null ? 1 << 16 : 0),
+            (ch != null ? 1 << 16 : 0) |
+            (img != null ? 1 << 17 : 0),
       );
       if (l.blendMode != 0) _mixInt(0x424c454e); // Blend raster revision.
       if (l.timeRemap != null) {
@@ -375,6 +377,13 @@ final class _ContentKeyHasher {
         }
       }
       if (g != null) _mixDraw(g);
+      if (img != null) {
+        _mixInt(0x494d4732); // Image layer (ty: 2).
+        _mixDouble(img.width);
+        _mixDouble(img.height);
+        _mixInt(img.contentHash1);
+        _mixInt(img.contentHash2);
+      }
       if (ch != null) {
         final (c1, c2, c3, c4) = _ContentKeyHasher.hash(ch, _seen);
         _mixInt(c1);
