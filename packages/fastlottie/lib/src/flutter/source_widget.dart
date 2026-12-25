@@ -321,8 +321,12 @@ class _FastLottieSourceState extends State<_FastLottieSource> {
         _loadedOptions = options;
         return widget._load(_bundle!, token, options);
       }).then<void>(
-        (composition) {
+        (composition) async {
           if (!mounted || token.isCancelled) return;
+          if (composition.hasImages && widget.mode.isVector) {
+            await composition.prepareImages();
+            if (!mounted || token.isCancelled) return;
+          }
           setState(() {
             _composition = composition;
             _applyStyle(widget._effectiveOptions);

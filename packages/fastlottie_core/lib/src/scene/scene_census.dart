@@ -251,7 +251,7 @@ SceneCensusReport debugCollectSceneCensus(
         }
         if (pd > maxParentDepth) maxParentDepth = pd;
       }
-      if (l.group == null && l.child == null) {
+      if (!l.hasContent) {
         nullLayers++;
         continue;
       }
@@ -311,7 +311,7 @@ SceneCensusReport debugCollectSceneCensus(
   // Temporal visibility & VectorCanvas save/restore sampling across root frames.
   final boundaries = <double>{root.start, root.end};
   for (final l in root.layers) {
-    if (l.hidden || l.isMatteSource || (l.group == null && l.child == null)) {
+    if (l.hidden || l.isMatteSource || !l.hasContent) {
       continue;
     }
     if (l.ip > root.start && l.ip < root.end) boundaries.add(l.ip);
@@ -368,7 +368,7 @@ SceneCensusReport debugCollectSceneCensus(
         ? root.start
         : root.start + (root.end - root.start) * (s / nSamples);
     for (final l in root.layers) {
-      if (l.hidden || l.isMatteSource || (l.group == null && l.child == null)) {
+      if (l.hidden || l.isMatteSource || !l.hasContent) {
         continue;
       }
       if (f < l.ip || f >= l.op) {

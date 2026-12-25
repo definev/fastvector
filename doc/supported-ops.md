@@ -14,7 +14,7 @@ The square changes its corner radius. The wheel rotates as one layer with 12 fix
 
 | Category | Supported |
 | --- | --- |
-| Layer | Shape (`ty:4`), null (`ty:3`), solid (`ty:1`), precomp (`ty:0`); stacking, parent transform, hidden, `ip`/`op`; 2D layer-level blend modes (`bm:0..16`); normal and inverted alpha/luma mattes from the immediately preceding layer (`tt:1..4`); layer masks (`hasMask`, `masksProperties`: Add `'a'`, Subtract `'s'`, Intersect `'i'`, Difference `'f'`, None `'n'`, invert `inv`, opacity, and expansion `x`) |
+| Layer | Shape (`ty:4`), null (`ty:3`), solid (`ty:1`), image (`ty:2`: embedded base64 & dotLottie ZIP raster assets), precomp (`ty:0`); stacking, parent transform, hidden, `ip`/`op`; 2D layer-level blend modes (`bm:0..16`); normal and inverted alpha/luma mattes from the immediately preceding layer (`tt:1..4`); layer masks (`hasMask`, `masksProperties`: Add `'a'`, Subtract `'s'`, Intersect `'i'`, Difference `'f'`, None `'n'`, invert `inv`, opacity, and expansion `x`) |
 | Precomp | Child timeline with start offset `st` and non-zero stretch `sr`; static or animated time remapping `tm` (in seconds) replacing offset/stretch calculation |
 | Group | `gr`, nested groups, `tr`, Lottie-order styles; simultaneous (`m:1`) and individual (`m:2`) trim paths; merge paths (`mm:1..5`: Merge, Add/Union, Subtract/Difference, Intersect, Exclude/XOR) |
 | Modifiers | Animated Round Corners (`rd`) on sharp corners before trim/merge. Static Repeater (`rp`) after paints, with integer offset and up to 256 copies. |

@@ -239,6 +239,7 @@ class _Fork {
             v.op,
             v.hidden,
             child: v.child == null ? null : scene(v.child!),
+            image: v.image,
             offset: v.offset,
             stretch: v.stretch,
             timeRemap: v.timeRemap == null ? null : track(v.timeRemap!),
@@ -294,7 +295,8 @@ _Compiler _copyMetadata(_Compiler v, FastLottieOptions options) =>
       ..commands = v.commands
       ..hasStroke = v.hasStroke
       ..needsVectorWorker = v.needsVectorWorker
-      ..hasSharedParents = v.hasSharedParents;
+      ..hasSharedParents = v.hasSharedParents
+      ..imageAssets = v.imageAssets;
 
 // Share descendants only between undrawn templates, or when the previous
 // player relinquishes ownership. Rebuild root nodes so cached bounds, parent
@@ -314,6 +316,7 @@ _Compiler _copyLayers(
           v.op,
           v.hidden,
           child: v.child,
+          image: v.image,
           offset: v.offset,
           stretch: v.stretch,
           timeRemap: v.timeRemap,

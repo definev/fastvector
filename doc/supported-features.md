@@ -21,7 +21,7 @@ The square changes its corner radius. The wheel rotates as one layer with 12 fix
 
 | Category | Supported Features & Constraints |
 | :--- | :--- |
-| **Layers** | Shape (`ty: 4`), Null (`ty: 3`), Solid (`ty: 1`), Precomp (`ty: 0`); parenting, hidden flag (`hd`), `ip`/`op` ranges; 17 layer blend modes (`bm: 0..16`); normal and inverted alpha/luma track mattes from the immediately preceding layer (`tt: 1..4`); layer masks (`Add`, `Subtract`, `Intersect`, `Difference`, `None`, `inv`, opacity, and expansion `x`). |
+| **Layers** | Shape (`ty: 4`), Null (`ty: 3`), Solid (`ty: 1`), Image (`ty: 2`: base64 data URI & dotLottie ZIP PNG/JPEG/BMP/GIF/WebP), Precomp (`ty: 0`); parenting, hidden flag (`hd`), `ip`/`op` ranges; 17 layer blend modes (`bm: 0..16`); normal and inverted alpha/luma track mattes from the immediately preceding layer (`tt: 1..4`); layer masks (`Add`, `Subtract`, `Intersect`, `Difference`, `None`, `inv`, opacity, and expansion `x`). |
 | **Precomps** | Child timeline start offset (`st`) and non-zero stretch (`sr`), plus static or animated time remapping (`tm` in seconds, overriding offset/stretch). |
 | **Shapes & Modifiers** | Cubic Bézier paths (`sh`), rectangles (`rc`) + corner radius, ellipses (`el`), stars & regular polygons (`sr`), reverse path direction (`d: 3` on `rc`/`el`/`sr`); nested groups (`gr`) & group transforms (`tr`); simultaneous (`m: 1`) and individual (`m: 2`) Trim Paths; Merge Paths (`mm: 1..5`: Merge, Add, Subtract, Intersect, Exclude). |
 | **Round Corners** | `rd` with static or animated radius on sharp Bézier, rectangle and star/polygon corners. Open endpoints and curved vertices are preserved. Place before trim and merge. Stacked rounding and changing path closure are unsupported. |
@@ -49,7 +49,7 @@ Share these rules with motion designers exporting `.json`, `.lottie` or `.tgs` f
 | Pitfall | Why It Fails | Recommended Fix in After Effects |
 | :--- | :--- | :--- |
 | **Text / Font layers** | Text & dynamic font glyphs (`ty: 5`) are out of scope. | Right-click text layers -> **Create -> Create Shapes from Text**, then delete the original text layer. |
-| **Embedded raster images** | Image layers (`ty: 2`) and image assets are unsupported. | Rebuild artwork as vectors, or render bitmap imagery in Flutter behind/above the animation. |
+| **Unbundled external images** | Image layers (`ty: 2`) support embedded base64 data URIs and images bundled inside `.lottie` ZIP archives, but external file/URL paths (`u`/`p`) are not fetched automatically. | Embed raster assets as base64 data URIs or pack them in a `.lottie` archive (`images/` or `i/`). |
 | **Hidden / guide layers** | `fastlottie` validates hidden layers (`hd: true`) too. | Delete muted, guide, or reference layers before exporting rather than hiding them with the eye icon. |
 | **3D layers / Cameras** | 3D transforms (`ddd: 1`) and cameras are out of scope. | Keep 3D switch off on every layer and precomp. |
 | **Auto-Orient along path** | `ao: 1` on layers is unsupported. | Bake orientation into explicit rotation keyframes before export. |

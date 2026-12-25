@@ -4,6 +4,8 @@ import 'dart:typed_data' show Uint16List;
 
 import 'package:fastlottie_core/fastlottie_core.dart';
 import 'package:fastlottie_core/playback.dart';
+import 'package:fastvector/fastvector.dart';
+import 'package:fastvector_flutter/fastvector_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -149,7 +151,22 @@ class FastLottieComposition {
     List<int> bytes, {
     FastLottieOptions options = const FastLottieOptions(),
     bool prepareForVector = false,
-  }) => runInCompilePool(bytes, options, prepareForVector, _compileLottie);
+  }) async {
+    final comp = await runInCompilePool(
+      bytes,
+      options,
+      prepareForVector,
+      _compileLottie,
+    );
+    if (comp.hasImages) {
+      if (prepareForVector || kIsWeb) {
+        await comp.prepareImages();
+      } else if (comp._needsSoftwarePlatformDecode) {
+        await comp.prepareImages(forSoftware: true);
+      }
+    }
+    return comp;
+  }
 
   /// Loads a declared Flutter asset and compiles it via [fromBytesAsync].
   static Future<FastLottieComposition> loadAsset(
@@ -242,6 +259,80 @@ class FastLottieComposition {
 
   /// Whether every visible value and layer visibility is constant over playback.
   final bool isStatic;
+
+  /// Whether this composition contains any embedded image layers (`ty: 2`).
+  bool get hasImages => _template.hasImages;
+
+  bool get _needsSoftwarePlatformDecode =>
+      !kIsWeb &&
+      _template.imageAssets.any((a) => a.needsSoftwarePlatformDecode);
+
+  /// Whether any image asset still needs GPU decoding/upload before vector draw.
+  bool get hasUnpreparedVectorImages {
+    final assets = _template.imageAssets;
+    for (var i = 0; i < assets.length; i++) {
+      final v = assets[i].vectorImage;
+      if (v == null || (v is FlutterVectorImage && v.isDisposed)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Concurrently decodes image assets via Flutter's platform codecs directly
+  /// into GPU textures (or CPU pixels when [forSoftware] is true) so vector
+  /// rendering draws complete frames immediately with zero CPU pixel copies.
+  Future<void> prepareImages({
+    FlutterVectorImageCache? imageCache,
+    bool forSoftware = false,
+  }) async {
+    final assets = _template.imageAssets;
+    if (assets.isEmpty) return;
+    final cache = imageCache ?? FlutterVectorImageCache.instance;
+    await Future.wait(<Future<void>>[
+      for (final asset in assets)
+        _prepareSingleImage(asset, cache, forSoftware: forSoftware),
+    ]);
+  }
+
+  static Future<void> _prepareSingleImage(
+    LottieImageAsset asset,
+    FlutterVectorImageCache cache, {
+    required bool forSoftware,
+  }) async {
+    const opts = ImageDecodeOptions(
+      maxDimension: LottieImageAsset.maxDimension,
+      maxPixels: LottieImageAsset.maxPixels,
+    );
+    if (forSoftware) {
+      if (asset.decodedPixels != null) return;
+      final encoded = asset.encodedBytes;
+      if (encoded == null) return;
+      final decoded = await cache.decodePixels(encoded, options: opts);
+      if (decoded != null) asset.attachRuntimeImage(decoded);
+      return;
+    }
+
+    final existing = asset.vectorImage;
+    if (existing is FlutterVectorImage && !existing.isDisposed) return;
+
+    // Prefer direct concurrent OS hardware codec decode from compressed bytes
+    // (skips CPU stb_image decode + CPU RGBA memory + upload round-trip).
+    final encoded = asset.encodedBytes;
+    if (encoded != null) {
+      final handle = await cache.decodeGpu(encoded, options: opts);
+      if (handle != null) {
+        asset.attachRuntimeImage(handle.vectorImage);
+        return;
+      }
+    }
+
+    final pixels = asset.decodedPixels;
+    if (pixels != null) {
+      await cache.prepareGpu(pixels);
+    }
+  }
+
   final RasterScene _template;
   RasterScene? _preparedScene;
 

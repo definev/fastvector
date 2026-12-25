@@ -15,9 +15,14 @@ const _StreamingBailout _streamBail = _StreamingBailout();
 /// `RasterScene.compile` on any unsupported/rare feature or malformed input.
 RasterScene? _tryCompileLottieBytesStreaming(
   Uint8List utf8Json,
-  FastLottieOptions options,
-) {
-  final reader = _StreamingLottieCompiler(utf8Json, options);
+  FastLottieOptions options, {
+  Map<String, Uint8List> bundleImages = const <String, Uint8List>{},
+}) {
+  final reader = _StreamingLottieCompiler(
+    utf8Json,
+    options,
+    bundleImages: bundleImages,
+  );
   try {
     final comp = reader.compileRoot();
     return RasterScene._(comp);
@@ -37,6 +42,10 @@ final class _StreamingAsset {
     required this.hasIp,
     required this.hasOp,
     required this.hasFr,
+    this.w = 0.0,
+    this.h = 0.0,
+    this.dir = '',
+    this.pathPos = -1,
   });
 
   final int layersPos;
@@ -46,10 +55,18 @@ final class _StreamingAsset {
   final bool hasIp;
   final bool hasOp;
   final bool hasFr;
+  final double w;
+  final double h;
+  final String dir;
+  final int pathPos;
 }
 
 final class _StreamingLottieCompiler {
-  _StreamingLottieCompiler(this._b, this.options) : _len = _b.length;
+  _StreamingLottieCompiler(
+    this._b,
+    this.options, {
+    this.bundleImages = const <String, Uint8List>{},
+  }) : _len = _b.length;
 
   static const int _maxDepth = 256;
   static const double _maxFloat32 = Track.maxFiniteFloat32;
@@ -76,6 +93,9 @@ final class _StreamingLottieCompiler {
   final Uint8List _b;
   final int _len;
   final FastLottieOptions options;
+  final Map<String, Uint8List> bundleImages;
+  final Map<String, LottieImageAsset> _compiledImages =
+      <String, LottieImageAsset>{};
   int _pos = 0;
   int _depth = 0;
 
@@ -721,6 +741,11 @@ final class _StreamingLottieCompiler {
 
     final root = _Compiler(options);
     _compileComposition(root, w, h, ip, op, fr, layersPos);
+    if (_compiledImages.isNotEmpty) {
+      root.imageAssets = List<LottieImageAsset>.unmodifiable(
+        _compiledImages.values,
+      );
+    }
     return root;
   }
 
@@ -739,6 +764,9 @@ final class _StreamingLottieCompiler {
       var layersPos = -1;
       var ip = 0.0, op = 0.0, fr = 0.0;
       var hasIp = false, hasOp = false, hasFr = false;
+      var aw = 0.0, ah = 0.0;
+      var dir = '';
+      var pathPos = -1;
       if (_pos < _len && _b[_pos] != 0x7D) {
         while (true) {
           final ks = _readKeyStart();
@@ -760,6 +788,15 @@ final class _StreamingLottieCompiler {
           } else if (_keyEq2(ks, ke, 0x66, 0x72)) {
             fr = _readDouble();
             hasFr = true;
+          } else if (_keyEq1(ks, ke, 0x77)) {
+            aw = _readDouble();
+          } else if (_keyEq1(ks, ke, 0x68)) {
+            ah = _readDouble();
+          } else if (_keyEq1(ks, ke, 0x75)) {
+            dir = _readString();
+          } else if (_keyEq1(ks, ke, 0x70)) {
+            pathPos = _pos;
+            _skipString();
           } else {
             _skipValue();
           }
@@ -788,6 +825,10 @@ final class _StreamingLottieCompiler {
         hasIp: hasIp,
         hasOp: hasOp,
         hasFr: hasFr,
+        w: aw,
+        h: ah,
+        dir: dir,
+        pathPos: pathPos,
       );
       _skipWs();
       final sep = _b[_pos];
@@ -1010,7 +1051,7 @@ final class _StreamingLottieCompiler {
     final afterLayerPos = _pos;
 
     if (sr <= 0) throw _streamBail;
-    if (ty != 0 && ty != 3 && ty != 4) throw _streamBail;
+    if (ty != 0 && ty != 2 && ty != 3 && ty != 4) throw _streamBail;
 
     final transform = ksPos >= 0
         ? _compileTransformAt(ksPos)
@@ -1018,9 +1059,40 @@ final class _StreamingLottieCompiler {
 
     _Group? group;
     _Compiler? child;
+    LottieImageAsset? imageAsset;
     if (ty == 4) {
       if (shapesPos < 0) throw _streamBail;
       group = _compileGroupAt(shapesPos, 0);
+    } else if (ty == 2) {
+      if (refId == null) throw _streamBail;
+      imageAsset = _compiledImages[refId];
+      if (imageAsset == null) {
+        final asset = _assets[refId];
+        if (asset == null || asset.pathPos < 0) throw _streamBail;
+        Uint8List? encoded = LottieImageAsset.decodeDataUriUtf8(
+          _b,
+          asset.pathPos,
+        );
+        if (encoded == null) {
+          _pos = asset.pathPos;
+          final rawPath = _readString();
+          if (rawPath.isEmpty) throw _streamBail;
+          encoded = LottieImageAsset.lookupBundleImage(
+            bundleImages,
+            asset.dir,
+            rawPath,
+          );
+        }
+        if (encoded == null) throw _streamBail;
+        final decoded = LottieImageAsset.decodeFromBytes(
+          id: refId,
+          bytes: encoded,
+          authoredWidth: asset.w,
+          authoredHeight: asset.h,
+        );
+        if (decoded == null) throw _streamBail;
+        imageAsset = _compiledImages[refId] = decoded;
+      }
     } else if (ty == 0) {
       if (refId == null) throw _streamBail;
       final asset = _assets[refId];
@@ -1073,6 +1145,7 @@ final class _StreamingLottieCompiler {
       op,
       hd,
       child: child,
+      image: imageAsset,
       offset: st,
       stretch: sr,
       timeRemap: timeRemap,

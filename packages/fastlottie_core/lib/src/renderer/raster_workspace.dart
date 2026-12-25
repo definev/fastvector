@@ -1240,8 +1240,59 @@ final class RasterWorkspace {
     _releaseGradientLuts();
   }
 
+  RleSpans? _shiftedImageSpans;
+  RleSpans get _imageShiftedSpans => _shiftedImageSpans ??= RleSpans();
+
+  static const int _maxNativeImagePixels = 32 * 1024 * 1024;
+  final Map<int, NativePixelBuffer> _nativeImages = <int, NativePixelBuffer>{};
+  int _nativeImagePixels = 0;
+
+  NativePixelBuffer? _obtainNativeImage(PixelVectorImage image) {
+    final key = image.imageId;
+    final hit = _nativeImages.remove(key);
+    if (hit != null) {
+      _nativeImages[key] = hit;
+      return hit;
+    }
+    final count = image.width * image.height;
+    if (count <= 0 || count > _maxNativeImagePixels) return null;
+    while (_nativeImages.isNotEmpty &&
+        _nativeImagePixels + count > _maxNativeImagePixels) {
+      final oldestKey = _nativeImages.keys.first;
+      final evicted = _nativeImages.remove(oldestKey)!;
+      _nativeImagePixels -= evicted.typedList.length;
+      evicted.dispose();
+    }
+    final buf = NativePixelBuffer(count);
+    final src = image.premulBgraPixels;
+    if (image.rowStride == image.width) {
+      buf.typedList.setRange(0, count, src);
+    } else {
+      for (var y = 0; y < image.height; y++) {
+        buf.typedList.setRange(
+          y * image.width,
+          (y + 1) * image.width,
+          src,
+          y * image.rowStride,
+        );
+      }
+    }
+    _nativeImages[key] = buf;
+    _nativeImagePixels += count;
+    return buf;
+  }
+
+  void _clearNativeImages() {
+    for (final buf in _nativeImages.values) {
+      buf.dispose();
+    }
+    _nativeImages.clear();
+    _nativeImagePixels = 0;
+  }
+
   void dispose() {
     resetCaches();
+    _clearNativeImages();
     _scratchGradientLut?.dispose();
     _scratchGradientLut = null;
     _backend.dispose();
@@ -1253,7 +1304,8 @@ final class RasterWorkspace {
     _rasterSpans?.dispose();
     _precompClipSpans?.dispose();
     _maskedSpans?.dispose();
-    _rasterSpans = _precompClipSpans = _maskedSpans = null;
+    _shiftedImageSpans?.dispose();
+    _rasterSpans = _precompClipSpans = _maskedSpans = _shiftedImageSpans = null;
     _releaseSpans(_maskSpansPool);
     _releaseSpans(_maskIntersectSpansPool);
     _releaseSpans(_booleanSpans);

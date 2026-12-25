@@ -233,6 +233,70 @@ final class PixelVectorImage implements VectorImage {
   final Uint32List _pixels;
 
   List<PixelVectorImage>? _mipmaps;
+  ({int left, int top, int right, int bottom})? _nonZeroBounds;
+
+  /// Tight pixel bounding box `[left, right) × [top, bottom)` enclosing all
+  /// non-zero pixels (empty when `right <= left` or `bottom <= top`).
+  ({int left, int top, int right, int bottom}) get nonZeroBounds {
+    final cached = _nonZeroBounds;
+    if (cached != null) return cached;
+    if (isOpaque) {
+      return _nonZeroBounds = (left: 0, top: 0, right: width, bottom: height);
+    }
+    final px = _pixels;
+    final w = width;
+    final h = height;
+    final stride = rowStride;
+
+    var top = 0;
+    outerTop:
+    while (top < h) {
+      final row = top * stride;
+      for (var x = 0; x < w; x++) {
+        if (px[row + x] != 0) break outerTop;
+      }
+      top++;
+    }
+    if (top >= h) {
+      return _nonZeroBounds = (left: 0, top: 0, right: 0, bottom: 0);
+    }
+
+    var bottom = h;
+    outerBottom:
+    while (bottom > top + 1) {
+      final row = (bottom - 1) * stride;
+      for (var x = 0; x < w; x++) {
+        if (px[row + x] != 0) break outerBottom;
+      }
+      bottom--;
+    }
+
+    var left = 0;
+    outerLeft:
+    while (left < w) {
+      for (var y = top; y < bottom; y++) {
+        if (px[y * stride + left] != 0) break outerLeft;
+      }
+      left++;
+    }
+
+    var right = w;
+    outerRight:
+    while (right > left + 1) {
+      final col = right - 1;
+      for (var y = top; y < bottom; y++) {
+        if (px[y * stride + col] != 0) break outerRight;
+      }
+      right--;
+    }
+
+    return _nonZeroBounds = (
+      left: left,
+      top: top,
+      right: right,
+      bottom: bottom,
+    );
+  }
 
   @override
   int get byteSize => width * height * 4;

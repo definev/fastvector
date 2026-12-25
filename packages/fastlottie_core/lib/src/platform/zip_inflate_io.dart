@@ -9,7 +9,11 @@ Uint8List? tryInflateZipEntry(ZipFile file) {
   if (data.length != file.compressedSize || file.crc32 != file.header!.crc32) {
     throw FormatException('Invalid dotLottie entry: ${file.filename}');
   }
-  final out = Uint8List(file.uncompressedSize);
+  final declared = file.uncompressedSize;
+  // Avoid trusting an inflated header size for tiny hostile payloads.
+  final direct = declared <= 256 * 1024 || declared <= data.length * 32;
+  final Uint8List? directBuf = direct ? Uint8List(declared) : null;
+  final BytesBuilder? builder = direct ? null : BytesBuilder(copy: false);
   final filter = RawZLibFilter.inflateFilter(raw: true);
   var written = 0;
 
@@ -18,10 +22,14 @@ Uint8List? tryInflateZipEntry(ZipFile file) {
       final chunk = filter.processed(flush: end, end: end);
       if (chunk == null) return;
       final next = written + chunk.length;
-      if (next > out.length) {
+      if (next > declared) {
         throw FormatException('Oversized dotLottie entry: ${file.filename}');
       }
-      out.setRange(written, next, chunk);
+      if (directBuf != null) {
+        directBuf.setRange(written, next, chunk);
+      } else {
+        builder!.add(chunk);
+      }
       written = next;
     }
   }
@@ -34,7 +42,10 @@ Uint8List? tryInflateZipEntry(ZipFile file) {
     drain(end: false);
   }
   drain(end: true);
-  if (written != out.length || getCrc32(out) != file.crc32) {
+  final out = directBuf ?? builder!.takeBytes();
+  if (written != declared ||
+      out.length != declared ||
+      getCrc32(out) != file.crc32) {
     throw FormatException('Invalid dotLottie entry: ${file.filename}');
   }
   return out;

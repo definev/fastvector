@@ -45,6 +45,65 @@ int _clampUnitByte(double value) {
   return (value * 255.0 + 0.5).toInt();
 }
 
+/// Tightens a layer's `[ip, op)` lifetime by trimming leading and trailing
+/// spans where its opacity track is provably zero (constant 0, hold 0, or
+/// linear 0->0 segments). Produces bit-identical rendering while allowing
+/// `_FlatScene`'s O(1) visibility interval index to skip inactive layers.
+(double, double) _tightenOpacityLifetime(double ip, double op, Track opacity) {
+  if (ip >= op) return (ip, op);
+  final cnst = opacity.constant;
+  if (cnst != null) {
+    return cnst[0] <= 0.0 ? (ip, ip) : (ip, op);
+  }
+  final kf = opacity.keyframes;
+  if (kf == null || kf.count == 0) return (ip, op);
+  final values = kf.values;
+  final vOff = kf.valuesOffset;
+  final stride = kf.stride;
+  final count = kf.count;
+
+  double startVal(int k) => values[vOff + k * stride];
+  double endVal(int k) => kf.hasEnd(k)
+      ? values[vOff + kf.endOffset(k)]
+      : (k + 1 < count ? startVal(k + 1) : startVal(k));
+  bool zeroSpan(int k) {
+    final sv = startVal(k);
+    if (sv > 0.0) return false;
+    if (kf.isHold(k)) return true;
+    final ev = endVal(k);
+    if (sv == 0.0 && ev == 0.0) return true;
+    return ev <= 0.0 && (kf.flagsAt(k) & Keyframes.linearFlag) != 0;
+  }
+
+  var tightIp = ip;
+  if (startVal(0) <= 0.0) {
+    var t = kf.timeAt(0);
+    var k = 0;
+    while (k < count - 1 && zeroSpan(k)) {
+      k++;
+      t = kf.timeAt(k);
+    }
+    if (k == count - 1 && startVal(k) <= 0.0) {
+      return (ip, ip);
+    }
+    if (t > tightIp) tightIp = t;
+  }
+
+  var tightOp = op;
+  final last = count - 1;
+  if (startVal(last) <= 0.0) {
+    var t = kf.timeAt(last);
+    var k = last;
+    while (k > 0 && zeroSpan(k - 1)) {
+      k--;
+      t = kf.timeAt(k);
+    }
+    if (t < tightOp) tightOp = t;
+  }
+
+  return tightIp >= tightOp ? (ip, ip) : (tightIp, tightOp);
+}
+
 class _Transform {
   _Transform(
     this.anchor,
@@ -358,10 +417,487 @@ class _FillEffect {
   }
 }
 
+/// Compiled image asset referenced by one or more Lottie `ty: 2` image layers.
+///
+/// On native platforms, PNG/JPEG/BMP/GIF images are decoded synchronously via
+/// `fastvector`'s C11 `stb_image` decoder into an Isolate-transferable
+/// premultiplied BGRA8888 [PixelVectorImage]. When native decoding is
+/// unavailable (Web) or the format requires a platform codec (e.g. WebP),
+/// [encodedBytes] is retained so the Flutter host can decode and attach a
+/// [VectorImage] via [attachRuntimeImage].
+final class LottieImageAsset {
+  LottieImageAsset({
+    required this.id,
+    required this.width,
+    required this.height,
+    required this.contentHash1,
+    required this.contentHash2,
+    required this.format,
+    this.encodedBytes,
+  });
+
+  static const int maxEncodedBytes = 16 * 1024 * 1024;
+  static const int maxDimension = 4096;
+  static const int maxPixels = 16 * 1024 * 1024;
+
+  final String id;
+  final double width;
+  final double height;
+  final int contentHash1;
+  final int contentHash2;
+  final EncodedImageFormat format;
+  final Uint8List? encodedBytes;
+
+  PixelVectorImage? _decodedPixels;
+  bool _nativeDecodeAttempted = false;
+  VectorImage? _runtimeImage;
+
+  /// Already-decoded CPU pixels, or `null` if not yet decoded on CPU.
+  PixelVectorImage? get decodedPixels => _decodedPixels;
+
+  /// Resolved image for GPU-backed `VectorCanvas.drawImageRect` (prefers a
+  /// zero-copy GPU [VectorImage] attached via [attachRuntimeImage]).
+  VectorImage? get vectorImage => _runtimeImage ?? _decodedPixels;
+
+  /// Resolved CPU pixels for software rasterization, lazily decoding
+  /// [encodedBytes] on first access via `NativeVectorImageDecoder` when needed.
+  PixelVectorImage? get pixelImage {
+    final decoded = _decodedPixels;
+    if (decoded != null) return decoded;
+    final runtime = _runtimeImage;
+    if (runtime is PixelVectorImage) return runtime;
+    if (_nativeDecodeAttempted) return null;
+    _nativeDecodeAttempted = true;
+    final bytes = encodedBytes;
+    if (bytes == null ||
+        !isNativeImageDecodeSupported ||
+        format == EncodedImageFormat.webp) {
+      return null;
+    }
+    return _decodedPixels = const NativeVectorImageDecoder().decode(
+      bytes,
+      options: const ImageDecodeOptions(
+        maxDimension: maxDimension,
+        maxPixels: maxPixels,
+      ),
+    );
+  }
+
+  /// Whether this asset has not yet been prepared for GPU vector drawing.
+  bool get needsGpuPrepare =>
+      _runtimeImage == null && _decodedPixels == null && encodedBytes != null;
+
+  /// Whether software rendering requires a platform codec decode (e.g. WebP).
+  bool get needsSoftwarePlatformDecode =>
+      format == EncodedImageFormat.webp &&
+      _decodedPixels == null &&
+      _runtimeImage is! PixelVectorImage &&
+      encodedBytes != null;
+
+  /// Authored logical width (falling back to decoded pixel width).
+  double get effectiveWidth =>
+      width > 0 ? width : (vectorImage?.width.toDouble() ?? 0.0);
+
+  /// Authored logical height (falling back to decoded pixel height).
+  double get effectiveHeight =>
+      height > 0 ? height : (vectorImage?.height.toDouble() ?? 0.0);
+
+  /// Attaches a platform-decoded [VectorImage] (called on the UI isolate).
+  void attachRuntimeImage(VectorImage image) {
+    _runtimeImage = image;
+    if (image is PixelVectorImage && _decodedPixels == null) {
+      _decodedPixels = image;
+    }
+  }
+
+  static final Int8List _b64DecodeTable = _buildB64Table();
+
+  static Int8List _buildB64Table() {
+    final t = Int8List(128)..fillRange(0, 128, -1);
+    for (var i = 0; i < 26; i++) {
+      t[0x41 + i] = i; // A-Z
+      t[0x61 + i] = 26 + i; // a-z
+    }
+    for (var i = 0; i < 10; i++) {
+      t[0x30 + i] = 52 + i; // 0-9
+    }
+    t[0x2B] = 62; // +
+    t[0x2D] = 62; // - (base64url)
+    t[0x2F] = 63; // /
+    t[0x5F] = 63; // _ (base64url)
+    return t;
+  }
+
+  static (int, int) hashBytes(Uint8List bytes) {
+    var h1 = 0x811C9DC5;
+    var h2 = 0x9E3779B9;
+    final len = bytes.length;
+    h1 = _ContentKeyHasher._mul32(h1 ^ len, 0x01000193);
+    h2 = _ContentKeyHasher._mul32((h2 + len) & 0xFFFFFFFF, 0x85EBCA6B);
+    var i = 0;
+    final end4 = len & ~3;
+    while (i < end4) {
+      final word =
+          bytes[i] |
+          (bytes[i + 1] << 8) |
+          (bytes[i + 2] << 16) |
+          (bytes[i + 3] << 24);
+      h1 = _ContentKeyHasher._mul32(h1 ^ word, 0x01000193);
+      h2 = _ContentKeyHasher._mul32((h2 + word) & 0xFFFFFFFF, 0x85EBCA6B);
+      h2 ^= h2 >>> 16;
+      i += 4;
+    }
+    while (i < len) {
+      final b = bytes[i++];
+      h1 = _ContentKeyHasher._mul32(h1 ^ b, 0x01000193);
+      h2 = _ContentKeyHasher._mul32((h2 + b) & 0xFFFFFFFF, 0x85EBCA6B);
+    }
+    return (h1, h2);
+  }
+
+  /// Decodes a JSON-quoted `"data:...;base64,..."` directly from UTF-8 bytes
+  /// without allocating an intermediate UTF-16 `String`.
+  ///
+  /// Returns `null` if the string at [quotePos] is not a valid base64 data URI.
+  static Uint8List? decodeDataUriUtf8(Uint8List b, int quotePos) {
+    final len = b.length;
+    if (quotePos < 0 || quotePos >= len || b[quotePos] != 0x22) return null;
+    var p = quotePos + 1;
+    while (p < len &&
+        (b[p] == 0x20 || b[p] == 0x09 || b[p] == 0x0A || b[p] == 0x0D)) {
+      p++;
+    }
+    // Check case-insensitive "data:" prefix.
+    if (p + 5 > len ||
+        (b[p] | 0x20) != 0x64 ||
+        (b[p + 1] | 0x20) != 0x61 ||
+        (b[p + 2] | 0x20) != 0x74 ||
+        (b[p + 3] | 0x20) != 0x61 ||
+        b[p + 4] != 0x3A) {
+      return null;
+    }
+    p += 5;
+    // Scan header up to ',' (stopping at closing '"').
+    var comma = -1;
+    final metaStart = p;
+    while (p < len) {
+      final c = b[p];
+      if (c == 0x22) return null;
+      if (c == 0x2C) {
+        comma = p;
+        break;
+      }
+      if (c == 0x5C) {
+        p += 2;
+        continue;
+      }
+      p++;
+    }
+    if (comma < 0) return null;
+    // Verify ";base64" or "base64" immediately before comma.
+    if (!_endsWithBase64Utf8(b, metaStart, comma)) return null;
+
+    final payloadStart = comma + 1;
+    // Find closing '"' (JSON strings in base64 may contain '\/' escapes).
+    var end = payloadStart;
+    var hasBackslash = false;
+    while (end < len) {
+      final c = b[end];
+      if (c == 0x22) break;
+      if (c == 0x5C) {
+        hasBackslash = true;
+        end += 2;
+        continue;
+      }
+      end++;
+    }
+    if (end >= len || b[end] != 0x22) return null;
+    final span = end - payloadStart;
+    if (span <= 0 || span > (maxEncodedBytes * 4) ~/ 3 + 128) return null;
+
+    return _decodeBase64Range(
+      b,
+      payloadStart,
+      end,
+      unescapeJsonSlash: hasBackslash,
+    );
+  }
+
+  static bool _endsWithBase64Utf8(Uint8List b, int start, int end) {
+    // Match "base64" (6 bytes) preceded by start or ';'.
+    if (end - start < 6) return false;
+    final i = end - 6;
+    if ((b[i] | 0x20) != 0x62 ||
+        (b[i + 1] | 0x20) != 0x61 ||
+        (b[i + 2] | 0x20) != 0x73 ||
+        (b[i + 3] | 0x20) != 0x65 ||
+        b[i + 4] != 0x36 ||
+        b[i + 5] != 0x34) {
+      return false;
+    }
+    return i == start || b[i - 1] == 0x3B;
+  }
+
+  static Uint8List? _decodeBase64Range(
+    Uint8List src,
+    int start,
+    int end, {
+    required bool unescapeJsonSlash,
+  }) {
+    final table = _b64DecodeTable;
+    final maxOut = ((end - start) * 3) ~/ 4 + 3;
+    final out = Uint8List(maxOut);
+    var outPos = 0;
+    var acc = 0;
+    var bits = 0;
+    var sawPad = false;
+
+    var i = start;
+    while (i < end) {
+      var c = src[i++];
+      if (unescapeJsonSlash && c == 0x5C) {
+        if (i >= end) return null;
+        final next = src[i++];
+        if (next == 0x2F) {
+          c = 0x2F; // \/ -> /
+        } else if (next == 0x6E || next == 0x72 || next == 0x74) {
+          continue; // escaped whitespace \n, \r, \t
+        } else {
+          return null;
+        }
+      }
+      if (c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D) continue;
+      if (c == 0x3D) {
+        sawPad = true;
+        continue;
+      }
+      if (sawPad || c >= 128) return null;
+      final v = table[c];
+      if (v < 0) return null;
+      acc = (acc << 6) | v;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        if (outPos >= maxEncodedBytes) return null;
+        out[outPos++] = (acc >>> bits) & 0xFF;
+      }
+    }
+    if (outPos == 0 || outPos > maxEncodedBytes) return null;
+    return outPos == out.length ? out : Uint8List.sublistView(out, 0, outPos);
+  }
+
+  static Uint8List? decodeDataUri(String uri) {
+    final trimmed = uri.trim();
+    if (trimmed.length < 5) return null;
+    final prefix = trimmed.substring(0, 5).toLowerCase();
+    if (prefix != 'data:') return null;
+    final comma = trimmed.indexOf(',', 5);
+    if (comma < 0) return null;
+    final meta = trimmed.substring(5, comma).toLowerCase();
+    if (!meta.endsWith(';base64') && meta != 'base64') return null;
+    final payloadStart = comma + 1;
+    final payloadLen = trimmed.length - payloadStart;
+    if (payloadLen <= 0 || payloadLen > (maxEncodedBytes * 4) ~/ 3 + 128) {
+      return null;
+    }
+    final table = _b64DecodeTable;
+    final out = Uint8List((payloadLen * 3) ~/ 4 + 3);
+    var outPos = 0;
+    var acc = 0;
+    var bits = 0;
+    var sawPad = false;
+    for (var i = payloadStart; i < trimmed.length; i++) {
+      final c = trimmed.codeUnitAt(i);
+      if (c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D) continue;
+      if (c == 0x3D) {
+        sawPad = true;
+        continue;
+      }
+      if (sawPad || c >= 128) return null;
+      final v = table[c];
+      if (v < 0) return null;
+      acc = (acc << 6) | v;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        if (outPos >= maxEncodedBytes) return null;
+        out[outPos++] = (acc >>> bits) & 0xFF;
+      }
+    }
+    if (outPos == 0 || outPos > maxEncodedBytes) return null;
+    return outPos == out.length ? out : Uint8List.sublistView(out, 0, outPos);
+  }
+
+  static (int, int)? _probeDimensions(
+    Uint8List bytes,
+    EncodedImageFormat format,
+  ) {
+    final len = bytes.length;
+    switch (format) {
+      case EncodedImageFormat.png:
+        if (len < 24 ||
+            bytes[12] != 0x49 ||
+            bytes[13] != 0x48 ||
+            bytes[14] != 0x44 ||
+            bytes[15] != 0x52) {
+          return null;
+        }
+        final w =
+            (bytes[16] << 24) |
+            (bytes[17] << 16) |
+            (bytes[18] << 8) |
+            bytes[19];
+        final h =
+            (bytes[20] << 24) |
+            (bytes[21] << 16) |
+            (bytes[22] << 8) |
+            bytes[23];
+        return (w, h);
+      case EncodedImageFormat.gif:
+        if (len < 10) return null;
+        return (bytes[6] | (bytes[7] << 8), bytes[8] | (bytes[9] << 8));
+      case EncodedImageFormat.bmp:
+        if (len < 26) return null;
+        final bd = ByteData.sublistView(bytes);
+        final w = bd.getInt32(18, Endian.little);
+        final rawH = bd.getInt32(22, Endian.little);
+        return (w, rawH < 0 ? -rawH : rawH);
+      case EncodedImageFormat.jpeg:
+        var i = 2;
+        while (i + 4 <= len) {
+          if (bytes[i] != 0xFF) return null;
+          while (i < len && bytes[i] == 0xFF) {
+            i++;
+          }
+          if (i >= len) return null;
+          final marker = bytes[i++];
+          if (marker == 0xD9 || marker == 0xDA) return null;
+          if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+          if (i + 2 > len) return null;
+          final segLen = (bytes[i] << 8) | bytes[i + 1];
+          if (segLen < 2 || i + segLen > len) return null;
+          final isSof =
+              marker >= 0xC0 &&
+              marker <= 0xCF &&
+              marker != 0xC4 &&
+              marker != 0xC8 &&
+              marker != 0xCC;
+          if (isSof) {
+            if (segLen < 7) return null;
+            final h = (bytes[i + 3] << 8) | bytes[i + 4];
+            final w = (bytes[i + 5] << 8) | bytes[i + 6];
+            return (w, h);
+          }
+          i += segLen;
+        }
+        return null;
+      case EncodedImageFormat.webp:
+        if (len < 30) return null;
+        final c0 = bytes[12], c1 = bytes[13], c2 = bytes[14], c3 = bytes[15];
+        if (c0 == 0x56 && c1 == 0x50 && c2 == 0x38 && c3 == 0x20) {
+          // VP8 lossy
+          final w = (bytes[26] | (bytes[27] << 8)) & 0x3FFF;
+          final h = (bytes[28] | (bytes[29] << 8)) & 0x3FFF;
+          return (w, h);
+        }
+        if (c0 == 0x56 && c1 == 0x50 && c2 == 0x38 && c3 == 0x4C) {
+          // VP8L lossless
+          final bits =
+              bytes[21] |
+              (bytes[22] << 8) |
+              (bytes[23] << 16) |
+              (bytes[24] << 24);
+          return ((bits & 0x3FFF) + 1, ((bits >>> 14) & 0x3FFF) + 1);
+        }
+        if (c0 == 0x56 && c1 == 0x50 && c2 == 0x38 && c3 == 0x58) {
+          // VP8X extended
+          final w = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+          final h = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+          return (w, h);
+        }
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  static Uint8List? lookupBundleImage(
+    Map<String, Uint8List> bundleImages,
+    String dir,
+    String path,
+  ) {
+    if (bundleImages.isEmpty) return null;
+    String normalize(String raw) {
+      var s = raw.replaceAll('\\', '/').trim();
+      while (s.startsWith('./')) {
+        s = s.substring(2);
+      }
+      while (s.startsWith('/')) {
+        s = s.substring(1);
+      }
+      while (s.contains('//')) {
+        s = s.replaceAll('//', '/');
+      }
+      return s.toLowerCase();
+    }
+
+    final combined = dir.isEmpty ? path : '$dir/$path';
+    final candidates = <String>[
+      normalize(combined),
+      normalize(path),
+      if (!combined.contains('/')) 'images/${normalize(path)}',
+      if (!combined.contains('/')) 'i/${normalize(path)}',
+    ];
+    for (final key in candidates) {
+      final hit = bundleImages[key];
+      if (hit != null) return hit;
+    }
+    return null;
+  }
+
+  static LottieImageAsset? decodeFromBytes({
+    required String id,
+    required Uint8List bytes,
+    required double authoredWidth,
+    required double authoredHeight,
+  }) {
+    if (bytes.isEmpty || bytes.length > maxEncodedBytes) return null;
+    final format = VectorImageDecoder.sniff(bytes);
+    if (format == EncodedImageFormat.unknown ||
+        format == EncodedImageFormat.svg) {
+      return null;
+    }
+    final dims = _probeDimensions(bytes, format);
+    if (dims == null) return null;
+    final (pw, ph) = dims;
+    if (pw <= 0 ||
+        ph <= 0 ||
+        pw > maxDimension ||
+        ph > maxDimension ||
+        pw * ph > maxPixels) {
+      return null;
+    }
+    final (h1, h2) = hashBytes(bytes);
+    final w = authoredWidth > 0 ? authoredWidth : pw.toDouble();
+    final h = authoredHeight > 0 ? authoredHeight : ph.toDouble();
+    return LottieImageAsset(
+      id: id,
+      width: w,
+      height: h,
+      contentHash1: h1,
+      contentHash2: h2,
+      format: format,
+      encodedBytes: bytes,
+    );
+  }
+}
+
 class _LayerCanvasState {
   _LayerCanvasState(this.blendMode);
   final int blendMode;
   late final VectorPaint contentPaint = VectorPaint();
+  late final VectorPaint imagePaint = VectorPaint()
+    ..filterQuality = FilterQuality2D.medium;
   late final VectorPaint? blendPaint = switch (_resolveBlendMode(blendMode)) {
     final mode? => VectorPaint()..blendMode = mode,
     null => null,
@@ -379,6 +915,7 @@ class _Layer {
     this.op,
     this.hidden, {
     this.child,
+    this.image,
     this.offset = 0,
     this.stretch = 1,
     this.timeRemap,
@@ -391,9 +928,10 @@ class _Layer {
   });
   final _Transform transform;
   _Group? group;
-  final double ip, op;
+  double ip, op;
   final bool hidden;
   _Compiler? child;
+  LottieImageAsset? image;
   final double offset, stretch;
   final Track? timeRemap;
   final int matteType;
@@ -406,6 +944,7 @@ class _Layer {
   bool isMatteSource = false;
   int childCount = 0;
   bool get hasChildren => childCount != 0;
+  bool get hasContent => group != null || child != null || image != null;
   int index = 0;
   _LayerCanvasState? _canvas;
   _LayerCanvasState _ensureCanvas() => _canvas ??= _LayerCanvasState(blendMode);
@@ -417,6 +956,7 @@ class _Layer {
   void stripHiddenContent() {
     group = null;
     child = null;
+    image = null;
     masks = null;
     innerShadow = null;
     fillEffect = null;
@@ -482,7 +1022,7 @@ class _Layer {
     bool startClosed = true,
     bool endClosed = false,
   }) {
-    if (hidden || (group == null && child == null)) return true;
+    if (hidden || !hasContent) return true;
     if (rangeStart >= rangeEnd) return true;
     final alwaysHidden =
         rangeStart >= op || (endClosed ? rangeEnd < ip : rangeEnd <= ip);
@@ -610,6 +1150,25 @@ class _Layer {
         if (out4[3] > b) b = out4[3];
       }
     }
+    final img = image;
+    if (img != null) {
+      final iw = img.effectiveWidth;
+      final ih = img.effectiveHeight;
+      if (iw > 0 && ih > 0) {
+        if (!has) {
+          has = true;
+          l = 0.0;
+          t = 0.0;
+          r = iw;
+          b = ih;
+        } else {
+          if (0.0 < l) l = 0.0;
+          if (0.0 < t) t = 0.0;
+          if (iw > r) r = iw;
+          if (ih > b) b = ih;
+        }
+      }
+    }
     if (!has) {
       _wbHas = false;
       return false;
@@ -706,6 +1265,14 @@ class _Layer {
 
   Rect2D? _localContentBounds(double frame) {
     var bounds = group?.drawBounds(frame);
+    final img = image;
+    if (img != null) {
+      final iw = img.effectiveWidth;
+      final ih = img.effectiveHeight;
+      if (iw > 0 && ih > 0) {
+        bounds = _unionRect(bounds, Rect2D.fromLTWH(0, 0, iw, ih));
+      }
+    }
     if (child != null) {
       bounds = _unionRect(bounds, child!.worldBounds(childFrame(frame)));
     }
@@ -713,7 +1280,32 @@ class _Layer {
   }
 
   bool visible(double frame) =>
-      !hidden && (group != null || child != null) && frame >= ip && frame < op;
+      !hidden && hasContent && frame >= ip && frame < op;
+
+  void _drawImage(VectorCanvas canvas, int alpha) {
+    final img = image;
+    if (img == null || alpha == 0) return;
+    final resolved = canvas.capabilities.supportsNativeBezier
+        ? img.vectorImage
+        : img.pixelImage;
+    if (resolved == null) return;
+    final iw = img.effectiveWidth;
+    final ih = img.effectiveHeight;
+    if (iw <= 0 || ih <= 0) return;
+    final paint = _ensureCanvas().imagePaint
+      ..color = Color32.fromARGB(alpha, 0, 0, 0);
+    canvas.drawImageRect(
+      resolved,
+      Rect2D.fromLTWH(
+        0,
+        0,
+        resolved.width.toDouble(),
+        resolved.height.toDouble(),
+      ),
+      Rect2D.fromLTWH(0, 0, iw, ih),
+      paint,
+    );
+  }
 
   int layerAlpha(double frame, int parentAlpha) =>
       (parentAlpha *
@@ -787,6 +1379,7 @@ class _Layer {
     }
     if (!hasAnySpatialTransform && !hasActiveMasks && uiBlendMode == null) {
       group?.draw(canvas, frame, alpha);
+      _drawImage(canvas, alpha);
       child?.draw(canvas, cf, alpha);
       return;
     }
@@ -826,6 +1419,7 @@ class _Layer {
       );
     }
     group?.draw(canvas, frame, alpha);
+    _drawImage(canvas, alpha);
     child?.draw(canvas, cf, alpha);
     if (maskAlpha != 255) canvas.restore();
     canvas.restore();
@@ -853,6 +1447,7 @@ class _Layer {
     final bounds = (_localContentBounds(frame) ?? Rect2D.largest).inflate(1);
     canvas.saveLayer(bounds, VectorPaint());
     group?.draw(canvas, frame, alpha);
+    _drawImage(canvas, alpha);
     child?.draw(canvas, cf, alpha);
     canvas.saveLayer(bounds, VectorPaint()..blendMode = BlendMode2D.dstIn);
     final opaqueWhite = VectorPaint()..color = const Color32(0xFFFFFFFF);
@@ -927,6 +1522,7 @@ class _Layer {
     }
     if (hasActiveMasks) _applyCanvasMasks(canvas, frame);
     group?.draw(canvas, frame, alpha);
+    _drawImage(canvas, alpha);
     child?.draw(canvas, childFrame, alpha);
     canvas.restore();
   }

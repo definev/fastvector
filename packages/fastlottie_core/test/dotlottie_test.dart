@@ -389,7 +389,7 @@ void main() {
     },
   );
 
-  test('unused images are skipped, selected image layers keep diagnostics', () {
+  test('unused images are skipped, selected image layers without refId keep diagnostics', () {
     final bytes = bundleBytes({
       'manifest.json': {
         'version': '2',
@@ -416,7 +416,7 @@ void main() {
           isA<UnsupportedLottieException>().having(
             (e) => e.jsonPath,
             'path',
-            r'$.layers[0].ty',
+            r'$.layers[0].refId',
           ),
         ),
       );

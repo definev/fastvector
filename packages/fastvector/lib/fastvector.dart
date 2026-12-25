@@ -21,6 +21,7 @@ export 'src/platform/simd_stub.dart'
         isSimdSupported;
 export 'src/software/compositing.dart';
 export 'src/software/gradient_lut.dart' show buildGradientLut;
+export 'src/software/image_sampler.dart';
 export 'src/software/pixel_buffer_surface.dart';
 export 'src/software/raster_profiler.dart';
 export 'src/software/scanline_rasterizer.dart';

@@ -203,15 +203,21 @@ final class LottieScene {
     FastLottieOptions options,
     bool collectWarnings,
     _ThemeCache? themes,
-    _ColorTheme? theme,
-  ) {
+    _ColorTheme? theme, {
+    Map<String, Uint8List> bundleImages = const <String, Uint8List>{},
+  }) {
     final warnings =
         collectWarnings && options.compliance == FastLottieCompliance.lenient
         ? <String, String>{}
         : null;
     final index = options.needsIndex ? _PropertyIndex() : null;
     final compiler = _Compiler(options, _colorOverrides(theme, options.style))
-      ..compile(document, warnings: warnings, index: index);
+      ..compile(
+        document,
+        bundleImages: bundleImages,
+        warnings: warnings,
+        index: index,
+      );
     if (index != null) {
       index.template = compiler;
       index._ranges.clear();
@@ -243,14 +249,19 @@ final class LottieScene {
     FastLottieOptions options,
     bool collectWarnings,
     _ThemeCache? themes,
-    _ColorTheme? theme,
-  ) {
+    _ColorTheme? theme, {
+    Map<String, Uint8List> bundleImages = const <String, Uint8List>{},
+  }) {
     // Share the expression scan across the streaming and DOM compilers.
     // Both need the same answer before discarding unused layer names.
     final mayExpr = scanBytesForStringExpression(utf8Json);
     final streamed = options.needsIndex || mayExpr
         ? null
-        : _tryCompileLottieBytesStreaming(utf8Json, options);
+        : _tryCompileLottieBytesStreaming(
+            utf8Json,
+            options,
+            bundleImages: bundleImages,
+          );
     if (streamed != null) {
       if (themes == null && theme == null) return streamed;
       return LottieScene._(streamed._compiler, const [], themes, theme);
@@ -265,6 +276,7 @@ final class LottieScene {
       collectWarnings,
       themes,
       theme,
+      bundleImages: bundleImages,
     );
   }
 
@@ -290,8 +302,9 @@ final class LottieScene {
   }) {
     final Uint8List json;
     _ThemeCache? themes;
+    Map<String, Uint8List> bundleImages = const <String, Uint8List>{};
     if (bytes.length >= 2 && bytes[0] == 0x50 && bytes[1] == 0x4b) {
-      final (source, library) = readDotLottieAnimation(
+      final (source, library, images) = readDotLottieAnimationWithImages(
         bytes,
         options.animationId,
         16 * 1024 * 1024,
@@ -299,11 +312,19 @@ final class LottieScene {
       );
       json = source;
       themes = _ThemeCache(library);
+      bundleImages = images;
     } else {
       json = decodeLottieBytes(bytes);
     }
     final theme = themes?.select(options);
-    final result = _compileBytes(json, options, true, themes, theme);
+    final result = _compileBytes(
+      json,
+      options,
+      true,
+      themes,
+      theme,
+      bundleImages: bundleImages,
+    );
     if (!_isWeb || !retainWorkerSource) return result;
     return LottieScene._(
       result._compiler,
@@ -355,6 +376,12 @@ final class LottieScene {
   /// Whether a browser worker must understand slots or vector modifiers.
   bool get needsVectorWorker => _base.needsVectorWorker || options.needsIndex;
   bool get isStatic => _base.isStatic;
+
+  /// Whether this composition contains any compiled image layers (`ty: 2`).
+  bool get hasImages => _base.imageAssets.isNotEmpty;
+
+  /// Compiled image assets referenced by `ty: 2` layers in this composition.
+  List<LottieImageAsset> get imageAssets => _base.imageAssets;
   bool get hasCanonicalSourceFrames => _base.hasCanonicalSourceFrames;
   int canonicalSourceFrame(int index, int sourceTotalFrames) =>
       _base.canonicalSourceFrame(index, sourceTotalFrames);
