@@ -189,8 +189,9 @@ void main() {
     ('1f4bb', [0, 14, 20, 45, 92, 94, 120, 145]),
   ]) {
     test('Canvas and software render original sticker $code', () async {
-      final bytes = File('$tgsCorpusPath/NotoEmoji/emoji_u$code.tgs')
-          .readAsBytesSync();
+      final bytes = File(
+        '$tgsCorpusPath/NotoEmoji/emoji_u$code.tgs',
+      ).readAsBytesSync();
       final comp = await FastLottieComposition.fromBytesAsync(bytes);
       final player = FastLottiePlayer(
         comp,

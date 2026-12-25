@@ -262,11 +262,13 @@ void main() {
       expect(px[2 * 32 + 6], 0); // transparent quadrant of tile
     });
 
-    test('supports Figma Image Fill fast-path (<pattern> + <use href="#img">)', () {
-      final uri = _makeQuadrantPngDataUri();
-      // Exact structure Figma exports for an image fill on a rounded rectangle.
-      final svg =
-          '''
+    test(
+      'supports Figma Image Fill fast-path (<pattern> + <use href="#img">)',
+      () {
+        final uri = _makeQuadrantPngDataUri();
+        // Exact structure Figma exports for an image fill on a rounded rectangle.
+        final svg =
+            '''
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      viewBox="0 0 40 40" width="40" height="40">
   <defs>
@@ -278,18 +280,19 @@ void main() {
   <rect x="4" y="4" width="32" height="32" rx="6" fill="url(#pattern0)"/>
 </svg>''';
 
-      final scene = FastSvgDocument.parse(svg);
-      expect(scene.diagnostics, isEmpty);
-      expect(scene.patterns.length, 1);
-      expect(scene.patterns.first.directImage, isNotNull); // Figma fast-path!
+        final scene = FastSvgDocument.parse(svg);
+        expect(scene.diagnostics, isEmpty);
+        expect(scene.patterns.length, 1);
+        expect(scene.patterns.first.directImage, isNotNull); // Figma fast-path!
 
-      final px = _renderCpu(scene, 40, 40);
-      expect(px[0], 0); // outside rect
-      expect(px[10 * 40 + 10], 0xFFFF0000); // TL red
-      expect(px[10 * 40 + 30], 0xFF00FF00); // TR green
-      expect(px[30 * 40 + 10], 0xFF0000FF); // BL blue
-      expect(px[30 * 40 + 30], 0xFFFFFF00); // BR yellow
-    });
+        final px = _renderCpu(scene, 40, 40);
+        expect(px[0], 0); // outside rect
+        expect(px[10 * 40 + 10], 0xFFFF0000); // TL red
+        expect(px[10 * 40 + 30], 0xFF00FF00); // TR green
+        expect(px[30 * 40 + 10], 0xFF0000FF); // BL blue
+        expect(px[30 * 40 + 30], 0xFFFFFF00); // BR yellow
+      },
+    );
 
     test('supports pattern href inheritance and detects cycles', () {
       const svg = '''

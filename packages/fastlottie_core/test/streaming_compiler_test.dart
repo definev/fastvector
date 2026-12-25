@@ -419,21 +419,18 @@ void main() {
     }
   });
 
-  test(
-    'truncated metadata and malformed nested values report format errors',
-    () {
-      for (final source in [
-        '{"ddd":',
-        '{"chars": ',
-        '{"props":',
-        '{"layers":[{"ks": [1,2}}]}',
-        '{"w":64,"h":64,"fr":30,"ip":0,"op":2,"layers":[],"meta":{"x":[true false]}}',
-      ]) {
-        expect(
-          () => LottieScene.compileBytes(utf8.encode(source), options),
-          throwsFormatException,
-        );
-      }
-    },
-  );
+  test('truncated metadata and malformed nested values report format errors', () {
+    for (final source in [
+      '{"ddd":',
+      '{"chars": ',
+      '{"props":',
+      '{"layers":[{"ks": [1,2}}]}',
+      '{"w":64,"h":64,"fr":30,"ip":0,"op":2,"layers":[],"meta":{"x":[true false]}}',
+    ]) {
+      expect(
+        () => LottieScene.compileBytes(utf8.encode(source), options),
+        throwsFormatException,
+      );
+    }
+  });
 }

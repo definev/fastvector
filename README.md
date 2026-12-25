@@ -73,7 +73,7 @@ For full API guides, code examples, and visual demonstrations, open the individu
 
 ## Development
 
-Requires **Dart `^3.14.0`** and **Flutter `>=3.50.0`**. This Dart Pub Workspace is managed with **Melos 8** (configured in [`pubspec.yaml`](pubspec.yaml)):
+Requires **Dart `^3.11.0`** (pure-Dart packages) and **Flutter `>=3.47.0`** (Flutter packages). This Dart Pub Workspace is managed with **Melos 8** (configured in [`pubspec.yaml`](pubspec.yaml)):
 
 ```sh
 flutter pub get

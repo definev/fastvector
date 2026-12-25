@@ -504,43 +504,49 @@ void main() {
     },
   );
 
-  test('round corners modify earlier nested paints and respect animated radius on seeks', () {
-    final d = doc([
-      {
-        'ty': 'gr',
-        'it': [rect(), fill()],
-      },
-      {
-        'ty': 'rd',
-        'r': {
-          'a': 1,
-          'k': [
-            {
-              't': 0,
-              's': [0],
-              'h': 1,
-            },
-            {
-              't': 10,
-              's': [100],
-            },
-          ],
+  test(
+    'round corners modify earlier nested paints and respect animated radius on seeks',
+    () {
+      final d = doc([
+        {
+          'ty': 'gr',
+          'it': [rect(), fill()],
         },
-      },
-    ]);
-    final s = load(bytes(d));
-    expect(s.isStatic, isFalse);
-    expect(s.canonicalSourceFrame(10, 30), 10);
-    expect(s.contentKey, isNot(load(bytes(doc([rect(), fill()]))).contentKey));
-    for (final native in [true, false]) {
-      final r = session(s, native: native);
-      for (final t in [0, 10, 14, 4]) {
-        final pixels = r.renderFrame(t.toDouble());
-        expect(pixels[5 * 32 + 5], t < 10 ? 0xffff0000 : 0);
-        expect(pixels[528], 0xffff0000);
+        {
+          'ty': 'rd',
+          'r': {
+            'a': 1,
+            'k': [
+              {
+                't': 0,
+                's': [0],
+                'h': 1,
+              },
+              {
+                't': 10,
+                's': [100],
+              },
+            ],
+          },
+        },
+      ]);
+      final s = load(bytes(d));
+      expect(s.isStatic, isFalse);
+      expect(s.canonicalSourceFrame(10, 30), 10);
+      expect(
+        s.contentKey,
+        isNot(load(bytes(doc([rect(), fill()]))).contentKey),
+      );
+      for (final native in [true, false]) {
+        final r = session(s, native: native);
+        for (final t in [0, 10, 14, 4]) {
+          final pixels = r.renderFrame(t.toDouble());
+          expect(pixels[5 * 32 + 5], t < 10 ? 0xffff0000 : 0);
+          expect(pixels[528], 0xffff0000);
+        }
       }
-    }
-  });
+    },
+  );
 
   test('rounded Bezier, rectangle and polygon produce equivalent shapes', () {
     final corners = [
@@ -729,74 +735,80 @@ void main() {
     );
   });
 
-  test('solid layer hex color supports #rgb and #rrggbb and rejects malformed sc cleanly', () {
-    Map<String, dynamic> solidDoc(String sc) => {
-      'fr': 30,
-      'ip': 0,
-      'op': 30,
-      'w': 32,
-      'h': 32,
-      'layers': [
-        {'ty': 1, 'sw': 32, 'sh': 32, 'sc': sc, 'ks': <String, dynamic>{}},
-      ],
-    };
+  test(
+    'solid layer hex color supports #rgb and #rrggbb and rejects malformed sc cleanly',
+    () {
+      Map<String, dynamic> solidDoc(String sc) => {
+        'fr': 30,
+        'ip': 0,
+        'op': 30,
+        'w': 32,
+        'h': 32,
+        'layers': [
+          {'ty': 1, 'sw': 32, 'sh': 32, 'sc': sc, 'ks': <String, dynamic>{}},
+        ],
+      };
 
-    final whiteScene = load(bytes(solidDoc('#fff')));
-    expect(pixel(whiteScene), 0xffffffff);
+      final whiteScene = load(bytes(solidDoc('#fff')));
+      expect(pixel(whiteScene), 0xffffffff);
 
-    final pinkScene = load(bytes(solidDoc('#ff00aa')));
-    expect(pixel(pinkScene), 0xffff00aa);
+      final pinkScene = load(bytes(solidDoc('#ff00aa')));
+      expect(pixel(pinkScene), 0xffff00aa);
 
-    for (final bad in ['#', '#12', '#12345678', '#zzzzzz', '#+12345']) {
-      expect(
-        () => load(bytes(solidDoc(bad))),
-        throwsA(
-          isA<UnsupportedLottieException>().having(
-            (e) => e.message,
-            'message',
-            contains('Invalid solid color'),
+      for (final bad in ['#', '#12', '#12345678', '#zzzzzz', '#+12345']) {
+        expect(
+          () => load(bytes(solidDoc(bad))),
+          throwsA(
+            isA<UnsupportedLottieException>().having(
+              (e) => e.message,
+              'message',
+              contains('Invalid solid color'),
+            ),
           ),
-        ),
-      );
-    }
-  });
+        );
+      }
+    },
+  );
 
-  test('RasterWorkerPool routes surfaceJob errors to onSurfaceError instead of onStripError', () async {
-    final scene = load(bytes(doc([rect(), fill()])));
-    final listener = _RecordingWorkerListener();
-    Object? surfaceError;
-    final pool = RasterWorkerPool<String>(
-      listener: listener,
-      maximumCompressedMemoryBytes: 1024 * 1024,
-      maximumDiskBytes: 0,
-      workerCount: 1,
-      onSurfaceError: (ctx, error, {required interrupted}) {
-        surfaceError = error;
-      },
-    );
-    addTearDown(pool.dispose);
-    pool.debugFailContentKey = 'fail-surface';
-    pool.dispatchSurfaceFrame(
-      context: 'entry-1',
-      shard: 0,
-      dispatchedGen: 1,
-      scene: scene,
-      sourceBytes: null,
-      contentKey: 'fail-surface',
-      entryKey: 'entry-1',
-      frameIndex: 0,
-      startFrame: 0,
-      frameStep: 1,
-      width: 32,
-      height: 32,
-      totalFrames: 1,
-      poster: true,
-      surfaceHandle: 1,
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(surfaceError, isA<StateError>());
-    expect(listener.stripErrors, 0);
-  });
+  test(
+    'RasterWorkerPool routes surfaceJob errors to onSurfaceError instead of onStripError',
+    () async {
+      final scene = load(bytes(doc([rect(), fill()])));
+      final listener = _RecordingWorkerListener();
+      Object? surfaceError;
+      final pool = RasterWorkerPool<String>(
+        listener: listener,
+        maximumCompressedMemoryBytes: 1024 * 1024,
+        maximumDiskBytes: 0,
+        workerCount: 1,
+        onSurfaceError: (ctx, error, {required interrupted}) {
+          surfaceError = error;
+        },
+      );
+      addTearDown(pool.dispose);
+      pool.debugFailContentKey = 'fail-surface';
+      pool.dispatchSurfaceFrame(
+        context: 'entry-1',
+        shard: 0,
+        dispatchedGen: 1,
+        scene: scene,
+        sourceBytes: null,
+        contentKey: 'fail-surface',
+        entryKey: 'entry-1',
+        frameIndex: 0,
+        startFrame: 0,
+        frameStep: 1,
+        width: 32,
+        height: 32,
+        totalFrames: 1,
+        poster: true,
+        surfaceHandle: 1,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(surfaceError, isA<StateError>());
+      expect(listener.stripErrors, 0);
+    },
+  );
 }
 
 final class _RecordingWorkerListener implements RasterWorkerListener<String> {

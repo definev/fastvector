@@ -23,128 +23,134 @@ int _fnv32(Uint32List data) {
 
 void main() {
   group('PR #6 Web/Wasm correctness & parity', () {
-    test('In-place MergePaths edge sorting is deterministic across 40+ overlapping rects', () {
-      // Builds a stroked MergePaths (Union) with 24 overlapping rects (96 edges),
-      // exercising introsort recursion + insertion sort + tie-breaking on equal ax.
-      final shapes = <Map<String, dynamic>>[];
-      for (var i = 0; i < 24; i++) {
-        final col = i % 4;
-        final row = i ~/ 4;
-        shapes.add({
-          'ty': 'rc',
-          'p': {
-            'a': 0,
-            'k': [40.0 + col * 18.0, 30.0 + row * 16.0],
-          },
-          's': {
-            'a': 0,
-            'k': [30.0, 26.0],
-          },
-          'r': {'a': 0, 'k': 0},
-        });
-      }
-      shapes.add({'ty': 'mm', 'mm': 2}); // Union
-      shapes.add({
-        'ty': 'st',
-        'c': {
-          'a': 0,
-          'k': [0.1, 0.7, 0.9, 1.0],
-        },
-        'o': {'a': 0, 'k': 100},
-        'w': {'a': 0, 'k': 3},
-      });
-      final doc = <String, dynamic>{
-        'v': '5.7.0',
-        'fr': 30,
-        'ip': 0,
-        'op': 10,
-        'w': 160,
-        'h': 160,
-        'layers': <Map<String, dynamic>>[
-          <String, dynamic>{
-            'ty': 4,
-            'ind': 1,
-            'ip': 0,
-            'op': 10,
-            'st': 0,
-            'ks': <String, dynamic>{},
-            'shapes': <Map<String, dynamic>>[
-              <String, dynamic>{'ty': 'gr', 'it': shapes},
-            ],
-          },
-        ],
-      };
-      final scene = RasterScene.compile(doc, const FastLottieOptions());
-      final ws = RasterWorkspace(initialHeight: 160, preferNative: false);
-      final bufA = NativePixelBuffer(160 * 160);
-      final bufB = NativePixelBuffer(160 * 160);
-      renderSceneSoftware(scene, 0, bufA, 160, 160, ws);
-      renderSceneSoftware(scene, 0, bufB, 160, 160, ws);
-      expect(bufA.typedList.any((px) => px != 0), isTrue);
-      expect(bufA.typedList, orderedEquals(bufB.typedList));
-      bufA.dispose();
-      bufB.dispose();
-      ws.dispose();
-    });
-
-    test('Lz4Codec roundtrip, boundary lengths, abort cutoff, and shrinkWasmScratch', () {
-      final scratch = Lz4Scratch();
-      final lengths = <int>[
-        0,
-        1,
-        4,
-        5,
-        11,
-        12,
-        13,
-        15,
-        16,
-        17,
-        31,
-        32,
-        33,
-        64,
-        128,
-        4096,
-        65536,
-      ];
-      for (final len in lengths) {
-        final input = Uint8List(len);
-        for (var i = 0; i < len; i++) {
-          // Mix repeating 4-byte pixels, 1-byte runs, and varying bytes.
-          if (i < len ~/ 3) {
-            input[i] = (i & 3) == 3 ? 0xFF : (i & 3) * 40;
-          } else if (i < (len * 2) ~/ 3) {
-            input[i] = 0x5A;
-          } else {
-            input[i] = (i * 31 + 17) & 0xFF;
-          }
+    test(
+      'In-place MergePaths edge sorting is deterministic across 40+ overlapping rects',
+      () {
+        // Builds a stroked MergePaths (Union) with 24 overlapping rects (96 edges),
+        // exercising introsort recursion + insertion sort + tie-breaking on equal ax.
+        final shapes = <Map<String, dynamic>>[];
+        for (var i = 0; i < 24; i++) {
+          final col = i % 4;
+          final row = i ~/ 4;
+          shapes.add({
+            'ty': 'rc',
+            'p': {
+              'a': 0,
+              'k': [40.0 + col * 18.0, 30.0 + row * 16.0],
+            },
+            's': {
+              'a': 0,
+              'k': [30.0, 26.0],
+            },
+            'r': {'a': 0, 'k': 0},
+          });
         }
-        final comp = Lz4Codec.compress(input, scratch: scratch);
-        final dec = Lz4Codec.decompress(comp, len);
-        expect(dec, orderedEquals(input), reason: 'len=$len');
-      }
+        shapes.add({'ty': 'mm', 'mm': 2}); // Union
+        shapes.add({
+          'ty': 'st',
+          'c': {
+            'a': 0,
+            'k': [0.1, 0.7, 0.9, 1.0],
+          },
+          'o': {'a': 0, 'k': 100},
+          'w': {'a': 0, 'k': 3},
+        });
+        final doc = <String, dynamic>{
+          'v': '5.7.0',
+          'fr': 30,
+          'ip': 0,
+          'op': 10,
+          'w': 160,
+          'h': 160,
+          'layers': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'ty': 4,
+              'ind': 1,
+              'ip': 0,
+              'op': 10,
+              'st': 0,
+              'ks': <String, dynamic>{},
+              'shapes': <Map<String, dynamic>>[
+                <String, dynamic>{'ty': 'gr', 'it': shapes},
+              ],
+            },
+          ],
+        };
+        final scene = RasterScene.compile(doc, const FastLottieOptions());
+        final ws = RasterWorkspace(initialHeight: 160, preferNative: false);
+        final bufA = NativePixelBuffer(160 * 160);
+        final bufB = NativePixelBuffer(160 * 160);
+        renderSceneSoftware(scene, 0, bufA, 160, 160, ws);
+        renderSceneSoftware(scene, 0, bufB, 160, 160, ws);
+        expect(bufA.typedList.any((px) => px != 0), isTrue);
+        expect(bufA.typedList, orderedEquals(bufB.typedList));
+        bufA.dispose();
+        bufB.dispose();
+        ws.dispose();
+      },
+    );
 
-      // Abort cutoff returns -1 when incompressible exceeds limit.
-      final noisy = Uint8List(512);
-      var x = 0x12345678;
-      for (var i = 0; i < noisy.length; i++) {
-        x = (x * 1664525 + 1013904223) & 0xFFFFFFFF;
-        noisy[i] = (x >>> 16) & 0xFF;
-      }
-      final out = Uint8List(Lz4Codec.maxCompressedLength(noisy.length));
-      final aborted = Lz4Codec.compressInto(
-        noisy,
-        noisy.length,
-        out,
-        scratch.hashTable,
-        abortAtLength: 64,
-      );
-      expect(aborted, -1);
+    test(
+      'Lz4Codec roundtrip, boundary lengths, abort cutoff, and shrinkWasmScratch',
+      () {
+        final scratch = Lz4Scratch();
+        final lengths = <int>[
+          0,
+          1,
+          4,
+          5,
+          11,
+          12,
+          13,
+          15,
+          16,
+          17,
+          31,
+          32,
+          33,
+          64,
+          128,
+          4096,
+          65536,
+        ];
+        for (final len in lengths) {
+          final input = Uint8List(len);
+          for (var i = 0; i < len; i++) {
+            // Mix repeating 4-byte pixels, 1-byte runs, and varying bytes.
+            if (i < len ~/ 3) {
+              input[i] = (i & 3) == 3 ? 0xFF : (i & 3) * 40;
+            } else if (i < (len * 2) ~/ 3) {
+              input[i] = 0x5A;
+            } else {
+              input[i] = (i * 31 + 17) & 0xFF;
+            }
+          }
+          final comp = Lz4Codec.compress(input, scratch: scratch);
+          final dec = Lz4Codec.decompress(comp, len);
+          expect(dec, orderedEquals(input), reason: 'len=$len');
+        }
 
-      scratch.shrinkScratch();
-      Lz4Codec.shrinkWasmScratch();
-    });
+        // Abort cutoff returns -1 when incompressible exceeds limit.
+        final noisy = Uint8List(512);
+        var x = 0x12345678;
+        for (var i = 0; i < noisy.length; i++) {
+          x = (x * 1664525 + 1013904223) & 0xFFFFFFFF;
+          noisy[i] = (x >>> 16) & 0xFF;
+        }
+        final out = Uint8List(Lz4Codec.maxCompressedLength(noisy.length));
+        final aborted = Lz4Codec.compressInto(
+          noisy,
+          noisy.length,
+          out,
+          scratch.hashTable,
+          abortAtLength: 64,
+        );
+        expect(aborted, -1);
+
+        scratch.shrinkScratch();
+        Lz4Codec.shrinkWasmScratch();
+      },
+    );
 
     test(
       'Fork warm, Track unroll4, and BitstreamStore keep exact pixel parity',

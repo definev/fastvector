@@ -89,48 +89,51 @@ void main() {
     },
   );
 
-  test('layer and group transforms, opacity, and stroke width match authored tracks', () {
-    final stroke = {
-      'ty': 'st',
-      'c': prop([1, 0, 0]),
-      'w': prop(2),
-      'o': prop(80),
-    };
-    final raw = bytes(named(paint: stroke));
-    final style = FastLottieStyle(
-      values: [
-        ink.strokeWidth(4),
-        ink.multiplyOpacity(.5),
-        badge.positionXY(4, 2),
-        badge.translateXY(1, 1),
-        badge.rotation(20),
-        badge.rotateBy(-10),
-        badge.scaleXY(.4, .5),
-        badge.scaleBy(2),
-      ],
-    );
-    final base = load(raw, indexed);
-    final edited = base.withStyle(style);
-    final expected = load(
-      bytes(
-        named(
-          paint: {...stroke, 'w': prop(4), 'o': prop(40)},
-          transform: {
-            'p': prop([5, 3]),
-            'r': prop(10),
-            's': prop([80, 100]),
-          },
+  test(
+    'layer and group transforms, opacity, and stroke width match authored tracks',
+    () {
+      final stroke = {
+        'ty': 'st',
+        'c': prop([1, 0, 0]),
+        'w': prop(2),
+        'o': prop(80),
+      };
+      final raw = bytes(named(paint: stroke));
+      final style = FastLottieStyle(
+        values: [
+          ink.strokeWidth(4),
+          ink.multiplyOpacity(.5),
+          badge.positionXY(4, 2),
+          badge.translateXY(1, 1),
+          badge.rotation(20),
+          badge.rotateBy(-10),
+          badge.scaleXY(.4, .5),
+          badge.scaleBy(2),
+        ],
+      );
+      final base = load(raw, indexed);
+      final edited = base.withStyle(style);
+      final expected = load(
+        bytes(
+          named(
+            paint: {...stroke, 'w': prop(4), 'o': prop(40)},
+            transform: {
+              'p': prop([5, 3]),
+              'r': prop(10),
+              's': prop([80, 100]),
+            },
+          ),
         ),
-      ),
-    );
-    expect(edited.contentKey, expected.contentKey);
-    expect(session(edited).renderFrame(0), session(expected).renderFrame(0));
-    expect(
-      pixel(base.withStyle(FastLottieStyle(values: [group.opacity(0)])), 10),
-      0,
-    );
-    expect(pixel(base, 10), isNot(0));
-  });
+      );
+      expect(edited.contentKey, expected.contentKey);
+      expect(session(edited).renderFrame(0), session(expected).renderFrame(0));
+      expect(
+        pixel(base.withStyle(FastLottieStyle(values: [group.opacity(0)])), 10),
+        0,
+      );
+      expect(pixel(base, 10), isNot(0));
+    },
+  );
 
   test(
     'scalar slot defaults and live edits work with color themes and reset',
@@ -333,52 +336,55 @@ void main() {
     );
   });
 
-  test('held and interpolated replacements survive reverse seeks and relative edits', () {
-    final raw = bytes(named());
-    final base = load(raw, indexed);
-    final style = FastLottieStyle(
-      values: [
-        ink.opacityKeyframes([
-          (frame: 0, value: 0, hold: false),
-          (frame: 10, value: 1, hold: true),
-          (frame: 20, value: 0, hold: false),
-        ]),
-        ink.multiplyOpacity(.8),
-        badge.positionXYKeyframes([
-          (frame: 0, value: (0, 0), hold: false),
-          (frame: 10, value: (4, 0), hold: false),
-        ]),
-        badge.translateXY(1, 0),
-        ink.rgbKeyframes([
-          (frame: 0, value: 0xff0000, hold: false),
-          (frame: 10, value: 255, hold: false),
-        ]),
-      ],
-    );
-    final changed = base.withStyle(style);
-    expect(changed.isStatic, isFalse);
-    expect(changed.canonicalSourceFrame(17, 30), 10);
-    final player = session(changed);
-    for (final t in [0, 5, 10, 17, 21, 5, 10]) {
-      final pixels = player.renderFrame(t.toDouble());
-      final center = pixels[528];
-      expect(
-        center >>> 24,
-        closeTo(
-          t >= 20
-              ? 0
-              : t >= 10
-              ? 204
-              : t * 20.4,
-          1,
-        ),
+  test(
+    'held and interpolated replacements survive reverse seeks and relative edits',
+    () {
+      final raw = bytes(named());
+      final base = load(raw, indexed);
+      final style = FastLottieStyle(
+        values: [
+          ink.opacityKeyframes([
+            (frame: 0, value: 0, hold: false),
+            (frame: 10, value: 1, hold: true),
+            (frame: 20, value: 0, hold: false),
+          ]),
+          ink.multiplyOpacity(.8),
+          badge.positionXYKeyframes([
+            (frame: 0, value: (0, 0), hold: false),
+            (frame: 10, value: (4, 0), hold: false),
+          ]),
+          badge.translateXY(1, 0),
+          ink.rgbKeyframes([
+            (frame: 0, value: 0xff0000, hold: false),
+            (frame: 10, value: 255, hold: false),
+          ]),
+        ],
       );
-      if (t == 5) expect((center >> 16) & 255, center & 255);
-      if (t == 10) expect(pixels[16 * 32 + 26], 0xcc0000cc);
-    }
-    expect(changed.withStyle().isStatic, isTrue);
-    expect(pixel(base), 0xffff0000);
-  });
+      final changed = base.withStyle(style);
+      expect(changed.isStatic, isFalse);
+      expect(changed.canonicalSourceFrame(17, 30), 10);
+      final player = session(changed);
+      for (final t in [0, 5, 10, 17, 21, 5, 10]) {
+        final pixels = player.renderFrame(t.toDouble());
+        final center = pixels[528];
+        expect(
+          center >>> 24,
+          closeTo(
+            t >= 20
+                ? 0
+                : t >= 10
+                ? 204
+                : t * 20.4,
+            1,
+          ),
+        );
+        if (t == 5) expect((center >> 16) & 255, center & 255);
+        if (t == 10) expect(pixels[16 * 32 + 26], 0xcc0000cc);
+      }
+      expect(changed.withStyle().isStatic, isTrue);
+      expect(pixel(base), 0xffff0000);
+    },
+  );
 
   test('repeated precomps share data but bind paths by instance', () {
     final data = doc([])

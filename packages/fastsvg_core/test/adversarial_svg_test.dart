@@ -188,23 +188,22 @@ void main() {
     });
   }
   test('Bézier extrema include the start but ignore unused moves', () {
-    final b = scene('<path d="M99 99M2 1C2 9 10 9 10 1M-5 -5"/>')
-        .geometries
-        .single
-        .getBounds();
+    final b = scene(
+      '<path d="M99 99M2 1C2 9 10 9 10 1M-5 -5"/>',
+    ).geometries.single.getBounds();
     expect([b.left, b.top, b.right, b.bottom], [2, 1, 10, 7]);
   });
   test('smooth quadratic reflects only a preceding quadratic', () {
-    final path = scene('<path d="M0 4Q2 0 4 4T8 4L9 4T13 4"/>')
-        .geometries
-        .single;
+    final path = scene(
+      '<path d="M0 4Q2 0 4 4T8 4L9 4T13 4"/>',
+    ).geometries.single;
     expect(path.coordsView, [0, 4, 2, 0, 4, 4, 6, 8, 8, 4, 9, 4, 9, 4, 13, 4]);
     expect(path.getBounds().bottom, 6);
   });
   test('tiny arc radii expand to a finite semicircle', () {
-    final path = scene('<path d="M2 5A1e-200 1e-200 0 0110 5"/>')
-        .geometries
-        .single;
+    final path = scene(
+      '<path d="M2 5A1e-200 1e-200 0 0110 5"/>',
+    ).geometries.single;
     expect(path.coordsView.every((v) => v.isFinite), isTrue);
     expect(path.getBounds().top, closeTo(1, 1e-8));
   });
@@ -505,9 +504,9 @@ void main() {
   }
   test('physical quarter-millimeter units', () {
     expect(
-      scene('<rect width="101.6Q" height="1"/>').geometries.single
-          .getBounds()
-          .width,
+      scene(
+        '<rect width="101.6Q" height="1"/>',
+      ).geometries.single.getBounds().width,
       closeTo(96, 1e-10),
     );
   });
@@ -527,9 +526,9 @@ void main() {
     );
   });
   test('source diagnostics use 1-based element locations', () {
-    final d = FastSvgDocument.parse('<svg>\r\n  <path d="L0 0"/>\n</svg>')
-        .diagnostics
-        .single;
+    final d = FastSvgDocument.parse(
+      '<svg>\r\n  <path d="L0 0"/>\n</svg>',
+    ).diagnostics.single;
     expect([d.line, d.column], [2, 3]);
   });
   test('invalid raw control character is rejected', () {
@@ -769,8 +768,9 @@ void main() {
       final svg =
           '<svg><path fill="${"url(#missing) " * 5}red" d="M0 0H4V4Z"/></svg>';
       expect(
-        FastSvgDocument.parse(svg).diagnostics
-            .where((d) => d.code == SvgDiagnosticCode.unresolvedRef),
+        FastSvgDocument.parse(
+          svg,
+        ).diagnostics.where((d) => d.code == SvgDiagnosticCode.unresolvedRef),
         hasLength(1),
       );
     },

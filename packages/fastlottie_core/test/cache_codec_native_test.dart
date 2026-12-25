@@ -375,92 +375,99 @@ void main() {
     expect(cache.ramBytes, frameBytes);
   });
 
-  test('native FLC1 decode matches Dart for raw, LZ4, slices and overlap matches', () {
-    final rng = Random(829);
-    for (final length in [
-      1,
-      4,
-      12,
-      13,
-      15,
-      270,
-      525,
-      4096,
-      96 * 96 * 4,
-      112 * 112 * 4,
-      65536,
-    ]) {
-      for (final period in [1, 3, 4, 7, 257, length]) {
-        final pattern = List.generate(period, (_) => rng.nextInt(256));
-        final expected = Uint8List.fromList([
-          for (var i = 0; i < length; i++) pattern[i % period],
-        ]);
-        for (final raw in [false, true]) {
-          final payload = raw ? expected : Lz4Codec.compress(expected);
-          final source = Uint8List(payload.length + 13)
-            ..setRange(7, 7 + payload.length, payload);
-          final output = Uint8List(length + 10)
-            ..fillRange(0, length + 10, 0xa5);
-          final view = Uint8List.sublistView(output, 3, length + 3);
-          expect(
-            decodeCacheFrameNative(
-              source,
-              7,
-              payload.length,
-              view,
-              length,
-              raw,
-              BitstreamStore.crc31(payload, 0, payload.length),
-              table,
-            ),
-            isTrue,
-            reason:
-                'native decoder must be available; length=$length period=$period',
-          );
-          expect(view, orderedEquals(expected));
-          expect(output.take(3), everyElement(0xa5));
-          expect(output.skip(length + 3), everyElement(0xa5));
+  test(
+    'native FLC1 decode matches Dart for raw, LZ4, slices and overlap matches',
+    () {
+      final rng = Random(829);
+      for (final length in [
+        1,
+        4,
+        12,
+        13,
+        15,
+        270,
+        525,
+        4096,
+        96 * 96 * 4,
+        112 * 112 * 4,
+        65536,
+      ]) {
+        for (final period in [1, 3, 4, 7, 257, length]) {
+          final pattern = List.generate(period, (_) => rng.nextInt(256));
+          final expected = Uint8List.fromList([
+            for (var i = 0; i < length; i++) pattern[i % period],
+          ]);
+          for (final raw in [false, true]) {
+            final payload = raw ? expected : Lz4Codec.compress(expected);
+            final source = Uint8List(payload.length + 13)
+              ..setRange(7, 7 + payload.length, payload);
+            final output = Uint8List(length + 10)
+              ..fillRange(0, length + 10, 0xa5);
+            final view = Uint8List.sublistView(output, 3, length + 3);
+            expect(
+              decodeCacheFrameNative(
+                source,
+                7,
+                payload.length,
+                view,
+                length,
+                raw,
+                BitstreamStore.crc31(payload, 0, payload.length),
+                table,
+              ),
+              isTrue,
+              reason:
+                  'native decoder must be available; length=$length period=$period',
+            );
+            expect(view, orderedEquals(expected));
+            expect(output.take(3), everyElement(0xa5));
+            expect(output.skip(length + 3), everyElement(0xa5));
+          }
         }
       }
-    }
-  });
+    },
+  );
 
-  test('native decoder rejects corrupt CRC before writing and bounds malformed LZ4', () {
-    final pixels = Uint8List(512)..fillRange(0, 512, 0x33);
-    final valid = Lz4Codec.compress(pixels);
-    final output = Uint8List(pixels.length)..fillRange(0, pixels.length, 0xa5);
-    expect(
-      decode(valid, output, BitstreamStore.crc31(valid, 0, valid.length) ^ 1),
-      isFalse,
-    );
-    expect(decode(valid, output, 0), isFalse);
-    expect(output, everyElement(0xa5));
-    expect(decode(valid, output, null), isTrue);
-    expect(output, pixels);
-    final rng = Random(1829);
-    for (var i = 0; i < 2000; i++) {
-      final data = i < valid.length
-          ? Uint8List.sublistView(valid, 0, i)
-          : Uint8List.fromList(
-              List.generate(1 + rng.nextInt(80), (_) => rng.nextInt(256)),
-            );
-      final size = 1 + rng.nextInt(512);
-      final guarded = Uint8List(size + 4)..fillRange(0, size + 4, 0xa5);
-      final dst = Uint8List.sublistView(guarded, 2, size + 2);
-      Uint8List? expected;
-      try {
-        expected = Lz4Codec.decompress(data, size);
-      } on FormatException {
-        // Compare rejection after computing a valid CRC for the malformed block.
+  test(
+    'native decoder rejects corrupt CRC before writing and bounds malformed LZ4',
+    () {
+      final pixels = Uint8List(512)..fillRange(0, 512, 0x33);
+      final valid = Lz4Codec.compress(pixels);
+      final output = Uint8List(pixels.length)
+        ..fillRange(0, pixels.length, 0xa5);
+      expect(
+        decode(valid, output, BitstreamStore.crc31(valid, 0, valid.length) ^ 1),
+        isFalse,
+      );
+      expect(decode(valid, output, 0), isFalse);
+      expect(output, everyElement(0xa5));
+      expect(decode(valid, output, null), isTrue);
+      expect(output, pixels);
+      final rng = Random(1829);
+      for (var i = 0; i < 2000; i++) {
+        final data = i < valid.length
+            ? Uint8List.sublistView(valid, 0, i)
+            : Uint8List.fromList(
+                List.generate(1 + rng.nextInt(80), (_) => rng.nextInt(256)),
+              );
+        final size = 1 + rng.nextInt(512);
+        final guarded = Uint8List(size + 4)..fillRange(0, size + 4, 0xa5);
+        final dst = Uint8List.sublistView(guarded, 2, size + 2);
+        Uint8List? expected;
+        try {
+          expected = Lz4Codec.decompress(data, size);
+        } on FormatException {
+          // Compare rejection after computing a valid CRC for the malformed block.
+        }
+        for (final crc in [BitstreamStore.crc31(data, 0, data.length), null]) {
+          expect(decode(data, dst, crc), expected != null);
+          if (expected != null) expect(dst, orderedEquals(expected));
+          expect(guarded.take(2), everyElement(0xa5));
+          expect(guarded.skip(size + 2), everyElement(0xa5));
+        }
       }
-      for (final crc in [BitstreamStore.crc31(data, 0, data.length), null]) {
-        expect(decode(data, dst, crc), expected != null);
-        if (expected != null) expect(dst, orderedEquals(expected));
-        expect(guarded.take(2), everyElement(0xa5));
-        expect(guarded.skip(size + 2), everyElement(0xa5));
-      }
-    }
-  });
+    },
+  );
 
   test('file residency avoids repeat opens across a 25-asset working set', () {
     for (final limit in [16, 32]) {
@@ -521,95 +528,98 @@ void main() {
     }
   });
 
-  test('native SIMD findNonZeroBboxU32, copyCroppedU32 and pixelsEqualU32 match Dart', () {
-    for (final (w, h) in const [
-      (1, 1),
-      (3, 5),
-      (17, 13),
-      (32, 24),
-      (65, 33),
-      (128, 96),
-    ]) {
-      final count = w * h;
-      const baseOff = 7;
-      final buf = Uint32List(baseOff + count + 5);
-
-      // 1. Completely transparent buffer.
-      expect(findNonZeroBboxU32(buf, w, h, baseOff).isEmpty, isTrue);
-      expect(stub.findNonZeroBboxU32(buf, w, h, baseOff).isEmpty, isTrue);
-
-      // 2. Single pixel at each corner and center.
-      for (final (px, py) in [
-        (0, 0),
-        (w - 1, 0),
-        (0, h - 1),
-        (w - 1, h - 1),
-        (w ~/ 2, h ~/ 2),
+  test(
+    'native SIMD findNonZeroBboxU32, copyCroppedU32 and pixelsEqualU32 match Dart',
+    () {
+      for (final (w, h) in const [
+        (1, 1),
+        (3, 5),
+        (17, 13),
+        (32, 24),
+        (65, 33),
+        (128, 96),
       ]) {
+        final count = w * h;
+        const baseOff = 7;
+        final buf = Uint32List(baseOff + count + 5);
+
+        // 1. Completely transparent buffer.
+        expect(findNonZeroBboxU32(buf, w, h, baseOff).isEmpty, isTrue);
+        expect(stub.findNonZeroBboxU32(buf, w, h, baseOff).isEmpty, isTrue);
+
+        // 2. Single pixel at each corner and center.
+        for (final (px, py) in [
+          (0, 0),
+          (w - 1, 0),
+          (0, h - 1),
+          (w - 1, h - 1),
+          (w ~/ 2, h ~/ 2),
+        ]) {
+          buf.fillRange(0, buf.length, 0);
+          // Dirty outside the slice to ensure pixelOffset bounds are respected.
+          buf[0] = 0xFFFFFFFF;
+          buf[buf.length - 1] = 0xFFFFFFFF;
+          buf[baseOff + py * w + px] = 0xFF112233;
+          final nativeBbox = findNonZeroBboxU32(buf, w, h, baseOff);
+          final dartBbox = stub.findNonZeroBboxU32(buf, w, h, baseOff);
+          expect(nativeBbox, (
+            isEmpty: false,
+            minX: px,
+            minY: py,
+            maxX: px,
+            maxY: py,
+          ));
+          expect(nativeBbox, dartBbox);
+        }
+
+        // 3. Random sparse pixels + copyCroppedU32 + pixelsEqualU32 parity.
+        final rng = Random(w * 997 + h);
         buf.fillRange(0, buf.length, 0);
-        // Dirty outside the slice to ensure pixelOffset bounds are respected.
-        buf[0] = 0xFFFFFFFF;
-        buf[buf.length - 1] = 0xFFFFFFFF;
-        buf[baseOff + py * w + px] = 0xFF112233;
+        for (var k = 0; k < 20; k++) {
+          final rx = rng.nextInt(w);
+          final ry = rng.nextInt(h);
+          buf[baseOff + ry * w + rx] = 0xFF000000 | rng.nextInt(0xFFFFFF);
+        }
         final nativeBbox = findNonZeroBboxU32(buf, w, h, baseOff);
         final dartBbox = stub.findNonZeroBboxU32(buf, w, h, baseOff);
-        expect(nativeBbox, (
-          isEmpty: false,
-          minX: px,
-          minY: py,
-          maxX: px,
-          maxY: py,
-        ));
         expect(nativeBbox, dartBbox);
+        if (!nativeBbox.isEmpty) {
+          final cw = nativeBbox.maxX - nativeBbox.minX + 1;
+          final ch = nativeBbox.maxY - nativeBbox.minY + 1;
+          final dstNative = Uint32List(cw * ch + 6)
+            ..fillRange(0, cw * ch + 6, 0xA5A5A5A5);
+          final dstDart = Uint32List(cw * ch + 6)
+            ..fillRange(0, cw * ch + 6, 0xA5A5A5A5);
+          copyCroppedU32(
+            buf,
+            baseOff,
+            w,
+            dstNative,
+            3,
+            cw,
+            nativeBbox.minX,
+            nativeBbox.minY,
+            cw,
+            ch,
+          );
+          stub.copyCroppedU32(
+            buf,
+            baseOff,
+            w,
+            dstDart,
+            3,
+            cw,
+            nativeBbox.minX,
+            nativeBbox.minY,
+            cw,
+            ch,
+          );
+          expect(dstNative, orderedEquals(dstDart));
+          expect(pixelsEqualU32(dstNative, 3, dstDart, 3, cw * ch), isTrue);
+          dstDart[3 + (cw * ch) ~/ 2] ^= 1;
+          expect(pixelsEqualU32(dstNative, 3, dstDart, 3, cw * ch), isFalse);
+        }
       }
-
-      // 3. Random sparse pixels + copyCroppedU32 + pixelsEqualU32 parity.
-      final rng = Random(w * 997 + h);
-      buf.fillRange(0, buf.length, 0);
-      for (var k = 0; k < 20; k++) {
-        final rx = rng.nextInt(w);
-        final ry = rng.nextInt(h);
-        buf[baseOff + ry * w + rx] = 0xFF000000 | rng.nextInt(0xFFFFFF);
-      }
-      final nativeBbox = findNonZeroBboxU32(buf, w, h, baseOff);
-      final dartBbox = stub.findNonZeroBboxU32(buf, w, h, baseOff);
-      expect(nativeBbox, dartBbox);
-      if (!nativeBbox.isEmpty) {
-        final cw = nativeBbox.maxX - nativeBbox.minX + 1;
-        final ch = nativeBbox.maxY - nativeBbox.minY + 1;
-        final dstNative = Uint32List(cw * ch + 6)
-          ..fillRange(0, cw * ch + 6, 0xA5A5A5A5);
-        final dstDart = Uint32List(cw * ch + 6)
-          ..fillRange(0, cw * ch + 6, 0xA5A5A5A5);
-        copyCroppedU32(
-          buf,
-          baseOff,
-          w,
-          dstNative,
-          3,
-          cw,
-          nativeBbox.minX,
-          nativeBbox.minY,
-          cw,
-          ch,
-        );
-        stub.copyCroppedU32(
-          buf,
-          baseOff,
-          w,
-          dstDart,
-          3,
-          cw,
-          nativeBbox.minX,
-          nativeBbox.minY,
-          cw,
-          ch,
-        );
-        expect(dstNative, orderedEquals(dstDart));
-        expect(pixelsEqualU32(dstNative, 3, dstDart, 3, cw * ch), isTrue);
-        dstDart[3 + (cw * ch) ~/ 2] ^= 1;
-        expect(pixelsEqualU32(dstNative, 3, dstDart, 3, cw * ch), isFalse);
-      }
-    }
-  });
+    },
+  );
 }

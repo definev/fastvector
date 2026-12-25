@@ -35,7 +35,7 @@
 
 ## Installation
 
-Requires **Dart `^3.14.0`** and **Flutter `>=3.50.0`**.
+Requires **Dart `^3.11.0`** and **Flutter `>=3.47.0`**.
 
 ```sh
 flutter pub add fastlottie

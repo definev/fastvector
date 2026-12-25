@@ -259,7 +259,7 @@ final class _OpenFlCacheFile {
 class BitstreamStore {
   BitstreamStore({
     String? diskCacheDirectory,
-    this._maximumRamBytes = 4 * 1024 * 1024,
+    int maximumRamBytes = 4 * 1024 * 1024,
     this.maximumDiskBytes = 128 * 1024 * 1024,
     this.maximumOpenFiles = 16,
     this.rasterVersion = 1,
@@ -267,7 +267,8 @@ class BitstreamStore {
     this.useNativeEncoder = true,
     this.computeFingerprints = true,
     this.readStats,
-  }) : _diskDir = (diskCacheDirectory == null || diskCacheDirectory.isEmpty)
+  }) : _maximumRamBytes = maximumRamBytes,
+       _diskDir = (diskCacheDirectory == null || diskCacheDirectory.isEmpty)
            ? null
            : diskCacheDirectory {
     if (_diskDir != null && isDiskCacheSupported) {

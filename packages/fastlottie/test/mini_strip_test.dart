@@ -1037,142 +1037,147 @@ void main() {
     },
   );
 
-  test('worker strips clear only gutter rows without stale leaks and emit 64-bit fingerprints', () async {
-    final comp = FastLottieComposition.fromJson(fixture('icon'));
-    const w = 32, h = 24, stripCount = 4;
-    final stripH = h * stripCount + (stripCount - 1);
+  test(
+    'worker strips clear only gutter rows without stale leaks and emit 64-bit fingerprints',
+    () async {
+      final comp = FastLottieComposition.fromJson(fixture('icon'));
+      const w = 32, h = 24, stripCount = 4;
+      final stripH = h * stripCount + (stripCount - 1);
 
-    Future<_StripReply> runStrip(
-      RasterWorkerPool<Completer<_StripReply>> pool,
-      String entryKey,
-      int count,
-      int width,
-      int height,
-    ) {
-      final done = Completer<_StripReply>();
-      pool.dispatchStrip(
-        context: done,
-        shard: pool.shardForKey(entryKey),
-        dispatchedGen: 0,
-        scene: comp.sceneTemplate,
-        sourceBytes: null,
-        contentKey: comp.contentKey,
-        entryKey: entryKey,
-        stripStart: 0,
-        stripCount: count,
-        startFrame: comp.startFrame,
-        frameStep: 1.0,
-        width: width,
-        height: height,
-        totalFrames: comp.frameCount,
-        poster: false,
-      );
-      return done.future;
-    }
-
-    final listener = _StripTestListener();
-    final pool =
-        RasterWorkerPool<
-          Completer<
-            ({
-              Uint8List bytes,
-              int fpHi,
-              int fpLo,
-              int stripWidth,
-              int stripHeight,
-              int cropX,
-              int cropY,
-              int cropW,
-              int cropH,
-              int uniqueCount,
-              Uint8List? slotMap,
-            })
-          >
-        >(
-          listener: listener,
-          workerCount: 1,
-          maximumCompressedMemoryBytes: 4 * 1024 * 1024,
-          maximumDiskBytes: 0,
-          deduplicateImageUploads: true,
+      Future<_StripReply> runStrip(
+        RasterWorkerPool<Completer<_StripReply>> pool,
+        String entryKey,
+        int count,
+        int width,
+        int height,
+      ) {
+        final done = Completer<_StripReply>();
+        pool.dispatchStrip(
+          context: done,
+          shard: pool.shardForKey(entryKey),
+          dispatchedGen: 0,
+          scene: comp.sceneTemplate,
+          sourceBytes: null,
+          contentKey: comp.contentKey,
+          entryKey: entryKey,
+          stripStart: 0,
+          stripCount: count,
+          startFrame: comp.startFrame,
+          frameStep: 1.0,
+          width: width,
+          height: height,
+          totalFrames: comp.frameCount,
+          poster: false,
         );
-    addTearDown(pool.dispose);
+        return done.future;
+      }
 
-    // Dirty the worker's persistent pixel buffer with a larger opaque frame first.
-    final dirty = await runStrip(pool, 'dirty_entry', 1, w, stripH);
-    expect(dirty.bytes.any((b) => b != 0), isTrue);
+      final listener = _StripTestListener();
+      final pool =
+          RasterWorkerPool<
+            Completer<
+              ({
+                Uint8List bytes,
+                int fpHi,
+                int fpLo,
+                int stripWidth,
+                int stripHeight,
+                int cropX,
+                int cropY,
+                int cropW,
+                int cropH,
+                int uniqueCount,
+                Uint8List? slotMap,
+              })
+            >
+          >(
+            listener: listener,
+            workerCount: 1,
+            maximumCompressedMemoryBytes: 4 * 1024 * 1024,
+            maximumDiskBytes: 0,
+            deduplicateImageUploads: true,
+          );
+      addTearDown(pool.dispose);
 
-    // Render a 4-frame strip cold, then warm from RAM cache.
-    final cold = await runStrip(pool, 'strip_entry', stripCount, w, h);
-    final warm = await runStrip(pool, 'strip_entry', stripCount, w, h);
-    final croppedRowBytes = cold.cropW * 4;
-    final expectedStripH =
-        cold.uniqueCount * cold.cropH + (cold.uniqueCount - 1);
-    expect(cold.stripWidth, cold.cropW);
-    expect(cold.stripHeight, expectedStripH);
-    expect(cold.cropW, lessThanOrEqualTo(w));
-    expect(cold.cropH, lessThanOrEqualTo(h));
-    expect(cold.bytes.length, croppedRowBytes * expectedStripH);
-    expect(cold.bytes, orderedEquals(warm.bytes));
-    expect(cold.fpHi != 0 || cold.fpLo != 0, isTrue);
-    expect((warm.fpHi, warm.fpLo), (cold.fpHi, cold.fpLo));
+      // Dirty the worker's persistent pixel buffer with a larger opaque frame first.
+      final dirty = await runStrip(pool, 'dirty_entry', 1, w, stripH);
+      expect(dirty.bytes.any((b) => b != 0), isTrue);
 
-    // Verify every 1px gutter row between unique slots is strictly transparent.
-    for (var j = 1; j < cold.uniqueCount; j++) {
-      final padStart = (j * (cold.cropH + 1) - 1) * croppedRowBytes;
-      expect(
-        cold.bytes.sublist(padStart, padStart + croppedRowBytes),
-        everyElement(0),
-      );
-    }
+      // Render a 4-frame strip cold, then warm from RAM cache.
+      final cold = await runStrip(pool, 'strip_entry', stripCount, w, h);
+      final warm = await runStrip(pool, 'strip_entry', stripCount, w, h);
+      final croppedRowBytes = cold.cropW * 4;
+      final expectedStripH =
+          cold.uniqueCount * cold.cropH + (cold.uniqueCount - 1);
+      expect(cold.stripWidth, cold.cropW);
+      expect(cold.stripHeight, expectedStripH);
+      expect(cold.cropW, lessThanOrEqualTo(w));
+      expect(cold.cropH, lessThanOrEqualTo(h));
+      expect(cold.bytes.length, croppedRowBytes * expectedStripH);
+      expect(cold.bytes, orderedEquals(warm.bytes));
+      expect(cold.fpHi != 0 || cold.fpLo != 0, isTrue);
+      expect((warm.fpHi, warm.fpLo), (cold.fpHi, cold.fpLo));
 
-    // Verify slot 0 pixels match the corresponding cropped region of a single-frame render.
-    final single = await runStrip(pool, 'strip_entry', 1, w, h);
-    final singleRowBytes = single.cropW * 4;
-    final slot0 = cold.slotMap != null ? cold.slotMap![0] : 0;
-    final slot0Base = slot0 * (cold.cropH + 1) * croppedRowBytes;
-    for (var y = 0; y < single.cropH; y++) {
-      final coldY = single.cropY + y - cold.cropY;
-      final coldStart =
-          slot0Base + coldY * croppedRowBytes + (single.cropX - cold.cropX) * 4;
-      final singleStart = y * singleRowBytes;
-      expect(
-        cold.bytes.sublist(coldStart, coldStart + singleRowBytes),
-        orderedEquals(
-          single.bytes.sublist(singleStart, singleStart + singleRowBytes),
-        ),
-      );
-    }
-
-    // Disabling upload deduplication suppresses worker fingerprints completely.
-    final disabledPool =
-        RasterWorkerPool<
-          Completer<
-            ({
-              Uint8List bytes,
-              int fpHi,
-              int fpLo,
-              int stripWidth,
-              int stripHeight,
-              int cropX,
-              int cropY,
-              int cropW,
-              int cropH,
-              int uniqueCount,
-              Uint8List? slotMap,
-            })
-          >
-        >(
-          listener: listener,
-          workerCount: 1,
-          maximumCompressedMemoryBytes: 4 * 1024 * 1024,
-          maximumDiskBytes: 0,
-          deduplicateImageUploads: false,
+      // Verify every 1px gutter row between unique slots is strictly transparent.
+      for (var j = 1; j < cold.uniqueCount; j++) {
+        final padStart = (j * (cold.cropH + 1) - 1) * croppedRowBytes;
+        expect(
+          cold.bytes.sublist(padStart, padStart + croppedRowBytes),
+          everyElement(0),
         );
-    addTearDown(disabledPool.dispose);
-    final noFp = await runStrip(disabledPool, 'no_fp', stripCount, w, h);
-    expect((noFp.fpHi, noFp.fpLo), (0, 0));
-    expect(noFp.bytes, orderedEquals(cold.bytes));
-  });
+      }
+
+      // Verify slot 0 pixels match the corresponding cropped region of a single-frame render.
+      final single = await runStrip(pool, 'strip_entry', 1, w, h);
+      final singleRowBytes = single.cropW * 4;
+      final slot0 = cold.slotMap != null ? cold.slotMap![0] : 0;
+      final slot0Base = slot0 * (cold.cropH + 1) * croppedRowBytes;
+      for (var y = 0; y < single.cropH; y++) {
+        final coldY = single.cropY + y - cold.cropY;
+        final coldStart =
+            slot0Base +
+            coldY * croppedRowBytes +
+            (single.cropX - cold.cropX) * 4;
+        final singleStart = y * singleRowBytes;
+        expect(
+          cold.bytes.sublist(coldStart, coldStart + singleRowBytes),
+          orderedEquals(
+            single.bytes.sublist(singleStart, singleStart + singleRowBytes),
+          ),
+        );
+      }
+
+      // Disabling upload deduplication suppresses worker fingerprints completely.
+      final disabledPool =
+          RasterWorkerPool<
+            Completer<
+              ({
+                Uint8List bytes,
+                int fpHi,
+                int fpLo,
+                int stripWidth,
+                int stripHeight,
+                int cropX,
+                int cropY,
+                int cropW,
+                int cropH,
+                int uniqueCount,
+                Uint8List? slotMap,
+              })
+            >
+          >(
+            listener: listener,
+            workerCount: 1,
+            maximumCompressedMemoryBytes: 4 * 1024 * 1024,
+            maximumDiskBytes: 0,
+            deduplicateImageUploads: false,
+          );
+      addTearDown(disabledPool.dispose);
+      final noFp = await runStrip(disabledPool, 'no_fp', stripCount, w, h);
+      expect((noFp.fpHi, noFp.fpLo), (0, 0));
+      expect(noFp.bytes, orderedEquals(cold.bytes));
+    },
+  );
 
   testWidgets(
     'all-transparent strip allocates zero GPU textures and swaps cleanly with visible strips',

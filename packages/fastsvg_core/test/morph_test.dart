@@ -639,37 +639,40 @@ void main() {
       },
     );
 
-    test('splits multi-subpath stroke paths and rejects extreme open-to-closed mismatches', () {
-      const sunSvg =
-          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
-          '<circle id="orb" cx="12" cy="12" r="4.8" fill="#ffd575"/>'
-          '<path id="accent1" d="M12 2.4 V5 M12 19 V21.6 M2.4 12 H5 M19 12 H21.6" '
-          'stroke="#ff9e44" stroke-width="2" stroke-linecap="round"/>'
-          '<path id="accent2" d="M5.2 5.2 L7 7 M17 17 L18.8 18.8 M18.8 5.2 L17 7 M7 17 L5.2 18.8" '
-          'stroke="#ffd575" stroke-width="2" stroke-linecap="round"/>'
-          '</svg>';
-      const shieldSvg =
-          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
-          '<path d="M12 2.5 L20 5.5 V11.5 C20 16.5 16.5 20 12 21.5 C7.5 20 4 16.5 4 11.5 V5.5 Z" fill="#ffffff" fill-opacity="0.22"/>'
-          '<path d="M12 2.5 L20 5.5 V11.5 C20 16.5 16.5 20 12 21.5 C7.5 20 4 16.5 4 11.5 V5.5 Z" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/>'
-          '<path d="M8.5 12.2 L10.9 14.6 L15.8 9.5" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
-          '</svg>';
+    test(
+      'splits multi-subpath stroke paths and rejects extreme open-to-closed mismatches',
+      () {
+        const sunSvg =
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            '<circle id="orb" cx="12" cy="12" r="4.8" fill="#ffd575"/>'
+            '<path id="accent1" d="M12 2.4 V5 M12 19 V21.6 M2.4 12 H5 M19 12 H21.6" '
+            'stroke="#ff9e44" stroke-width="2" stroke-linecap="round"/>'
+            '<path id="accent2" d="M5.2 5.2 L7 7 M17 17 L18.8 18.8 M18.8 5.2 L17 7 M7 17 L5.2 18.8" '
+            'stroke="#ffd575" stroke-width="2" stroke-linecap="round"/>'
+            '</svg>';
+        const shieldSvg =
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">'
+            '<path d="M12 2.5 L20 5.5 V11.5 C20 16.5 16.5 20 12 21.5 C7.5 20 4 16.5 4 11.5 V5.5 Z" fill="#ffffff" fill-opacity="0.22"/>'
+            '<path d="M12 2.5 L20 5.5 V11.5 C20 16.5 16.5 20 12 21.5 C7.5 20 4 16.5 4 11.5 V5.5 Z" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/>'
+            '<path d="M8.5 12.2 L10.9 14.6 L15.8 9.5" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+            '</svg>';
 
-      final plan = FastSvgMorphPlan.fromStrings(sunSvg, shieldSvg);
-      // Sun splits into 1 orb + 8 individual rays (9 layers).
-      // Orb pairs with shield fill, 1 ray pairs with checkmark,
-      // shield closed outline is rejected from pairing with a tiny open ray
-      // and emerges cleanly -> 10 total layer pairs.
-      expect(plan.layerCount, 10);
+        final plan = FastSvgMorphPlan.fromStrings(sunSvg, shieldSvg);
+        // Sun splits into 1 orb + 8 individual rays (9 layers).
+        // Orb pairs with shield fill, 1 ray pairs with checkmark,
+        // shield closed outline is rejected from pairing with a tiny open ray
+        // and emerges cleanly -> 10 total layer pairs.
+        expect(plan.layerCount, 10);
 
-      // Verify all frames render cleanly with finite output.
-      for (final t in const [0.0, 0.25, 0.5, 0.75, 1.0]) {
-        expect(
-          _countNonZeroPixels(_renderMorphPixels(plan, t)),
-          greaterThan(50),
-        );
-      }
-    });
+        // Verify all frames render cleanly with finite output.
+        for (final t in const [0.0, 0.25, 0.5, 0.75, 1.0]) {
+          expect(
+            _countNonZeroPixels(_renderMorphPixels(plan, t)),
+            greaterThan(50),
+          );
+        }
+      },
+    );
   });
 }
 

@@ -321,34 +321,37 @@ void main() {
     },
   );
 
-  test('FlutterVectorCanvas triggers onImagePending on cache miss and draws after upload', () async {
-    final img = _makeTestPattern(size: 4);
-    final cache = FlutterVectorImageCache();
-    VectorImage? pending;
+  test(
+    'FlutterVectorCanvas triggers onImagePending on cache miss and draws after upload',
+    () async {
+      final img = _makeTestPattern(size: 4);
+      final cache = FlutterVectorImageCache();
+      VectorImage? pending;
 
-    final recorder = ui.PictureRecorder();
-    final canvas = FlutterVectorCanvas(
-      ui.Canvas(recorder),
-      imageCache: cache,
-      onImagePending: (i) => pending = i,
-    );
-    canvas.drawImage(img, Offset2D.zero, VectorPaint());
-    canvas.dispose();
-    recorder.endRecording().dispose();
+      final recorder = ui.PictureRecorder();
+      final canvas = FlutterVectorCanvas(
+        ui.Canvas(recorder),
+        imageCache: cache,
+        onImagePending: (i) => pending = i,
+      );
+      canvas.drawImage(img, Offset2D.zero, VectorPaint());
+      canvas.dispose();
+      recorder.endRecording().dispose();
 
-    // Wait for async upload triggered by the miss.
-    await cache.prepareGpu(img);
-    expect(identical(pending, img), isTrue);
+      // Wait for async upload triggered by the miss.
+      await cache.prepareGpu(img);
+      expect(identical(pending, img), isTrue);
 
-    final pixels = await _renderFlutter(
-      4,
-      4,
-      (c) => c.drawImage(img, Offset2D.zero, VectorPaint()),
-      cache: cache,
-    );
-    expect(pixels[0], 0xFFE53935);
-    cache.clear();
-  });
+      final pixels = await _renderFlutter(
+        4,
+        4,
+        (c) => c.drawImage(img, Offset2D.zero, VectorPaint()),
+        cache: cache,
+      );
+      expect(pixels[0], 0xFFE53935);
+      cache.clear();
+    },
+  );
 
   test(
     'FlutterVectorImageCache.prepareGpu rejects on clear instead of hanging',
@@ -361,132 +364,147 @@ void main() {
     },
   );
 
-  test('FlutterVectorCanvas.renderOffscreenImage skips cache when image is pending', () async {
-    final img = _makeTestPattern(size: 4);
-    final cache = FlutterVectorImageCache();
-    const key = 'pending-offscreen-test';
+  test(
+    'FlutterVectorCanvas.renderOffscreenImage skips cache when image is pending',
+    () async {
+      final img = _makeTestPattern(size: 4);
+      final cache = FlutterVectorImageCache();
+      const key = 'pending-offscreen-test';
 
-    final recorder = ui.PictureRecorder();
-    final canvas = FlutterVectorCanvas(ui.Canvas(recorder), imageCache: cache);
-    canvas.renderOffscreenImage(
-      4,
-      4,
-      (c) => c.drawImage(img, Offset2D.zero, VectorPaint()),
-      cacheKey: key,
-    );
-    expect(canvas.hadPendingImage, isTrue);
-    expect(cache.lookupByKey(key), isNull);
-    canvas.dispose();
-    recorder.endRecording().dispose();
+      final recorder = ui.PictureRecorder();
+      final canvas = FlutterVectorCanvas(
+        ui.Canvas(recorder),
+        imageCache: cache,
+      );
+      canvas.renderOffscreenImage(
+        4,
+        4,
+        (c) => c.drawImage(img, Offset2D.zero, VectorPaint()),
+        cacheKey: key,
+      );
+      expect(canvas.hadPendingImage, isTrue);
+      expect(cache.lookupByKey(key), isNull);
+      canvas.dispose();
+      recorder.endRecording().dispose();
 
-    await cache.prepareGpu(img);
-    final recorder2 = ui.PictureRecorder();
-    final canvas2 = FlutterVectorCanvas(
-      ui.Canvas(recorder2),
-      imageCache: cache,
-    );
-    canvas2.renderOffscreenImage(
-      4,
-      4,
-      (c) => c.drawImage(img, Offset2D.zero, VectorPaint()),
-      cacheKey: key,
-    );
-    expect(canvas2.hadPendingImage, isFalse);
-    expect(cache.lookupByKey(key), isNotNull);
-    canvas2.dispose();
-    recorder2.endRecording().dispose();
-    cache.clear();
-  });
+      await cache.prepareGpu(img);
+      final recorder2 = ui.PictureRecorder();
+      final canvas2 = FlutterVectorCanvas(
+        ui.Canvas(recorder2),
+        imageCache: cache,
+      );
+      canvas2.renderOffscreenImage(
+        4,
+        4,
+        (c) => c.drawImage(img, Offset2D.zero, VectorPaint()),
+        cacheKey: key,
+      );
+      expect(canvas2.hadPendingImage, isFalse);
+      expect(cache.lookupByKey(key), isNotNull);
+      canvas2.dispose();
+      recorder2.endRecording().dispose();
+      cache.clear();
+    },
+  );
 
-  test('FlutterVectorImageCache decodeGpu/decodePixels recover after throwing decoder', () async {
-    final png = _encodeRgbaPng(
-      2,
-      2,
-      Uint8List.fromList([
-        255,
-        0,
-        0,
-        255,
-        0,
-        255,
-        0,
-        255,
-        0,
-        0,
-        255,
-        255,
-        255,
-        255,
-        255,
-        255,
-      ]),
-    );
-    final decoder = _FlakyDecoder();
-    final cache = FlutterVectorImageCache(decoder: decoder);
-    addTearDown(cache.clear);
+  test(
+    'FlutterVectorImageCache decodeGpu/decodePixels recover after throwing decoder',
+    () async {
+      final png = _encodeRgbaPng(
+        2,
+        2,
+        Uint8List.fromList([
+          255,
+          0,
+          0,
+          255,
+          0,
+          255,
+          0,
+          255,
+          0,
+          0,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+        ]),
+      );
+      final decoder = _FlakyDecoder();
+      final cache = FlutterVectorImageCache(decoder: decoder);
+      addTearDown(cache.clear);
 
-    await expectLater(cache.decodeGpu(png), throwsStateError);
-    final gpuHandle = await cache.decodeGpu(png);
-    expect(gpuHandle, isNotNull);
-    expect(gpuHandle!.width, 2);
+      await expectLater(cache.decodeGpu(png), throwsStateError);
+      final gpuHandle = await cache.decodeGpu(png);
+      expect(gpuHandle, isNotNull);
+      expect(gpuHandle!.width, 2);
 
-    decoder.failNextPixel = true;
-    await expectLater(cache.decodePixels(png), throwsStateError);
-    final px = await cache.decodePixels(png);
-    expect(px, isNotNull);
-    expect(px!.width, 2);
-  });
+      decoder.failNextPixel = true;
+      await expectLater(cache.decodePixels(png), throwsStateError);
+      final px = await cache.decodePixels(png);
+      expect(px, isNotNull);
+      expect(px!.width, 2);
+    },
+  );
 
-  test('FlutterVectorCanvas.renderOffscreenImage ends recorder cleanly if draw throws', () {
-    final recorder = ui.PictureRecorder();
-    final canvas = FlutterVectorCanvas(ui.Canvas(recorder));
-    expect(
-      () => canvas.renderOffscreenImage(
-        8,
-        8,
-        (_) => throw StateError('draw boom'),
-      ),
-      throwsStateError,
-    );
-    canvas.dispose();
-    recorder.endRecording().dispose();
-  });
+  test(
+    'FlutterVectorCanvas.renderOffscreenImage ends recorder cleanly if draw throws',
+    () {
+      final recorder = ui.PictureRecorder();
+      final canvas = FlutterVectorCanvas(ui.Canvas(recorder));
+      expect(
+        () => canvas.renderOffscreenImage(
+          8,
+          8,
+          (_) => throw StateError('draw boom'),
+        ),
+        throwsStateError,
+      );
+      canvas.dispose();
+      recorder.endRecording().dispose();
+    },
+  );
 
-  test('drawing FlutterVectorImage refreshes LRU position so active textures survive eviction', () async {
-    final imgA = _makeTestPattern(size: 8);
-    final imgB = _makeTestPattern(size: 8);
-    final imgC = _makeTestPattern(size: 8);
-    // Budget fits 2 images (2 * 8*8*4 = 512 bytes), so inserting a 3rd evicts LRU.
-    final cache = FlutterVectorImageCache(maxGpuBytes: 512);
-    addTearDown(cache.clear);
+  test(
+    'drawing FlutterVectorImage refreshes LRU position so active textures survive eviction',
+    () async {
+      final imgA = _makeTestPattern(size: 8);
+      final imgB = _makeTestPattern(size: 8);
+      final imgC = _makeTestPattern(size: 8);
+      // Budget fits 2 images (2 * 8*8*4 = 512 bytes), so inserting a 3rd evicts LRU.
+      final cache = FlutterVectorImageCache(maxGpuBytes: 512);
+      addTearDown(cache.clear);
 
-    final hA = await cache.prepareGpu(imgA);
-    final hB = await cache.prepareGpu(imgB);
-    expect(hA.isDisposed, isFalse);
-    expect(hB.isDisposed, isFalse);
+      final hA = await cache.prepareGpu(imgA);
+      final hB = await cache.prepareGpu(imgB);
+      expect(hA.isDisposed, isFalse);
+      expect(hB.isDisposed, isFalse);
 
-    // Draw hA.vectorImage via FlutterVectorCanvas -> must promote A to MRU.
-    final rec = ui.PictureRecorder();
-    final canvas = FlutterVectorCanvas(ui.Canvas(rec), imageCache: cache);
-    canvas.drawImage(hA.vectorImage, Offset2D.zero, VectorPaint());
-    canvas.dispose();
-    rec.endRecording().dispose();
+      // Draw hA.vectorImage via FlutterVectorCanvas -> must promote A to MRU.
+      final rec = ui.PictureRecorder();
+      final canvas = FlutterVectorCanvas(ui.Canvas(rec), imageCache: cache);
+      canvas.drawImage(hA.vectorImage, Offset2D.zero, VectorPaint());
+      canvas.dispose();
+      rec.endRecording().dispose();
 
-    // Inserting C must evict idle B, NOT actively drawn A.
-    final hC = await cache.prepareGpu(imgC);
-    expect(hA.isDisposed, isFalse);
-    expect(hB.isDisposed, isTrue);
-    expect(hC.isDisposed, isFalse);
+      // Inserting C must evict idle B, NOT actively drawn A.
+      final hC = await cache.prepareGpu(imgC);
+      expect(hA.isDisposed, isFalse);
+      expect(hB.isDisposed, isTrue);
+      expect(hC.isDisposed, isFalse);
 
-    // Drawing disposed B must report a pending/missed image rather than silently caching.
-    hB.vectorImage.dispose();
-    final rec2 = ui.PictureRecorder();
-    final canvas2 = FlutterVectorCanvas(ui.Canvas(rec2), imageCache: cache);
-    canvas2.drawImage(hB.vectorImage, Offset2D.zero, VectorPaint());
-    expect(canvas2.hadPendingImage, isTrue);
-    canvas2.dispose();
-    rec2.endRecording().dispose();
-  });
+      // Drawing disposed B must report a pending/missed image rather than silently caching.
+      hB.vectorImage.dispose();
+      final rec2 = ui.PictureRecorder();
+      final canvas2 = FlutterVectorCanvas(ui.Canvas(rec2), imageCache: cache);
+      canvas2.drawImage(hB.vectorImage, Offset2D.zero, VectorPaint());
+      expect(canvas2.hadPendingImage, isTrue);
+      canvas2.dispose();
+      rec2.endRecording().dispose();
+    },
+  );
 }
 
 final class _FlakyDecoder extends FlutterPlatformImageDecoder {

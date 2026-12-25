@@ -79,55 +79,58 @@ void main() {
       expect(sink.output.vy[0], 0.0);
     });
 
-    test('dashPolyPath handles empty pattern, non-finite offset, and tiny intervals', () {
-      final src = PolyPath()
-        ..beginContour(false)
-        ..addVertex(0, 0)
-        ..addVertex(100, 0)
-        ..endContour();
-      final dst = PolyPath();
-      final scratch = Float64Scratch();
+    test(
+      'dashPolyPath handles empty pattern, non-finite offset, and tiny intervals',
+      () {
+        final src = PolyPath()
+          ..beginContour(false)
+          ..addVertex(0, 0)
+          ..addVertex(100, 0)
+          ..endContour();
+        final dst = PolyPath();
+        final scratch = Float64Scratch();
 
-      // Empty values with positive cycle must not throw RangeError.
-      dashPolyPath(src, Float64List(0), 10.0, 0.0, dst, scratch);
-      expect(dst.contourCount, 0);
+        // Empty values with positive cycle must not throw RangeError.
+        dashPolyPath(src, Float64List(0), 10.0, 0.0, dst, scratch);
+        expect(dst.contourCount, 0);
 
-      // Non-finite offset must not throw or hang.
-      dashPolyPath(
-        src,
-        Float64List.fromList([5.0, 5.0]),
-        10.0,
-        double.nan,
-        dst,
-        scratch,
-      );
-      expect(dst.contourCount, 0);
+        // Non-finite offset must not throw or hang.
+        dashPolyPath(
+          src,
+          Float64List.fromList([5.0, 5.0]),
+          10.0,
+          double.nan,
+          dst,
+          scratch,
+        );
+        expect(dst.contourCount, 0);
 
-      // Tiny intervals where distance + remaining == distance must terminate.
-      dashPolyPath(
-        src,
-        Float64List.fromList([1e-16, 1e-16]),
-        2e-16,
-        0.0,
-        dst,
-        scratch,
-      );
-      // Should terminate cleanly without hanging.
+        // Tiny intervals where distance + remaining == distance must terminate.
+        dashPolyPath(
+          src,
+          Float64List.fromList([1e-16, 1e-16]),
+          2e-16,
+          0.0,
+          dst,
+          scratch,
+        );
+        // Should terminate cleanly without hanging.
 
-      // Negative tiny offset where (-1e-20) % cycle == cycle must not extrapolate backward.
-      dst.clear();
-      dashPolyPath(
-        src,
-        Float64List.fromList([3.0, 7.0]),
-        10.0 + 1e-15,
-        -1e-20,
-        dst,
-        scratch,
-      );
-      for (var i = 0; i < dst.vertexCount; i++) {
-        expect(dst.vx[i], greaterThanOrEqualTo(0.0));
-      }
-    });
+        // Negative tiny offset where (-1e-20) % cycle == cycle must not extrapolate backward.
+        dst.clear();
+        dashPolyPath(
+          src,
+          Float64List.fromList([3.0, 7.0]),
+          10.0 + 1e-15,
+          -1e-20,
+          dst,
+          scratch,
+        );
+        for (var i = 0; i < dst.vertexCount; i++) {
+          expect(dst.vx[i], greaterThanOrEqualTo(0.0));
+        }
+      },
+    );
 
     test('PolygonBoolean handles shallow crossing edges cleanly', () {
       // Two overlapping rectangles whose top edges cross at a very shallow angle
@@ -153,119 +156,128 @@ void main() {
       expect(out.contourCount, greaterThan(0));
     });
 
-    test('PolygonBoolean handles chain of micro-segments without breaking contour', () {
-      // Build a square where the top edge has 100 micro-steps of 5e-8 each
-      // (dx^2 + dy^2 = 2.5e-15 <= 1e-14, total span = 5e-6 > _snapEps 2.5e-6).
-      final a = PolyPath()..beginContour(true);
-      a.addVertex(0, 0);
-      for (var i = 1; i <= 100; i++) {
-        // Bypass addVertex L1 dedup via appendTransformed-like direct vertices
-        // or alternate slightly so L1 > 1e-7 while L2^2 <= 1e-14:
-        // (6e-8, 6e-8) has L1 = 1.2e-7 > 1e-7, L2^2 = 7.2e-15 <= 1e-14!
-        a.addVertex(i * 6e-8, (i.isOdd ? 6e-8 : 0.0));
-      }
-      a
-        ..addVertex(10, 0)
-        ..addVertex(10, 10)
-        ..addVertex(0, 10)
-        ..endContour();
-      final b = PolyPath()
-        ..beginContour(true)
-        ..addVertex(5, 5)
-        ..addVertex(15, 5)
-        ..addVertex(15, 15)
-        ..addVertex(5, 15)
-        ..endContour();
-      final out = PolyPath();
-      final scratch = PolygonBooleanScratch();
-      final ok = booleanPolyPaths(a, b, 2, out, scratch); // union
-      expect(ok, isTrue);
-      expect(out.contourCount, greaterThan(0));
-    });
+    test(
+      'PolygonBoolean handles chain of micro-segments without breaking contour',
+      () {
+        // Build a square where the top edge has 100 micro-steps of 5e-8 each
+        // (dx^2 + dy^2 = 2.5e-15 <= 1e-14, total span = 5e-6 > _snapEps 2.5e-6).
+        final a = PolyPath()..beginContour(true);
+        a.addVertex(0, 0);
+        for (var i = 1; i <= 100; i++) {
+          // Bypass addVertex L1 dedup via appendTransformed-like direct vertices
+          // or alternate slightly so L1 > 1e-7 while L2^2 <= 1e-14:
+          // (6e-8, 6e-8) has L1 = 1.2e-7 > 1e-7, L2^2 = 7.2e-15 <= 1e-14!
+          a.addVertex(i * 6e-8, (i.isOdd ? 6e-8 : 0.0));
+        }
+        a
+          ..addVertex(10, 0)
+          ..addVertex(10, 10)
+          ..addVertex(0, 10)
+          ..endContour();
+        final b = PolyPath()
+          ..beginContour(true)
+          ..addVertex(5, 5)
+          ..addVertex(15, 5)
+          ..addVertex(15, 15)
+          ..addVertex(5, 15)
+          ..endContour();
+        final out = PolyPath();
+        final scratch = PolygonBooleanScratch();
+        final ok = booleanPolyPaths(a, b, 2, out, scratch); // union
+        expect(ok, isTrue);
+        expect(out.contourCount, greaterThan(0));
+      },
+    );
   });
 
   group('Scanline rasterizer & RleSpans regressions', () {
-    test('sparse rasterizer handles negative clipY0 and clears stale _rowHead after trim', () {
-      final r = FtScanlineRasterizer(16);
-      final poly = PolyPath()
-        ..beginContour(true)
-        ..addVertex(2, -4)
-        ..addVertex(8, -4)
-        ..addVertex(8, 4)
-        ..addVertex(2, 4)
-        ..endContour();
-      final spans = RleSpans();
-      addTearDown(spans.dispose);
+    test(
+      'sparse rasterizer handles negative clipY0 and clears stale _rowHead after trim',
+      () {
+        final r = FtScanlineRasterizer(16);
+        final poly = PolyPath()
+          ..beginContour(true)
+          ..addVertex(2, -4)
+          ..addVertex(8, -4)
+          ..addVertex(8, 4)
+          ..addVertex(2, 4)
+          ..endContour();
+        final spans = RleSpans();
+        addTearDown(spans.dispose);
 
-      // clipY0 < 0 forces sparse path; must not throw RangeError on _rowHead[ey].
-      r.rasterizePolyPath(poly, false, spans, 0, -6, 12, 12);
-      expect(spans.spanCount, greaterThan(0));
-      expect(spans.minY, greaterThanOrEqualTo(0));
+        // clipY0 < 0 forces sparse path; must not throw RangeError on _rowHead[ey].
+        r.rasterizePolyPath(poly, false, spans, 0, -6, 12, 12);
+        expect(spans.spanCount, greaterThan(0));
+        expect(spans.minY, greaterThanOrEqualTo(0));
 
-      // Un-swept begin/lineTo followed by trimIfOversized must not leave stale _rowHead.
-      r.begin(0, 0, 16, 16);
-      r.moveTo(1, 1);
-      r.lineTo(1, 10);
-      r.trimIfOversized(aggressive: false);
+        // Un-swept begin/lineTo followed by trimIfOversized must not leave stale _rowHead.
+        r.begin(0, 0, 16, 16);
+        r.moveTo(1, 1);
+        r.lineTo(1, 10);
+        r.trimIfOversized(aggressive: false);
 
-      spans.clear();
-      r.begin(0, 0, 16, 16);
-      r.moveTo(5, 2);
-      r.lineTo(5, 4);
-      r.lineTo(7, 4);
-      r.lineTo(7, 2);
-      r.lineTo(5, 2);
-      r.sweep(false, spans);
-      expect(spans.spanCount, 2);
-      expect(spans.minX, 5);
-      expect(spans.maxX, 7);
-    });
+        spans.clear();
+        r.begin(0, 0, 16, 16);
+        r.moveTo(5, 2);
+        r.lineTo(5, 4);
+        r.lineTo(7, 4);
+        r.lineTo(7, 2);
+        r.lineTo(5, 2);
+        r.sweep(false, spans);
+        expect(spans.spanCount, 2);
+        expect(spans.minX, 5);
+        expect(spans.maxX, 7);
+      },
+    );
 
-    test('FtScanlineRasterizer.rasterizePolyPathSolid rejects invalid stride/x-bounds', () {
-      final r = FtScanlineRasterizer(16);
-      final poly = PolyPath()
-        ..beginContour(true)
-        ..addVertex(0, 0)
-        ..addVertex(10, 0)
-        ..addVertex(10, 5)
-        ..addVertex(0, 5)
-        ..endContour();
-      final dst = Uint32List(80);
-      // Negative stride where firstIdx >= 0 and lastEndIdx <= dst.length!
-      expect(
-        () => r.rasterizePolyPathSolid(
-          poly,
-          false,
-          0,
-          0,
-          10,
-          5,
-          dst,
-          0,
-          10,
-          -10,
-          0xFFFF0000,
-        ),
-        throwsRangeError,
-      );
-      // x0 < dstOriginX where firstIdx >= 0 (cross-row wraparound).
-      expect(
-        () => r.rasterizePolyPathSolid(
-          poly,
-          false,
-          0,
-          1,
-          10,
-          5,
-          dst,
-          5,
-          0,
-          16,
-          0xFFFF0000,
-        ),
-        throwsRangeError,
-      );
-    });
+    test(
+      'FtScanlineRasterizer.rasterizePolyPathSolid rejects invalid stride/x-bounds',
+      () {
+        final r = FtScanlineRasterizer(16);
+        final poly = PolyPath()
+          ..beginContour(true)
+          ..addVertex(0, 0)
+          ..addVertex(10, 0)
+          ..addVertex(10, 5)
+          ..addVertex(0, 5)
+          ..endContour();
+        final dst = Uint32List(80);
+        // Negative stride where firstIdx >= 0 and lastEndIdx <= dst.length!
+        expect(
+          () => r.rasterizePolyPathSolid(
+            poly,
+            false,
+            0,
+            0,
+            10,
+            5,
+            dst,
+            0,
+            10,
+            -10,
+            0xFFFF0000,
+          ),
+          throwsRangeError,
+        );
+        // x0 < dstOriginX where firstIdx >= 0 (cross-row wraparound).
+        expect(
+          () => r.rasterizePolyPathSolid(
+            poly,
+            false,
+            0,
+            1,
+            10,
+            5,
+            dst,
+            5,
+            0,
+            16,
+            0xFFFF0000,
+          ),
+          throwsRangeError,
+        );
+      },
+    );
 
     test('RleSpans.scaleCoverage updates bounding box and clamps opacity', () {
       final spans = RleSpans();
@@ -461,96 +473,96 @@ void main() {
       expect(inPlaceBuf, orderedEquals(outRef));
     });
 
-    test(
-      'SoftwareGradientSampler handles focal outside radius and huge endpoints',
-      () {
-        // Focal at (20, 0) outside circle center (0, 0), radius 10 => k = 1 - 4 = -3.
-        final focalOutside = VectorGradient.radial(
-          Offset2D.zero,
-          10,
-          const [Color32(0xFF000000), Color32(0xFFFFFFFF)],
-          const [0.0, 1.0],
-          focal: const Offset2D(20, 0),
-        );
-        final sampler = SoftwareGradientSampler(focalOutside);
-        // Point at (20, 100) is strictly outside the cone => must be transparent (0).
-        expect(sampler.sample(20, 100), 0);
-        // Point at (30, 0) is behind the focus (dot > 0, no t >= 0 root) => transparent (0).
-        expect(sampler.sample(30, 0), 0);
-        // Point at (10, 0) is on the circle boundary t=1 => white (0xFFFFFFFF).
-        expect(sampler.sample(10, 0), 0xFFFFFFFF);
+    test('SoftwareGradientSampler handles focal outside radius and huge endpoints', () {
+      // Focal at (20, 0) outside circle center (0, 0), radius 10 => k = 1 - 4 = -3.
+      final focalOutside = VectorGradient.radial(
+        Offset2D.zero,
+        10,
+        const [Color32(0xFF000000), Color32(0xFFFFFFFF)],
+        const [0.0, 1.0],
+        focal: const Offset2D(20, 0),
+      );
+      final sampler = SoftwareGradientSampler(focalOutside);
+      // Point at (20, 100) is strictly outside the cone => must be transparent (0).
+      expect(sampler.sample(20, 100), 0);
+      // Point at (30, 0) is behind the focus (dot > 0, no t >= 0 root) => transparent (0).
+      expect(sampler.sample(30, 0), 0);
+      // Point at (10, 0) is on the circle boundary t=1 => white (0xFFFFFFFF).
+      expect(sampler.sample(10, 0), 0xFFFFFFFF);
 
-        // Huge linear gradient endpoints where lengthSquared overflows to infinity.
-        final hugeLinear = VectorGradient.linear(
-          Offset2D.zero,
-          const Offset2D(1e200, 1e200),
-          const [Color32(0xFF000000), Color32(0xFFFFFFFF)],
-          const [0.0, 1.0],
+      // Huge linear gradient endpoints where lengthSquared overflows to infinity.
+      final hugeLinear = VectorGradient.linear(
+        Offset2D.zero,
+        const Offset2D(1e200, 1e200),
+        const [Color32(0xFF000000), Color32(0xFFFFFFFF)],
+        const [0.0, 1.0],
+      );
+      final hugeSampler = SoftwareGradientSampler(hugeLinear);
+      expect(() => hugeSampler.sample(1, 1), returnsNormally);
+    });
+
+    test(
+      'filterVectorPixel and SoftwareVectorCanvas handle extreme/NaN inputs without throwing',
+      () {
+        final hugeMatrix = VectorMatrixFilter([
+          1e308,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+        ]);
+        expect(filterVectorPixel(0xFFFFFFFF, hugeMatrix), 0xFFFFFFFF);
+
+        final backend = SoftwareVectorBackend(preferNative: false);
+        final surface = PixelBufferSurface(16, 16);
+        final canvas = backend.openCanvas(surface);
+        addTearDown(() {
+          canvas.dispose();
+          surface.dispose();
+          backend.dispose();
+        });
+
+        expect(
+          () => canvas.drawRect(
+            const Rect2D.fromLTWH(0, 0, 10, 10),
+            VectorPaint()
+              ..style = VectorStyle.stroke
+              ..strokeWidth = double.nan,
+          ),
+          returnsNormally,
         );
-        final hugeSampler = SoftwareGradientSampler(hugeLinear);
-        expect(() => hugeSampler.sample(1, 1), returnsNormally);
+        expect(
+          () => canvas.drawRoundedRect(
+            const Rect2D.fromLTWH(0, 0, 10, 10),
+            double.nan,
+            VectorPaint(),
+          ),
+          returnsNormally,
+        );
+        expect(() {
+          canvas.saveLayer(
+            const Rect2D.fromLTRB(double.nan, 0, 10, 10),
+            VectorPaint(),
+          );
+          canvas.restore();
+        }, returnsNormally);
       },
     );
-
-    test('filterVectorPixel and SoftwareVectorCanvas handle extreme/NaN inputs without throwing', () {
-      final hugeMatrix = VectorMatrixFilter([
-        1e308,
-        0,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
-      ]);
-      expect(filterVectorPixel(0xFFFFFFFF, hugeMatrix), 0xFFFFFFFF);
-
-      final backend = SoftwareVectorBackend(preferNative: false);
-      final surface = PixelBufferSurface(16, 16);
-      final canvas = backend.openCanvas(surface);
-      addTearDown(() {
-        canvas.dispose();
-        surface.dispose();
-        backend.dispose();
-      });
-
-      expect(
-        () => canvas.drawRect(
-          const Rect2D.fromLTWH(0, 0, 10, 10),
-          VectorPaint()
-            ..style = VectorStyle.stroke
-            ..strokeWidth = double.nan,
-        ),
-        returnsNormally,
-      );
-      expect(
-        () => canvas.drawRoundedRect(
-          const Rect2D.fromLTWH(0, 0, 10, 10),
-          double.nan,
-          VectorPaint(),
-        ),
-        returnsNormally,
-      );
-      expect(() {
-        canvas.saveLayer(
-          const Rect2D.fromLTRB(double.nan, 0, 10, 10),
-          VectorPaint(),
-        );
-        canvas.restore();
-      }, returnsNormally);
-    });
 
     test('PixelBufferSurface rejects overflowing rowStride', () {
       expect(
@@ -585,20 +597,23 @@ void main() {
   });
 
   group('Native FFI & C kernel regressions', () {
-    test('NativePixelBuffer and NativeSpansBuffer dispose invalidates typedList and blocks UAF', () {
-      final px = NativePixelBuffer(8);
-      px.dispose();
-      px.dispose(); // idempotent
-      expect(px.typedList, isEmpty);
-      expect(() => px.reallocate(16, 4), throwsStateError);
-      expect(() => px.slice(0, 4), throwsStateError);
+    test(
+      'NativePixelBuffer and NativeSpansBuffer dispose invalidates typedList and blocks UAF',
+      () {
+        final px = NativePixelBuffer(8);
+        px.dispose();
+        px.dispose(); // idempotent
+        expect(px.typedList, isEmpty);
+        expect(() => px.reallocate(16, 4), throwsStateError);
+        expect(() => px.slice(0, 4), throwsStateError);
 
-      final sp = NativeSpansBuffer(8);
-      sp.dispose();
-      sp.dispose(); // idempotent
-      expect(sp.typedList, isEmpty);
-      expect(() => sp.reallocate(16, 4), throwsStateError);
-    });
+        final sp = NativeSpansBuffer(8);
+        sp.dispose();
+        sp.dispose(); // idempotent
+        expect(sp.typedList, isEmpty);
+        expect(() => sp.reallocate(16, 4), throwsStateError);
+      },
+    );
 
     test(
       'NativeCoverageWorkspace and NativeTileEngine dispose are idempotent',
@@ -615,28 +630,31 @@ void main() {
       },
     );
 
-    test('NativeCoverageWorkspace.raster handles zero-length spans and invalid contour indices', () {
-      final cov = NativeCoverageWorkspace.tryCreate();
-      if (cov == null) return;
-      addTearDown(cov.dispose);
+    test(
+      'NativeCoverageWorkspace.raster handles zero-length spans and invalid contour indices',
+      () {
+        final cov = NativeCoverageWorkspace.tryCreate();
+        if (cov == null) return;
+        addTearDown(cov.dispose);
 
-      final vx = Float32List.fromList([1, 5, 5, 1]);
-      final vy = Float32List.fromList([1, 1, 5, 5]);
-      final s = Int32List.fromList([0]);
-      final e = Int32List.fromList([4]);
+        final vx = Float32List.fromList([1, 5, 5, 1]);
+        final vy = Float32List.fromList([1, 1, 5, 5]);
+        final s = Int32List.fromList([0]);
+        final e = Int32List.fromList([4]);
 
-      final zeroSpans = NativeSpansBuffer(0);
-      addTearDown(zeroSpans.dispose);
-      // Must not infinite-loop on 0 * 2 == 0!
-      final n = cov.raster(vx, vy, s, e, 4, 1, false, 0, 0, 8, 8, zeroSpans);
-      expect(n, anyOf(equals(-2), greaterThan(0)));
+        final zeroSpans = NativeSpansBuffer(0);
+        addTearDown(zeroSpans.dispose);
+        // Must not infinite-loop on 0 * 2 == 0!
+        final n = cov.raster(vx, vy, s, e, 4, 1, false, 0, 0, 8, 8, zeroSpans);
+        expect(n, anyOf(equals(-2), greaterThan(0)));
 
-      // Malformed contour end > nv must return -2, not read OOB in fallback.
-      final badE = Int32List.fromList([999999]);
-      final spans = NativeSpansBuffer(16);
-      addTearDown(spans.dispose);
-      expect(cov.raster(vx, vy, s, badE, 4, 1, false, 0, 0, 8, 8, spans), -2);
-    });
+        // Malformed contour end > nv must return -2, not read OOB in fallback.
+        final badE = Int32List.fromList([999999]);
+        final spans = NativeSpansBuffer(16);
+        addTearDown(spans.dispose);
+        expect(cov.raster(vx, vy, s, badE, 4, 1, false, 0, 0, 8, 8, spans), -2);
+      },
+    );
 
     test('nativeGradientSpans clamps opacity > 255 and <= 0 consistently', () {
       if (!isNativeGradientSupported) return;
@@ -706,38 +724,41 @@ void main() {
       expect(dst.typedList.sublist(0, 4), everyElement(0));
     });
 
-    test('NativeTileEngine mid-frame flush + final flush does not crash next frame', () {
-      final cov = NativeCoverageWorkspace.tryCreate();
-      if (cov == null) return;
-      final tile = NativeTileEngine.tryCreate(cov);
-      if (tile == null) {
-        cov.dispose();
-        return;
-      }
-      addTearDown(() {
-        tile.dispose();
-        cov.dispose();
-      });
+    test(
+      'NativeTileEngine mid-frame flush + final flush does not crash next frame',
+      () {
+        final cov = NativeCoverageWorkspace.tryCreate();
+        if (cov == null) return;
+        final tile = NativeTileEngine.tryCreate(cov);
+        if (tile == null) {
+          cov.dispose();
+          return;
+        }
+        addTearDown(() {
+          tile.dispose();
+          cov.dispose();
+        });
 
-      final dst = NativePixelBuffer(16 * 16);
-      addTearDown(dst.dispose);
-      final vx = Float32List.fromList([2, 10, 10, 2]);
-      final vy = Float32List.fromList([2, 2, 10, 10]);
-      final s = Int32List.fromList([0]);
-      final e = Int32List.fromList([4]);
+        final dst = NativePixelBuffer(16 * 16);
+        addTearDown(dst.dispose);
+        final vx = Float32List.fromList([2, 10, 10, 2]);
+        final vy = Float32List.fromList([2, 2, 10, 10]);
+        final s = Int32List.fromList([0]);
+        final e = Int32List.fromList([4]);
 
-      // Frame 1: mid-frame flush with 0 prior commands, then push + final flush.
-      tile.beginFrame(16, 16, temporalMode: true, dstHasPrev: false);
-      tile.flush(dst, 0, 0, 16, loadBackdrop: false, isFinal: false);
-      tile.pushPoly(vx, vy, s, e, 4, 1, 0, 0, 16, 16, false, 0xFFFF0000);
-      tile.flush(dst, 0, 0, 16, loadBackdrop: true, isFinal: true);
+        // Frame 1: mid-frame flush with 0 prior commands, then push + final flush.
+        tile.beginFrame(16, 16, temporalMode: true, dstHasPrev: false);
+        tile.flush(dst, 0, 0, 16, loadBackdrop: false, isFinal: false);
+        tile.pushPoly(vx, vy, s, e, 4, 1, 0, 0, 16, 16, false, 0xFFFF0000);
+        tile.flush(dst, 0, 0, 16, loadBackdrop: true, isFinal: true);
 
-      // Frame 2: previously dereferenced NULL prev_sigs!
-      tile.beginFrame(16, 16, temporalMode: true, dstHasPrev: false);
-      tile.pushPoly(vx, vy, s, e, 4, 1, 0, 0, 16, 16, false, 0xFF00FF00);
-      tile.flush(dst, 0, 0, 16, loadBackdrop: false, isFinal: true);
-      expect(dst.typedList[4 * 16 + 4], 0xFF00FF00);
-    });
+        // Frame 2: previously dereferenced NULL prev_sigs!
+        tile.beginFrame(16, 16, temporalMode: true, dstHasPrev: false);
+        tile.pushPoly(vx, vy, s, e, 4, 1, 0, 0, 16, 16, false, 0xFF00FF00);
+        tile.flush(dst, 0, 0, 16, loadBackdrop: false, isFinal: true);
+        expect(dst.typedList[4 * 16 + 4], 0xFF00FF00);
+      },
+    );
 
     test(
       'NativeTileEngine.flush rejects undersized dst or positive origin safely',
@@ -767,35 +788,38 @@ void main() {
       },
     );
 
-    test('NativeCoverageWorkspace handles wide offscreen edge (x < -32768) without 32-bit overflow', () {
-      final cov = NativeCoverageWorkspace.tryCreate();
-      if (cov == null) return;
-      addTearDown(cov.dispose);
+    test(
+      'NativeCoverageWorkspace handles wide offscreen edge (x < -32768) without 32-bit overflow',
+      () {
+        final cov = NativeCoverageWorkspace.tryCreate();
+        if (cov == null) return;
+        addTearDown(cov.dispose);
 
-      // Edge from (-40000, 0) to (1.5, 1) has span=2 (1-0+1 < 3) on row 0,
-      // triggering (((ex1 + 1) << 8) - x1) * delta signed 32-bit overflow in C!
-      final poly = PolyPath()
-        ..beginContour(true)
-        ..addVertex(-40000, 0)
-        ..addVertex(1.5, 1)
-        ..addVertex(1.5, 8)
-        ..addVertex(-40000, 8)
-        ..endContour();
-      final dartBackend = SoftwareVectorBackend(preferNative: false);
-      final nativeBackend = SoftwareVectorBackend(preferNative: true);
-      final sDart = PixelBufferSurface(16, 8);
-      final sNative = PixelBufferSurface(16, 8);
-      addTearDown(() {
-        dartBackend.dispose();
-        nativeBackend.dispose();
-        sDart.dispose();
-        sNative.dispose();
-      });
-      final paint = VectorPaint()..color = const Color32(0xFFFF0000);
-      dartBackend.drawPolyPath(sDart, poly, paint);
-      nativeBackend.drawPolyPath(sNative, poly, paint);
-      expect(sNative.buffer.typedList, orderedEquals(sDart.buffer.typedList));
-    });
+        // Edge from (-40000, 0) to (1.5, 1) has span=2 (1-0+1 < 3) on row 0,
+        // triggering (((ex1 + 1) << 8) - x1) * delta signed 32-bit overflow in C!
+        final poly = PolyPath()
+          ..beginContour(true)
+          ..addVertex(-40000, 0)
+          ..addVertex(1.5, 1)
+          ..addVertex(1.5, 8)
+          ..addVertex(-40000, 8)
+          ..endContour();
+        final dartBackend = SoftwareVectorBackend(preferNative: false);
+        final nativeBackend = SoftwareVectorBackend(preferNative: true);
+        final sDart = PixelBufferSurface(16, 8);
+        final sNative = PixelBufferSurface(16, 8);
+        addTearDown(() {
+          dartBackend.dispose();
+          nativeBackend.dispose();
+          sDart.dispose();
+          sNative.dispose();
+        });
+        final paint = VectorPaint()..color = const Color32(0xFFFF0000);
+        dartBackend.drawPolyPath(sDart, poly, paint);
+        nativeBackend.drawPolyPath(sNative, poly, paint);
+        expect(sNative.buffer.typedList, orderedEquals(sDart.buffer.typedList));
+      },
+    );
 
     test('NativeTileEngine rejects out-of-bounds contour indices safely', () {
       final cov = NativeCoverageWorkspace.tryCreate();
@@ -932,49 +956,52 @@ void main() {
       }
     });
 
-    test('SoftwareVectorCanvas clamps out-of-bounds compositeSurfaces, compositeScratchSurface, and drawImageRect src', () {
-      for (final preferNative in [false, true]) {
-        final backend = SoftwareVectorBackend(preferNative: preferNative);
-        final dst = PixelBufferSurface(10, 10);
-        final src = PixelBufferSurface(6, 6);
-        addTearDown(() {
-          backend.dispose();
-          dst.dispose();
-          src.dispose();
-        });
-        src.buffer.typedList.fillRange(
-          0,
-          src.buffer.typedList.length,
-          0xFF00FF00,
-        );
-        final canvas = backend.openCanvas(dst);
-        addTearDown(canvas.dispose);
+    test(
+      'SoftwareVectorCanvas clamps out-of-bounds compositeSurfaces, compositeScratchSurface, and drawImageRect src',
+      () {
+        for (final preferNative in [false, true]) {
+          final backend = SoftwareVectorBackend(preferNative: preferNative);
+          final dst = PixelBufferSurface(10, 10);
+          final src = PixelBufferSurface(6, 6);
+          addTearDown(() {
+            backend.dispose();
+            dst.dispose();
+            src.dispose();
+          });
+          src.buffer.typedList.fillRange(
+            0,
+            src.buffer.typedList.length,
+            0xFF00FF00,
+          );
+          final canvas = backend.openCanvas(dst);
+          addTearDown(canvas.dispose);
 
-        // Must not throw RangeError on negative or overflowing destination origins.
-        canvas.compositeScratchSurface(src, -3, -2);
-        expect(dst.buffer.typedList[0], 0xFF00FF00);
-        expect(dst.buffer.typedList[3 * 10 + 2], 0xFF00FF00);
-        expect(dst.buffer.typedList[4 * 10 + 3], 0);
+          // Must not throw RangeError on negative or overflowing destination origins.
+          canvas.compositeScratchSurface(src, -3, -2);
+          expect(dst.buffer.typedList[0], 0xFF00FF00);
+          expect(dst.buffer.typedList[3 * 10 + 2], 0xFF00FF00);
+          expect(dst.buffer.typedList[4 * 10 + 3], 0);
 
-        dst.buffer.typedList.fillRange(0, dst.buffer.typedList.length, 0);
-        canvas.compositeSurfaces(dst, 7, 8, src, 0, 0, 6, 6, opacity: 300);
-        expect(dst.buffer.typedList[8 * 10 + 7], 0xFF00FF00);
-        expect(dst.buffer.typedList[9 * 10 + 9], 0xFF00FF00);
+          dst.buffer.typedList.fillRange(0, dst.buffer.typedList.length, 0);
+          canvas.compositeSurfaces(dst, 7, 8, src, 0, 0, 6, 6, opacity: 300);
+          expect(dst.buffer.typedList[8 * 10 + 7], 0xFF00FF00);
+          expect(dst.buffer.typedList[9 * 10 + 9], 0xFF00FF00);
 
-        // Out-of-bounds src (-10..10 on 10x10 image) must map the valid [0..10]
-        // slice only to the right half of dst [5..10), not stretch across [0..10).
-        dst.buffer.typedList.fillRange(0, dst.buffer.typedList.length, 0);
-        final imgPx = Uint32List(10 * 10)..fillRange(0, 100, 0xFFFF0000);
-        final img = PixelVectorImage.fromPremultipliedBgra(10, 10, imgPx);
-        canvas.drawImageRect(
-          img,
-          const Rect2D.fromLTRB(-10, 0, 10, 10),
-          const Rect2D.fromLTRB(0, 0, 10, 10),
-          VectorPaint(),
-        );
-        expect(dst.buffer.typedList[5 * 10 + 2], 0);
-        expect(dst.buffer.typedList[5 * 10 + 7], 0xFFFF0000);
-      }
-    });
+          // Out-of-bounds src (-10..10 on 10x10 image) must map the valid [0..10]
+          // slice only to the right half of dst [5..10), not stretch across [0..10).
+          dst.buffer.typedList.fillRange(0, dst.buffer.typedList.length, 0);
+          final imgPx = Uint32List(10 * 10)..fillRange(0, 100, 0xFFFF0000);
+          final img = PixelVectorImage.fromPremultipliedBgra(10, 10, imgPx);
+          canvas.drawImageRect(
+            img,
+            const Rect2D.fromLTRB(-10, 0, 10, 10),
+            const Rect2D.fromLTRB(0, 0, 10, 10),
+            VectorPaint(),
+          );
+          expect(dst.buffer.typedList[5 * 10 + 2], 0);
+          expect(dst.buffer.typedList[5 * 10 + 7], 0xFFFF0000);
+        }
+      },
+    );
   });
 }

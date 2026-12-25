@@ -32,8 +32,11 @@ class FastLottieExampleApp extends StatelessWidget {
                   LottieTarget.slot('fill').rgb(0xA7F3D0),
                   LottieTarget.slot('stroke').rgb(0x065F46),
                   LottieTarget.slot('accent').rgb(0xF59E0B),
-                  LottieTarget.path(['Compass', 'Outline', '**'])
-                      .strokeWidth(12),
+                  LottieTarget.path([
+                    'Compass',
+                    'Outline',
+                    '**',
+                  ]).strokeWidth(12),
                 ],
               ),
             ),

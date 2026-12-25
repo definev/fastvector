@@ -10,223 +10,233 @@ import 'package:fastlottie_core/src/cache/rle32.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('C SIMD FLR32 encode/decode/fingerprint matches Dart Rle32Codec bit-for-bit', () {
-    final rng = Random(2026);
-    for (final (fullW, fullH) in const [
-      (1, 1),
-      (3, 5),
-      (17, 13),
-      (53, 45),
-      (128, 96),
-      (288, 288),
-      (512, 512),
-    ]) {
-      final fullPx = fullW * fullH;
-      const srcBase = 5;
-      final src = Uint32List(srcBase + fullPx + 5);
+  test(
+    'C SIMD FLR32 encode/decode/fingerprint matches Dart Rle32Codec bit-for-bit',
+    () {
+      final rng = Random(2026);
+      for (final (fullW, fullH) in const [
+        (1, 1),
+        (3, 5),
+        (17, 13),
+        (53, 45),
+        (128, 96),
+        (288, 288),
+        (512, 512),
+      ]) {
+        final fullPx = fullW * fullH;
+        const srcBase = 5;
+        final src = Uint32List(srcBase + fullPx + 5);
 
-      for (final mode in const ['zero_and_solid', 'mixed_runs', 'noise']) {
-        src.fillRange(0, src.length, 0);
-        final cropX = fullW > 4 ? 2 : 0;
-        final cropY = fullH > 4 ? 1 : 0;
-        final cropW = fullW > 4 ? fullW - 3 : fullW;
-        final cropH = fullH > 4 ? fullH - 2 : fullH;
-        final cropPx = cropW * cropH;
+        for (final mode in const ['zero_and_solid', 'mixed_runs', 'noise']) {
+          src.fillRange(0, src.length, 0);
+          final cropX = fullW > 4 ? 2 : 0;
+          final cropY = fullH > 4 ? 1 : 0;
+          final cropW = fullW > 4 ? fullW - 3 : fullW;
+          final cropH = fullH > 4 ? fullH - 2 : fullH;
+          final cropPx = cropW * cropH;
 
-        for (var y = 0; y < cropH; y++) {
-          final row = srcBase + (cropY + y) * fullW + cropX;
-          for (var x = 0; x < cropW; x++) {
-            if (mode == 'zero_and_solid') {
-              src[row + x] = (x + y) % 11 < 6
-                  ? 0
-                  : (y.isEven ? 0xFF112233 : 0xCC445566);
-            } else if (mode == 'mixed_runs') {
-              if (x < cropW ~/ 3) {
-                src[row + x] = 0;
-              } else if (x < (cropW * 2) ~/ 3) {
-                src[row + x] = 0xFFAA00BB;
+          for (var y = 0; y < cropH; y++) {
+            final row = srcBase + (cropY + y) * fullW + cropX;
+            for (var x = 0; x < cropW; x++) {
+              if (mode == 'zero_and_solid') {
+                src[row + x] = (x + y) % 11 < 6
+                    ? 0
+                    : (y.isEven ? 0xFF112233 : 0xCC445566);
+              } else if (mode == 'mixed_runs') {
+                if (x < cropW ~/ 3) {
+                  src[row + x] = 0;
+                } else if (x < (cropW * 2) ~/ 3) {
+                  src[row + x] = 0xFFAA00BB;
+                } else {
+                  src[row + x] = 0xFF000000 | rng.nextInt(0xFFFFFF);
+                }
               } else {
+                // High-entropy noise exercises incompressible raw fallback.
                 src[row + x] = 0xFF000000 | rng.nextInt(0xFFFFFF);
               }
-            } else {
-              // High-entropy noise exercises incompressible raw fallback.
-              src[row + x] = 0xFF000000 | rng.nextInt(0xFFFFFF);
-            }
-          }
-        }
-
-        final nativeDst = Uint32List(cropPx);
-        final dartDst = Uint32List(cropPx);
-
-        final nativeEnc = encodeRle32CroppedNative(
-          src,
-          srcBase,
-          fullW,
-          fullW,
-          fullH,
-          cropX,
-          cropY,
-          cropW,
-          cropH,
-          nativeDst,
-          cropPx,
-          computeFp: true,
-        );
-        expect(nativeEnc, isNotNull, reason: '${fullW}x$fullH $mode');
-        final dartEnc = Rle32Codec.encodeCropped(
-          src,
-          srcBase,
-          fullW,
-          fullW,
-          fullH,
-          cropX,
-          cropY,
-          cropW,
-          cropH,
-          dartDst,
-          cropPx,
-          computeFp: true,
-        );
-        expect(nativeEnc!.writtenWords, dartEnc.writtenWords);
-        expect((nativeEnc.fpHi, nativeEnc.fpLo), (dartEnc.fpHi, dartEnc.fpLo));
-
-        // Standalone fingerprint must match fused encode fingerprint identically.
-        final standaloneNativeFp = fingerprintCroppedU32Native(
-          src,
-          srcBase,
-          fullW,
-          fullW,
-          fullH,
-          cropX,
-          cropY,
-          cropW,
-          cropH,
-        );
-        final standaloneDartFp = Rle32Codec.fingerprintCropped(
-          src,
-          srcBase,
-          fullW,
-          fullW,
-          fullH,
-          cropX,
-          cropY,
-          cropW,
-          cropH,
-        );
-        expect(standaloneNativeFp, (dartEnc.fpHi, dartEnc.fpLo));
-        expect(standaloneDartFp, (dartEnc.fpHi, dartEnc.fpLo));
-
-        if (dartEnc.writtenWords > 0) {
-          expect(
-            nativeDst.sublist(0, nativeEnc.writtenWords),
-            orderedEquals(dartDst.sublist(0, dartEnc.writtenWords)),
-          );
-
-          // 1. Contiguous decode parity.
-          final outNative = Uint32List(cropPx + 6)
-            ..fillRange(0, cropPx + 6, 0xA5A5A5A5);
-          final outDart = Uint32List(cropPx + 6)
-            ..fillRange(0, cropPx + 6, 0xA5A5A5A5);
-          expect(
-            decodeRle32StridedNative(
-              nativeDst,
-              nativeEnc.writtenWords,
-              outNative,
-              3,
-              cropW,
-              0,
-              0,
-              cropW,
-              cropH,
-            ),
-            isTrue,
-          );
-          expect(
-            Rle32Codec.decodeStrided(
-              dartDst,
-              dartEnc.writtenWords,
-              outDart,
-              3,
-              cropW,
-              0,
-              0,
-              cropW,
-              cropH,
-            ),
-            isTrue,
-          );
-          expect(outNative, orderedEquals(outDart));
-          expect(outNative.take(3), everyElement(0xA5A5A5A5));
-          expect(outNative.skip(cropPx + 3), everyElement(0xA5A5A5A5));
-          for (var y = 0; y < cropH; y++) {
-            for (var x = 0; x < cropW; x++) {
-              expect(
-                outNative[3 + y * cropW + x],
-                src[srcBase + (cropY + y) * fullW + cropX + x],
-              );
             }
           }
 
-          // 2. Strided sub-rect decode into larger union buffer with sentinel margins.
-          final stride = cropW + 7;
-          final unionH = cropH + 5;
-          const dstX = 3;
-          const dstY = 2;
-          const dstBase = 4;
-          const sentinel = 0xDEADBEEF;
-          final stridedNative = Uint32List(dstBase + stride * unionH + 4)
-            ..fillRange(0, dstBase + stride * unionH + 4, sentinel);
-          final stridedDart = Uint32List(dstBase + stride * unionH + 4)
-            ..fillRange(0, dstBase + stride * unionH + 4, sentinel);
-          expect(
-            decodeRle32StridedNative(
-              nativeDst,
-              nativeEnc.writtenWords,
-              stridedNative,
-              dstBase,
-              stride,
-              dstX,
-              dstY,
-              cropW,
-              cropH,
-            ),
-            isTrue,
+          final nativeDst = Uint32List(cropPx);
+          final dartDst = Uint32List(cropPx);
+
+          final nativeEnc = encodeRle32CroppedNative(
+            src,
+            srcBase,
+            fullW,
+            fullW,
+            fullH,
+            cropX,
+            cropY,
+            cropW,
+            cropH,
+            nativeDst,
+            cropPx,
+            computeFp: true,
           );
-          expect(
-            Rle32Codec.decodeStrided(
-              dartDst,
-              dartEnc.writtenWords,
-              stridedDart,
-              dstBase,
-              stride,
-              dstX,
-              dstY,
-              cropW,
-              cropH,
-            ),
-            isTrue,
+          expect(nativeEnc, isNotNull, reason: '${fullW}x$fullH $mode');
+          final dartEnc = Rle32Codec.encodeCropped(
+            src,
+            srcBase,
+            fullW,
+            fullW,
+            fullH,
+            cropX,
+            cropY,
+            cropW,
+            cropH,
+            dartDst,
+            cropPx,
+            computeFp: true,
           );
-          expect(stridedNative, orderedEquals(stridedDart));
-          for (var y = 0; y < unionH; y++) {
-            for (var x = 0; x < stride; x++) {
-              final actual = stridedNative[dstBase + y * stride + x];
-              if (x >= dstX &&
-                  x < dstX + cropW &&
-                  y >= dstY &&
-                  y < dstY + cropH) {
+          expect(nativeEnc!.writtenWords, dartEnc.writtenWords);
+          expect(
+            (nativeEnc.fpHi, nativeEnc.fpLo),
+            (dartEnc.fpHi, dartEnc.fpLo),
+          );
+
+          // Standalone fingerprint must match fused encode fingerprint identically.
+          final standaloneNativeFp = fingerprintCroppedU32Native(
+            src,
+            srcBase,
+            fullW,
+            fullW,
+            fullH,
+            cropX,
+            cropY,
+            cropW,
+            cropH,
+          );
+          final standaloneDartFp = Rle32Codec.fingerprintCropped(
+            src,
+            srcBase,
+            fullW,
+            fullW,
+            fullH,
+            cropX,
+            cropY,
+            cropW,
+            cropH,
+          );
+          expect(standaloneNativeFp, (dartEnc.fpHi, dartEnc.fpLo));
+          expect(standaloneDartFp, (dartEnc.fpHi, dartEnc.fpLo));
+
+          if (dartEnc.writtenWords > 0) {
+            expect(
+              nativeDst.sublist(0, nativeEnc.writtenWords),
+              orderedEquals(dartDst.sublist(0, dartEnc.writtenWords)),
+            );
+
+            // 1. Contiguous decode parity.
+            final outNative = Uint32List(cropPx + 6)
+              ..fillRange(0, cropPx + 6, 0xA5A5A5A5);
+            final outDart = Uint32List(cropPx + 6)
+              ..fillRange(0, cropPx + 6, 0xA5A5A5A5);
+            expect(
+              decodeRle32StridedNative(
+                nativeDst,
+                nativeEnc.writtenWords,
+                outNative,
+                3,
+                cropW,
+                0,
+                0,
+                cropW,
+                cropH,
+              ),
+              isTrue,
+            );
+            expect(
+              Rle32Codec.decodeStrided(
+                dartDst,
+                dartEnc.writtenWords,
+                outDart,
+                3,
+                cropW,
+                0,
+                0,
+                cropW,
+                cropH,
+              ),
+              isTrue,
+            );
+            expect(outNative, orderedEquals(outDart));
+            expect(outNative.take(3), everyElement(0xA5A5A5A5));
+            expect(outNative.skip(cropPx + 3), everyElement(0xA5A5A5A5));
+            for (var y = 0; y < cropH; y++) {
+              for (var x = 0; x < cropW; x++) {
                 expect(
-                  actual,
-                  src[srcBase + (cropY + y - dstY) * fullW + cropX + x - dstX],
+                  outNative[3 + y * cropW + x],
+                  src[srcBase + (cropY + y) * fullW + cropX + x],
                 );
-              } else {
-                expect(actual, sentinel);
+              }
+            }
+
+            // 2. Strided sub-rect decode into larger union buffer with sentinel margins.
+            final stride = cropW + 7;
+            final unionH = cropH + 5;
+            const dstX = 3;
+            const dstY = 2;
+            const dstBase = 4;
+            const sentinel = 0xDEADBEEF;
+            final stridedNative = Uint32List(dstBase + stride * unionH + 4)
+              ..fillRange(0, dstBase + stride * unionH + 4, sentinel);
+            final stridedDart = Uint32List(dstBase + stride * unionH + 4)
+              ..fillRange(0, dstBase + stride * unionH + 4, sentinel);
+            expect(
+              decodeRle32StridedNative(
+                nativeDst,
+                nativeEnc.writtenWords,
+                stridedNative,
+                dstBase,
+                stride,
+                dstX,
+                dstY,
+                cropW,
+                cropH,
+              ),
+              isTrue,
+            );
+            expect(
+              Rle32Codec.decodeStrided(
+                dartDst,
+                dartEnc.writtenWords,
+                stridedDart,
+                dstBase,
+                stride,
+                dstX,
+                dstY,
+                cropW,
+                cropH,
+              ),
+              isTrue,
+            );
+            expect(stridedNative, orderedEquals(stridedDart));
+            for (var y = 0; y < unionH; y++) {
+              for (var x = 0; x < stride; x++) {
+                final actual = stridedNative[dstBase + y * stride + x];
+                if (x >= dstX &&
+                    x < dstX + cropW &&
+                    y >= dstY &&
+                    y < dstY + cropH) {
+                  expect(
+                    actual,
+                    src[srcBase +
+                        (cropY + y - dstY) * fullW +
+                        cropX +
+                        x -
+                        dstX],
+                  );
+                } else {
+                  expect(actual, sentinel);
+                }
               }
             }
           }
         }
       }
-    }
-  });
+    },
+  );
 
   test(
     'FLR32 native and Dart decoders reject malformed/truncated streams safely',
@@ -287,191 +297,197 @@ void main() {
     },
   );
 
-  test('BitstreamStore Cropped FLR32 RAM matches .flcache v3 disk hits and preserves canonical fingerprints', () {
-    const w = 64, h = 64, totalFrames = 3;
-    final frames = List<Uint32List>.generate(totalFrames, (i) {
-      final buf = Uint32List(w * h);
-      if (i == 0) {
-        // Frame 0: completely empty (0 bytes in L1 RAM).
+  test(
+    'BitstreamStore Cropped FLR32 RAM matches .flcache v3 disk hits and preserves canonical fingerprints',
+    () {
+      const w = 64, h = 64, totalFrames = 3;
+      final frames = List<Uint32List>.generate(totalFrames, (i) {
+        final buf = Uint32List(w * h);
+        if (i == 0) {
+          // Frame 0: completely empty (0 bytes in L1 RAM).
+          return buf;
+        }
+        // Frame 1 & 2: small solid+edge rectangle centered in 64x64.
+        for (var y = 18; y < 44; y++) {
+          for (var x = 20; x < 48; x++) {
+            buf[y * w + x] = x == 20 ? (0x80102030 + i) : (0xFF336699 + i * 16);
+          }
+        }
         return buf;
-      }
-      // Frame 1 & 2: small solid+edge rectangle centered in 64x64.
-      for (var y = 18; y < 44; y++) {
-        for (var x = 20; x < 48; x++) {
-          buf[y * w + x] = x == 20 ? (0x80102030 + i) : (0xFF336699 + i * 16);
-        }
-      }
-      return buf;
-    });
+      });
 
-    final dir = Directory.systemTemp.createTempSync('fastlottie_flr32_');
-    addTearDown(() {
-      if (dir.existsSync()) dir.deleteSync(recursive: true);
-    });
-    final store = BitstreamStore(
-      diskCacheDirectory: dir.path,
-      maximumRamBytes: 1024 * 1024,
-    );
-    addTearDown(store.dispose);
-    final scratch = Lz4Scratch();
-
-    final fps = <(int, int)>[];
-    for (var i = 0; i < totalFrames; i++) {
-      final res = store.storeFrameU32(
-        entryKey: 'flr32_clip',
-        width: w,
-        height: h,
-        totalFrames: totalFrames,
-        poster: false,
-        frameIndex: i,
-        srcPixels: frames[i],
-        scratch: scratch,
+      final dir = Directory.systemTemp.createTempSync('fastlottie_flr32_');
+      addTearDown(() {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      final store = BitstreamStore(
+        diskCacheDirectory: dir.path,
+        maximumRamBytes: 1024 * 1024,
       );
-      fps.add((res.fpHi, res.fpLo));
-      if (i == 0) {
-        expect(res.compressedBytes, 0);
-      } else {
-        expect(res.compressedBytes, lessThan(28 * 26 * 4));
-      }
-    }
+      addTearDown(store.dispose);
+      final scratch = Lz4Scratch();
 
-    // 1. RAM peek & strided decode match source pixels.
-    final out = Uint32List(w * h);
-    for (var i = 0; i < totalFrames; i++) {
-      final ref = store.peekRamFrame('flr32_clip', i);
-      expect(ref, isNotNull);
-      expect((ref!.fpHi, ref.fpLo), fps[i]);
-      out.fillRange(0, out.length, 0xCAFEBABE);
-      expect(
-        store.tryReadFrameU32(
+      final fps = <(int, int)>[];
+      for (var i = 0; i < totalFrames; i++) {
+        final res = store.storeFrameU32(
           entryKey: 'flr32_clip',
           width: w,
           height: h,
           totalFrames: totalFrames,
           poster: false,
           frameIndex: i,
-          dstPixels: out,
-        ),
-        isTrue,
-      );
-      expect(out, orderedEquals(frames[i]));
-      expect((store.lastFrameFpHi, store.lastFrameFpLo), fps[i]);
-    }
-
-    // 2. Clear RAM -> disk .flcache v3 hit promotes back to Cropped FLR32 with
-    //    identical canonical 64-bit fingerprints and pixels!
-    store.clearRam();
-    expect(store.ramBytes, 0);
-    for (var i = 0; i < totalFrames; i++) {
-      out.fillRange(0, out.length, 0x12345678);
-      expect(
-        store.tryReadFrameU32(
-          entryKey: 'flr32_clip',
-          width: w,
-          height: h,
-          totalFrames: totalFrames,
-          poster: false,
-          frameIndex: i,
-          dstPixels: out,
-        ),
-        isTrue,
-      );
-      expect(out, orderedEquals(frames[i]));
-      expect((store.lastFrameFpHi, store.lastFrameFpLo), fps[i]);
-      expect(store.peekRamFrame('flr32_clip', i), isNotNull);
-    }
-  });
-
-  test('FLR32 decodeStridedToBytes matches decodeStrided with and without skipZeroRuns', () {
-    const fullW = 64, fullH = 48;
-    const cropX = 7, cropY = 5, cropW = 41, cropH = 29;
-    final src = Uint32List(fullW * fullH);
-    for (var y = cropY; y < cropY + cropH; y++) {
-      for (var x = cropX; x < cropX + cropW; x++) {
-        final dx = x - cropX;
-        final dy = y - cropY;
-        if ((dy % 5) == 0 && dx > 4 && dx < cropW - 4) {
-          src[y * fullW + x] = 0; // long zero run spanning edges
-        } else if (dx >= 10 && dx < 32) {
-          src[y * fullW + x] = 0xFF112233 + dy * 7; // long repeat run (>8 px)
+          srcPixels: frames[i],
+          scratch: scratch,
+        );
+        fps.add((res.fpHi, res.fpLo));
+        if (i == 0) {
+          expect(res.compressedBytes, 0);
         } else {
-          src[y * fullW + x] = 0x80000000 | ((x * 37) << 16) | (y * 13);
+          expect(res.compressedBytes, lessThan(28 * 26 * 4));
         }
       }
-    }
-    final encoded = Uint32List(cropW * cropH);
-    final res = Rle32Codec.encodeCropped(
-      src,
-      0,
-      fullW,
-      fullW,
-      fullH,
-      cropX,
-      cropY,
-      cropW,
-      cropH,
-      encoded,
-      encoded.length,
-      computeFp: false,
-    );
-    expect(res.writtenWords, greaterThan(0));
 
-    // Strided sub-rect with preZeroTotal + skipZeroRuns.
-    final dstBytes = Uint8List(fullW * fullH * 4)
-      ..fillRange(0, fullW * fullH * 4, 0xCC);
-    expect(
-      Rle32Codec.decodeStridedToBytes(
-        encoded,
-        res.writtenWords,
-        dstBytes,
+      // 1. RAM peek & strided decode match source pixels.
+      final out = Uint32List(w * h);
+      for (var i = 0; i < totalFrames; i++) {
+        final ref = store.peekRamFrame('flr32_clip', i);
+        expect(ref, isNotNull);
+        expect((ref!.fpHi, ref.fpLo), fps[i]);
+        out.fillRange(0, out.length, 0xCAFEBABE);
+        expect(
+          store.tryReadFrameU32(
+            entryKey: 'flr32_clip',
+            width: w,
+            height: h,
+            totalFrames: totalFrames,
+            poster: false,
+            frameIndex: i,
+            dstPixels: out,
+          ),
+          isTrue,
+        );
+        expect(out, orderedEquals(frames[i]));
+        expect((store.lastFrameFpHi, store.lastFrameFpLo), fps[i]);
+      }
+
+      // 2. Clear RAM -> disk .flcache v3 hit promotes back to Cropped FLR32 with
+      //    identical canonical 64-bit fingerprints and pixels!
+      store.clearRam();
+      expect(store.ramBytes, 0);
+      for (var i = 0; i < totalFrames; i++) {
+        out.fillRange(0, out.length, 0x12345678);
+        expect(
+          store.tryReadFrameU32(
+            entryKey: 'flr32_clip',
+            width: w,
+            height: h,
+            totalFrames: totalFrames,
+            poster: false,
+            frameIndex: i,
+            dstPixels: out,
+          ),
+          isTrue,
+        );
+        expect(out, orderedEquals(frames[i]));
+        expect((store.lastFrameFpHi, store.lastFrameFpLo), fps[i]);
+        expect(store.peekRamFrame('flr32_clip', i), isNotNull);
+      }
+    },
+  );
+
+  test(
+    'FLR32 decodeStridedToBytes matches decodeStrided with and without skipZeroRuns',
+    () {
+      const fullW = 64, fullH = 48;
+      const cropX = 7, cropY = 5, cropW = 41, cropH = 29;
+      final src = Uint32List(fullW * fullH);
+      for (var y = cropY; y < cropY + cropH; y++) {
+        for (var x = cropX; x < cropX + cropW; x++) {
+          final dx = x - cropX;
+          final dy = y - cropY;
+          if ((dy % 5) == 0 && dx > 4 && dx < cropW - 4) {
+            src[y * fullW + x] = 0; // long zero run spanning edges
+          } else if (dx >= 10 && dx < 32) {
+            src[y * fullW + x] = 0xFF112233 + dy * 7; // long repeat run (>8 px)
+          } else {
+            src[y * fullW + x] = 0x80000000 | ((x * 37) << 16) | (y * 13);
+          }
+        }
+      }
+      final encoded = Uint32List(cropW * cropH);
+      final res = Rle32Codec.encodeCropped(
+        src,
         0,
         fullW,
+        fullW,
+        fullH,
         cropX,
         cropY,
         cropW,
         cropH,
-        totalDstBytes: dstBytes.length,
-        preZeroTotal: true,
-        skipZeroRuns: true,
-      ),
-      isTrue,
-    );
-    expect(dstBytes, orderedEquals(Uint8List.sublistView(src)));
+        encoded,
+        encoded.length,
+        computeFp: false,
+      );
+      expect(res.writtenWords, greaterThan(0));
 
-    // Contiguous sub-rect without skipZeroRuns.
-    final dstContig = Uint8List(cropW * cropH * 4)
-      ..fillRange(0, cropW * cropH * 4, 0xAA);
-    expect(
-      Rle32Codec.decodeStridedToBytes(
-        encoded,
-        res.writtenWords,
-        dstContig,
-        0,
-        cropW,
-        0,
-        0,
-        cropW,
-        cropH,
-      ),
-      isTrue,
-    );
-    final expectedContig = Uint32List(cropW * cropH);
-    expect(
-      Rle32Codec.decodeStrided(
-        encoded,
-        res.writtenWords,
-        expectedContig,
-        0,
-        cropW,
-        0,
-        0,
-        cropW,
-        cropH,
-      ),
-      isTrue,
-    );
-    expect(dstContig, orderedEquals(Uint8List.sublistView(expectedContig)));
-  });
+      // Strided sub-rect with preZeroTotal + skipZeroRuns.
+      final dstBytes = Uint8List(fullW * fullH * 4)
+        ..fillRange(0, fullW * fullH * 4, 0xCC);
+      expect(
+        Rle32Codec.decodeStridedToBytes(
+          encoded,
+          res.writtenWords,
+          dstBytes,
+          0,
+          fullW,
+          cropX,
+          cropY,
+          cropW,
+          cropH,
+          totalDstBytes: dstBytes.length,
+          preZeroTotal: true,
+          skipZeroRuns: true,
+        ),
+        isTrue,
+      );
+      expect(dstBytes, orderedEquals(Uint8List.sublistView(src)));
+
+      // Contiguous sub-rect without skipZeroRuns.
+      final dstContig = Uint8List(cropW * cropH * 4)
+        ..fillRange(0, cropW * cropH * 4, 0xAA);
+      expect(
+        Rle32Codec.decodeStridedToBytes(
+          encoded,
+          res.writtenWords,
+          dstContig,
+          0,
+          cropW,
+          0,
+          0,
+          cropW,
+          cropH,
+        ),
+        isTrue,
+      );
+      final expectedContig = Uint32List(cropW * cropH);
+      expect(
+        Rle32Codec.decodeStrided(
+          encoded,
+          res.writtenWords,
+          expectedContig,
+          0,
+          cropW,
+          0,
+          0,
+          cropW,
+          cropH,
+        ),
+        isTrue,
+      );
+      expect(dstContig, orderedEquals(Uint8List.sublistView(expectedContig)));
+    },
+  );
 
   test(
     'C SIMD FLQ encode/decode/fingerprint matches Dart FlqCodec bit-for-bit',

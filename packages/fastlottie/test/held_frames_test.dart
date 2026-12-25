@@ -155,8 +155,9 @@ void main() {
 
   test('NotoEmoji 1f47e replays 64 frames from four images', () async {
     final comp = FastLottieComposition.fromBytes(
-      repositoryFile('test/fixtures/tgs/NotoEmoji/emoji_u1f47e.tgs')
-          .readAsBytesSync(),
+      repositoryFile(
+        'test/fixtures/tgs/NotoEmoji/emoji_u1f47e.tgs',
+      ).readAsBytesSync(),
     );
     final player = FastLottiePlayer(comp);
     final raw = FastLottiePlayer(

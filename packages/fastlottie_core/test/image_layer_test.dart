@@ -137,58 +137,61 @@ Uint8List _zipDotLottie(Map<String, Uint8List> files) {
 
 void main() {
   group('Lottie image layers (ty: 2)', () {
-    test('compiles embedded base64 PNG via streaming and DOM with bit-exact C vs Dart software parity', () {
-      final png = _quadrantPng(16);
-      final uri = 'data:image/png;base64,${base64Encode(png)}';
-      final doc = _docWithImage(
-        assets: [
-          {'id': 'img_0', 'w': 16, 'h': 16, 'u': '', 'p': uri, 'e': 1},
-        ],
-        layers: [
-          {
-            'ind': 1,
-            'ty': 2,
-            'refId': 'img_0',
-            'ip': 0,
-            'op': 60,
-            'ks': _transform(p: [8, 8], s: [200, 200], r: 15, o: 90),
-          },
-        ],
-      );
-      final bytes = Uint8List.fromList(utf8.encode(jsonEncode(doc)));
+    test(
+      'compiles embedded base64 PNG via streaming and DOM with bit-exact C vs Dart software parity',
+      () {
+        final png = _quadrantPng(16);
+        final uri = 'data:image/png;base64,${base64Encode(png)}';
+        final doc = _docWithImage(
+          assets: [
+            {'id': 'img_0', 'w': 16, 'h': 16, 'u': '', 'p': uri, 'e': 1},
+          ],
+          layers: [
+            {
+              'ind': 1,
+              'ty': 2,
+              'refId': 'img_0',
+              'ip': 0,
+              'op': 60,
+              'ks': _transform(p: [8, 8], s: [200, 200], r: 15, o: 90),
+            },
+          ],
+        );
+        final bytes = Uint8List.fromList(utf8.encode(jsonEncode(doc)));
 
-      // Streaming path (fromBytes) vs DOM path (compile).
-      final streamed = LottieScene.fromBytes(bytes);
-      final dom = LottieScene.compile(doc, const FastLottieOptions());
-      expect(streamed.hasImages, isTrue);
-      expect(streamed.imageAssets.length, 1);
-      expect(streamed.contentKey, dom.contentKey);
+        // Streaming path (fromBytes) vs DOM path (compile).
+        final streamed = LottieScene.fromBytes(bytes);
+        final dom = LottieScene.compile(doc, const FastLottieOptions());
+        expect(streamed.hasImages, isTrue);
+        expect(streamed.imageAssets.length, 1);
+        expect(streamed.contentKey, dom.contentKey);
 
-      final nativeSession = LottieSoftwareSession(
-        streamed,
-        pixelWidth: 64,
-        pixelHeight: 64,
-        preferNative: true,
-      );
-      final dartSession = LottieSoftwareSession(
-        dom,
-        pixelWidth: 64,
-        pixelHeight: 64,
-        preferNative: false,
-      );
-      addTearDown(() {
-        nativeSession.dispose();
-        dartSession.dispose();
-        streamed.dispose();
-        dom.dispose();
-      });
+        final nativeSession = LottieSoftwareSession(
+          streamed,
+          pixelWidth: 64,
+          pixelHeight: 64,
+          preferNative: true,
+        );
+        final dartSession = LottieSoftwareSession(
+          dom,
+          pixelWidth: 64,
+          pixelHeight: 64,
+          preferNative: false,
+        );
+        addTearDown(() {
+          nativeSession.dispose();
+          dartSession.dispose();
+          streamed.dispose();
+          dom.dispose();
+        });
 
-      final natPx = nativeSession.renderFrame(0);
-      final dartPx = dartSession.renderFrame(0);
-      expect(natPx, orderedEquals(dartPx));
-      // Ensure non-empty pixels were actually drawn.
-      expect(natPx.any((p) => p != 0), isTrue);
-    });
+        final natPx = nativeSession.renderFrame(0);
+        final dartPx = dartSession.renderFrame(0);
+        expect(natPx, orderedEquals(dartPx));
+        // Ensure non-empty pixels were actually drawn.
+        expect(natPx.any((p) => p != 0), isTrue);
+      },
+    );
 
     test(
       'deduplicates shared image refId across multiple layers and precomps',
@@ -508,200 +511,206 @@ void main() {
       },
     );
 
-    test('rotated precomp direct path (fits inside) and clipped shifted-span path (overflows) have bit-exact C vs Dart parity', () {
-      final png = _quadrantPng(24);
-      final uri = 'data:image/png;base64,${base64Encode(png)}';
-      // Precomp A (40x40): 24x24 image placed at (8, 8) -> fits strictly inside [0..40, 0..40]
-      // Precomp B (20x20): 24x24 image placed at (-4, -4) -> overflows precomp bounds on all sides, must clip!
-      final doc = _docWithImage(
-        w: 96,
-        h: 96,
-        assets: [
-          {'id': 'quad', 'w': 24, 'h': 24, 'u': '', 'p': uri, 'e': 1},
-          {
-            'id': 'pre_inside',
-            'layers': [
-              {
-                'ind': 1,
-                'ty': 2,
-                'refId': 'quad',
-                'ip': 0,
-                'op': 60,
-                'ks': _transform(p: [8, 8]),
-              },
-            ],
-          },
-          {
-            'id': 'pre_overflow',
-            'layers': [
-              {
-                'ind': 1,
-                'ty': 2,
-                'refId': 'quad',
-                'ip': 0,
-                'op': 60,
-                'ks': _transform(p: [-4, -4]),
-              },
-            ],
-          },
-        ],
-        layers: [
-          {
-            'ind': 1,
-            'ty': 0,
-            'refId': 'pre_inside',
-            'w': 40,
-            'h': 40,
-            'ip': 0,
-            'op': 60,
-            'ks': _transform(a: [20, 20], p: [28, 48], r: 23),
-          },
-          {
-            'ind': 2,
-            'ty': 0,
-            'refId': 'pre_overflow',
-            'w': 20,
-            'h': 20,
-            'ip': 0,
-            'op': 60,
-            'ks': _transform(a: [10, 10], p: [72, 48], r: 30),
-          },
-        ],
-      );
+    test(
+      'rotated precomp direct path (fits inside) and clipped shifted-span path (overflows) have bit-exact C vs Dart parity',
+      () {
+        final png = _quadrantPng(24);
+        final uri = 'data:image/png;base64,${base64Encode(png)}';
+        // Precomp A (40x40): 24x24 image placed at (8, 8) -> fits strictly inside [0..40, 0..40]
+        // Precomp B (20x20): 24x24 image placed at (-4, -4) -> overflows precomp bounds on all sides, must clip!
+        final doc = _docWithImage(
+          w: 96,
+          h: 96,
+          assets: [
+            {'id': 'quad', 'w': 24, 'h': 24, 'u': '', 'p': uri, 'e': 1},
+            {
+              'id': 'pre_inside',
+              'layers': [
+                {
+                  'ind': 1,
+                  'ty': 2,
+                  'refId': 'quad',
+                  'ip': 0,
+                  'op': 60,
+                  'ks': _transform(p: [8, 8]),
+                },
+              ],
+            },
+            {
+              'id': 'pre_overflow',
+              'layers': [
+                {
+                  'ind': 1,
+                  'ty': 2,
+                  'refId': 'quad',
+                  'ip': 0,
+                  'op': 60,
+                  'ks': _transform(p: [-4, -4]),
+                },
+              ],
+            },
+          ],
+          layers: [
+            {
+              'ind': 1,
+              'ty': 0,
+              'refId': 'pre_inside',
+              'w': 40,
+              'h': 40,
+              'ip': 0,
+              'op': 60,
+              'ks': _transform(a: [20, 20], p: [28, 48], r: 23),
+            },
+            {
+              'ind': 2,
+              'ty': 0,
+              'refId': 'pre_overflow',
+              'w': 20,
+              'h': 20,
+              'ip': 0,
+              'op': 60,
+              'ks': _transform(a: [10, 10], p: [72, 48], r: 30),
+            },
+          ],
+        );
 
-      final bytes = Uint8List.fromList(utf8.encode(jsonEncode(doc)));
-      final streamed = LottieScene.fromBytes(bytes);
-      final dom = LottieScene.compile(doc, const FastLottieOptions());
-      final nat = LottieSoftwareSession(
-        streamed,
-        pixelWidth: 96,
-        pixelHeight: 96,
-        preferNative: true,
-      );
-      final dart = LottieSoftwareSession(
-        dom,
-        pixelWidth: 96,
-        pixelHeight: 96,
-        preferNative: false,
-      );
-      addTearDown(() {
-        nat.dispose();
-        dart.dispose();
-        streamed.dispose();
-        dom.dispose();
-      });
+        final bytes = Uint8List.fromList(utf8.encode(jsonEncode(doc)));
+        final streamed = LottieScene.fromBytes(bytes);
+        final dom = LottieScene.compile(doc, const FastLottieOptions());
+        final nat = LottieSoftwareSession(
+          streamed,
+          pixelWidth: 96,
+          pixelHeight: 96,
+          preferNative: true,
+        );
+        final dart = LottieSoftwareSession(
+          dom,
+          pixelWidth: 96,
+          pixelHeight: 96,
+          preferNative: false,
+        );
+        addTearDown(() {
+          nat.dispose();
+          dart.dispose();
+          streamed.dispose();
+          dom.dispose();
+        });
 
-      final natPx = nat.renderFrame(0);
-      final dartPx = dart.renderFrame(0);
-      expect(natPx, orderedEquals(dartPx));
-      // Both precomps drew pixels in their respective halves.
-      expect(natPx[48 * 96 + 28], isNot(0));
-      expect(natPx[48 * 96 + 72], isNot(0));
-      // Pixel clearly outside pre_overflow's rotated 20x20 box (radius <= 14.2 from (72,48))
-      // must remain transparent even though the 24x24 image would have extended there.
-      expect(natPx[48 * 96 + 90], 0);
-      expect(natPx[30 * 96 + 72], 0);
-    });
+        final natPx = nat.renderFrame(0);
+        final dartPx = dart.renderFrame(0);
+        expect(natPx, orderedEquals(dartPx));
+        // Both precomps drew pixels in their respective halves.
+        expect(natPx[48 * 96 + 28], isNot(0));
+        expect(natPx[48 * 96 + 72], isNot(0));
+        // Pixel clearly outside pre_overflow's rotated 20x20 box (radius <= 14.2 from (72,48))
+        // must remain transparent even though the 24x24 image would have extended there.
+        expect(natPx[48 * 96 + 90], 0);
+        expect(natPx[30 * 96 + 72], 0);
+      },
+    );
 
-    test('opacity lifetime tightening matches untightened frames and preserves indexProperties overrides', () {
-      final png = _solidPng(16, 16, 220, 60, 40, 255);
-      final uri = 'data:image/png;base64,${base64Encode(png)}';
-      final doc = _docWithImage(
-        w: 32,
-        h: 32,
-        assets: [
-          {'id': 'dot', 'w': 16, 'h': 16, 'u': '', 'p': uri, 'e': 1},
-        ],
-        layers: [
-          // Hold-0 -> 100 (at frame 10..20) -> hold-0
-          {
-            'ind': 1,
-            'nm': 'counter',
-            'ty': 2,
-            'refId': 'dot',
-            'ip': 0,
-            'op': 60,
-            'ks': {
-              'p': {
-                'a': 0,
-                'k': [8, 8],
-              },
-              'a': {
-                'a': 0,
-                'k': [0, 0],
-              },
-              's': {
-                'a': 0,
-                'k': [100, 100],
-              },
-              'r': {'a': 0, 'k': 0},
-              'o': {
-                'a': 1,
-                'k': [
-                  {
-                    't': 0,
-                    's': [0],
-                    'h': 1,
-                  },
-                  {
-                    't': 10,
-                    's': [100],
-                    'h': 1,
-                  },
-                  {
-                    't': 20,
-                    's': [0],
-                    'h': 1,
-                  },
-                  {
-                    't': 60,
-                    's': [0],
-                  },
-                ],
+    test(
+      'opacity lifetime tightening matches untightened frames and preserves indexProperties overrides',
+      () {
+        final png = _solidPng(16, 16, 220, 60, 40, 255);
+        final uri = 'data:image/png;base64,${base64Encode(png)}';
+        final doc = _docWithImage(
+          w: 32,
+          h: 32,
+          assets: [
+            {'id': 'dot', 'w': 16, 'h': 16, 'u': '', 'p': uri, 'e': 1},
+          ],
+          layers: [
+            // Hold-0 -> 100 (at frame 10..20) -> hold-0
+            {
+              'ind': 1,
+              'nm': 'counter',
+              'ty': 2,
+              'refId': 'dot',
+              'ip': 0,
+              'op': 60,
+              'ks': {
+                'p': {
+                  'a': 0,
+                  'k': [8, 8],
+                },
+                'a': {
+                  'a': 0,
+                  'k': [0, 0],
+                },
+                's': {
+                  'a': 0,
+                  'k': [100, 100],
+                },
+                'r': {'a': 0, 'k': 0},
+                'o': {
+                  'a': 1,
+                  'k': [
+                    {
+                      't': 0,
+                      's': [0],
+                      'h': 1,
+                    },
+                    {
+                      't': 10,
+                      's': [100],
+                      'h': 1,
+                    },
+                    {
+                      't': 20,
+                      's': [0],
+                      'h': 1,
+                    },
+                    {
+                      't': 60,
+                      's': [0],
+                    },
+                  ],
+                },
               },
             },
-          },
-        ],
-      );
-
-      final bytes = Uint8List.fromList(utf8.encode(jsonEncode(doc)));
-      final streamed = LottieScene.fromBytes(bytes);
-      final dom = LottieScene.compile(doc, const FastLottieOptions());
-      final indexed = LottieScene.compile(
-        doc,
-        const FastLottieOptions(indexProperties: true),
-      );
-      expect(streamed.contentKey, dom.contentKey);
-
-      final sTight = LottieSoftwareSession(
-        streamed,
-        pixelWidth: 32,
-        pixelHeight: 32,
-      );
-      final sRef = LottieSoftwareSession(
-        indexed,
-        pixelWidth: 32,
-        pixelHeight: 32,
-      );
-      addTearDown(() {
-        sTight.dispose();
-        sRef.dispose();
-        streamed.dispose();
-        dom.dispose();
-        indexed.dispose();
-      });
-
-      for (final f in [0.0, 9.5, 10.0, 15.0, 19.9, 20.0, 40.0]) {
-        expect(
-          sTight.renderFrame(f),
-          orderedEquals(sRef.renderFrame(f)),
-          reason: 'frame $f must match bit-for-bit',
+          ],
         );
-      }
-      // Visible inside [10, 20), invisible outside.
-      expect(sTight.renderFrame(15.0)[16 * 32 + 16], isNot(0));
-      expect(sTight.renderFrame(5.0)[16 * 32 + 16], 0);
-      expect(sTight.renderFrame(20.0)[16 * 32 + 16], 0);
-    });
+
+        final bytes = Uint8List.fromList(utf8.encode(jsonEncode(doc)));
+        final streamed = LottieScene.fromBytes(bytes);
+        final dom = LottieScene.compile(doc, const FastLottieOptions());
+        final indexed = LottieScene.compile(
+          doc,
+          const FastLottieOptions(indexProperties: true),
+        );
+        expect(streamed.contentKey, dom.contentKey);
+
+        final sTight = LottieSoftwareSession(
+          streamed,
+          pixelWidth: 32,
+          pixelHeight: 32,
+        );
+        final sRef = LottieSoftwareSession(
+          indexed,
+          pixelWidth: 32,
+          pixelHeight: 32,
+        );
+        addTearDown(() {
+          sTight.dispose();
+          sRef.dispose();
+          streamed.dispose();
+          dom.dispose();
+          indexed.dispose();
+        });
+
+        for (final f in [0.0, 9.5, 10.0, 15.0, 19.9, 20.0, 40.0]) {
+          expect(
+            sTight.renderFrame(f),
+            orderedEquals(sRef.renderFrame(f)),
+            reason: 'frame $f must match bit-for-bit',
+          );
+        }
+        // Visible inside [10, 20), invisible outside.
+        expect(sTight.renderFrame(15.0)[16 * 32 + 16], isNot(0));
+        expect(sTight.renderFrame(5.0)[16 * 32 + 16], 0);
+        expect(sTight.renderFrame(20.0)[16 * 32 + 16], 0);
+      },
+    );
   });
 }

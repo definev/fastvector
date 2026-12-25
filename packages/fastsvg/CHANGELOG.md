@@ -1,3 +1,9 @@
+## 0.2.1
+
+- Lowered Dart SDK constraint from `^3.14.0` to `^3.11.0` and Flutter constraint from `>=3.50.0` to `>=3.47.0`.
+- Replaced Dart 3.12 private named parameters in `_RenderFastSvg` with standard named parameters + initializer lists.
+- Updated dependencies to `fastsvg_core: ^0.2.1`, `fastvector: ^0.2.3`, and `fastvector_flutter: ^0.2.3`, and formatted sources to Dart 3.11 `dart_style`.
+
 ## 0.2.0
 
 - Added `FastSvgMorph` for animation-driven transitions and `AnimatedFastSvgMorph` for interruptible spring transitions. Both accept compiled scenes or SVG strings.

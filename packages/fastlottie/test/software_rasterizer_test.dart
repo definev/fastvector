@@ -247,9 +247,9 @@ void main() {
   for (final id in ['305', '525', '52e', '96d', '976']) {
     test('software focal gradients match Canvas on emoji u1f$id', () async {
       final file = File('$tgsCorpusPath/NotoEmoji/emoji_u1f$id.tgs');
-      final doc = jsonDecode(
-        utf8.decode(decodeLottieBytes(file.readAsBytesSync())),
-      ) as Map<String, dynamic>;
+      final doc =
+          jsonDecode(utf8.decode(decodeLottieBytes(file.readAsBytesSync())))
+              as Map<String, dynamic>;
       final span = (doc['op'] as num) - (doc['ip'] as num);
       await _compareAgainstVectorCanvas(
         'emoji u1f$id',
@@ -264,9 +264,9 @@ void main() {
 
   test('transformed subtract masks match Canvas on checkered flag', () async {
     final file = File('$tgsCorpusPath/NotoEmoji/emoji_u1f3c1.tgs');
-    final doc = jsonDecode(
-      utf8.decode(decodeLottieBytes(file.readAsBytesSync())),
-    ) as Map<String, dynamic>;
+    final doc =
+        jsonDecode(utf8.decode(decodeLottieBytes(file.readAsBytesSync())))
+            as Map<String, dynamic>;
     await _compareAgainstVectorCanvas(
       'emoji u1f3c1',
       doc,
@@ -369,125 +369,128 @@ void main() {
     }, skip: skipRlottieFixture(file));
   }
 
-  test('software RLE matches canvas vector: path ops, mattes, precomps, gradients, strokes', () async {
-    final nested = matteScene(1);
-    final precomp = fixture('static')['layers'][0] as Map<String, dynamic>;
-    precomp.remove('shapes');
-    precomp.addAll({'ty': 0, 'refId': 'nested', 'st': 5});
+  test(
+    'software RLE matches canvas vector: path ops, mattes, precomps, gradients, strokes',
+    () async {
+      final nested = matteScene(1);
+      final precomp = fixture('static')['layers'][0] as Map<String, dynamic>;
+      precomp.remove('shapes');
+      precomp.addAll({'ty': 0, 'refId': 'nested', 'st': 5});
 
-    final cases = <String, Map<String, dynamic>>{
-      'trim-simultaneous': scene([
-        line(60),
-        line(150),
-        stroke(),
-        trim(constant(20), constant(80), animated(-180, 300)),
-      ]),
-      'trim-individual': scene([
-        line(60, length: 80),
-        line(150),
-        stroke(),
-        trim(constant(0), animated(0, 100), constant(0), mode: 2),
-      ]),
-      'dash': scene([
-        line(80),
-        stroke()
-          ..['d'] = [
-            {'n': 'd', 'v': constant(15)},
-            {'n': 'g', 'v': constant(8)},
-            {'n': 'o', 'v': animated(-20, 60)},
+      final cases = <String, Map<String, dynamic>>{
+        'trim-simultaneous': scene([
+          line(60),
+          line(150),
+          stroke(),
+          trim(constant(20), constant(80), animated(-180, 300)),
+        ]),
+        'trim-individual': scene([
+          line(60, length: 80),
+          line(150),
+          stroke(),
+          trim(constant(0), animated(0, 100), constant(0), mode: 2),
+        ]),
+        'dash': scene([
+          line(80),
+          stroke()
+            ..['d'] = [
+              {'n': 'd', 'v': constant(15)},
+              {'n': 'g', 'v': constant(8)},
+              {'n': 'o', 'v': animated(-20, 60)},
+            ],
+        ]),
+        for (var i = 1; i <= 4; i++)
+          'matte-$i': matteScene(i)..['layers'][0]['ks']['o'] = constant(60),
+        'reverse-rect': scene([
+          rectangle(128, 128, 200, 180),
+          rectangle(128, 128, 100, 80)..['d'] = 3,
+          fill([.2, .7, .9]),
+          stroke(),
+        ]),
+        'reverse-round-rect': scene([
+          rectangle(128, 128, 200, 180)..['r'] = constant(20),
+          rectangle(128, 128, 100, 80)
+            ..['r'] = constant(20)
+            ..['d'] = 3,
+          fill([.2, .7, .9]),
+          stroke(),
+        ]),
+        'closure-open': closureMorph(false),
+        'closure-closed': closureMorph(true),
+        'precomp-before-start': {
+          ...nested,
+          'assets': [
+            {'id': 'nested', 'layers': nested['layers']},
           ],
-      ]),
-      for (var i = 1; i <= 4; i++)
-        'matte-$i': matteScene(i)..['layers'][0]['ks']['o'] = constant(60),
-      'reverse-rect': scene([
-        rectangle(128, 128, 200, 180),
-        rectangle(128, 128, 100, 80)..['d'] = 3,
-        fill([.2, .7, .9]),
-        stroke(),
-      ]),
-      'reverse-round-rect': scene([
-        rectangle(128, 128, 200, 180)..['r'] = constant(20),
-        rectangle(128, 128, 100, 80)
-          ..['r'] = constant(20)
-          ..['d'] = 3,
-        fill([.2, .7, .9]),
-        stroke(),
-      ]),
-      'closure-open': closureMorph(false),
-      'closure-closed': closureMorph(true),
-      'precomp-before-start': {
-        ...nested,
-        'assets': [
-          {'id': 'nested', 'layers': nested['layers']},
-        ],
-        'layers': [precomp],
-      },
-      'nonuniform-stroke': {
-        'v': '5.7.0',
-        'fr': 60,
-        'ip': 0,
-        'op': 60,
-        'w': 256,
-        'h': 256,
-        'layers': [
-          {
-            'ty': 4,
-            'ind': 1,
-            'ip': 0,
-            'op': 60,
-            'ks': {
-              'a': constant([0, 0]),
-              'p': constant([128, 128]),
-              's': constant([220, 70]),
-              'r': constant(20),
-              'o': constant(100),
+          'layers': [precomp],
+        },
+        'nonuniform-stroke': {
+          'v': '5.7.0',
+          'fr': 60,
+          'ip': 0,
+          'op': 60,
+          'w': 256,
+          'h': 256,
+          'layers': [
+            {
+              'ty': 4,
+              'ind': 1,
+              'ip': 0,
+              'op': 60,
+              'ks': {
+                'a': constant([0, 0]),
+                'p': constant([128, 128]),
+                's': constant([220, 70]),
+                'r': constant(20),
+                'o': constant(100),
+              },
+              'shapes': [line(-40, length: 80), stroke()..['w'] = constant(12)],
             },
-            'shapes': [line(-40, length: 80), stroke()..['w'] = constant(12)],
-          },
-        ],
-      },
-      'linear-radial-gradients': scene([
-        rectangle(96, 128, 120, 120),
-        {
-          'ty': 'gf',
-          'o': constant(85),
-          'r': 1,
-          'g': {
-            'p': 2,
-            'k': constant([0, 1, 0, 0, 1, 0, 0, 1]),
-          },
-          's': constant([36, 68]),
-          'e': constant([156, 188]),
-          't': 1,
+          ],
         },
-        rectangle(176, 128, 100, 100),
-        {
-          'ty': 'gf',
-          'o': constant(100),
-          'r': 1,
-          'g': {
-            'p': 2,
-            'k': constant([0, 1, 1, 0, 1, 0, 1, 1]),
+        'linear-radial-gradients': scene([
+          rectangle(96, 128, 120, 120),
+          {
+            'ty': 'gf',
+            'o': constant(85),
+            'r': 1,
+            'g': {
+              'p': 2,
+              'k': constant([0, 1, 0, 0, 1, 0, 0, 1]),
+            },
+            's': constant([36, 68]),
+            'e': constant([156, 188]),
+            't': 1,
           },
-          's': constant([176, 128]),
-          'e': constant([226, 178]),
-          't': 2,
-        },
-      ]),
-    };
+          rectangle(176, 128, 100, 100),
+          {
+            'ty': 'gf',
+            'o': constant(100),
+            'r': 1,
+            'g': {
+              'p': 2,
+              'k': constant([0, 1, 1, 0, 1, 0, 1, 1]),
+            },
+            's': constant([176, 128]),
+            'e': constant([226, 178]),
+            't': 2,
+          },
+        ]),
+      };
 
-    for (final entry in cases.entries) {
-      await _compareAgainstVectorCanvas(
-        entry.key,
-        entry.value,
-        [0, 1, 15, 29, 30, 40, 59],
-        maxMae:
-            entry.key.startsWith('matte-') || entry.key.startsWith('precomp-')
-            ? 1.3
-            : 0.9,
-      );
-    }
-  });
+      for (final entry in cases.entries) {
+        await _compareAgainstVectorCanvas(
+          entry.key,
+          entry.value,
+          [0, 1, 15, 29, 30, 40, 59],
+          maxMae:
+              entry.key.startsWith('matte-') || entry.key.startsWith('precomp-')
+              ? 1.3
+              : 0.9,
+        );
+      }
+    },
+  );
 
   test('software RLE matches canvas vector across Noto TGS fixtures', () async {
     final files = tgsFixtures();
@@ -543,41 +546,44 @@ void main() {
     expect(failures, isEmpty);
   }, timeout: const Timeout(Duration(minutes: 5)));
 
-  test('software RLE matches canvas vector: poultry leg (rotated precomp with matte)', () async {
-    final file = File('$tgsCorpusPath/NotoEmoji/emoji_u1f357.tgs');
-    final raw = decodeLottieBytes(file.readAsBytesSync());
-    final comp = FastLottieComposition.fromBytes(raw);
-    final player = FastLottiePlayer(
-      comp,
-      mode: const FastLottieRenderMode.vector(cache: FastLottieCache.none),
-    );
-    final span = comp.endFrame - comp.startFrame;
-    for (final fraction in [0.0, 0.16, 0.25, 0.5, 0.75, 1.0]) {
-      final frame = (span - 1) * fraction;
-      final bgra = debugRenderSoftwareFrame(
+  test(
+    'software RLE matches canvas vector: poultry leg (rotated precomp with matte)',
+    () async {
+      final file = File('$tgsCorpusPath/NotoEmoji/emoji_u1f357.tgs');
+      final raw = decodeLottieBytes(file.readAsBytesSync());
+      final comp = FastLottieComposition.fromBytes(raw);
+      final player = FastLottiePlayer(
         comp,
-        comp.startFrame + frame,
-        pixelWidth: 160,
-        pixelHeight: 160,
+        mode: const FastLottieRenderMode.vector(cache: FastLottieCache.none),
       );
-      final swRgba = await _decodeBgraToCanvasRgba(bgra, 160, 160);
-      final canvasRgba = await render(
-        (c) => player.draw(
-          c,
-          const Rect.fromLTWH(0, 0, 160, 160),
-          frame / span,
-          useFrameRate: false,
-        ),
-        size: 160,
-      );
-      final (mae, bad, _) = _diffMetrics(swRgba, canvasRgba, 160);
-      expect(mae, lessThan(1.0), reason: 'MAE failed at fraction $fraction');
-      expect(
-        bad,
-        lessThan(0.02),
-        reason: 'Bad fraction failed at fraction $fraction',
-      );
-    }
-    player.dispose();
-  });
+      final span = comp.endFrame - comp.startFrame;
+      for (final fraction in [0.0, 0.16, 0.25, 0.5, 0.75, 1.0]) {
+        final frame = (span - 1) * fraction;
+        final bgra = debugRenderSoftwareFrame(
+          comp,
+          comp.startFrame + frame,
+          pixelWidth: 160,
+          pixelHeight: 160,
+        );
+        final swRgba = await _decodeBgraToCanvasRgba(bgra, 160, 160);
+        final canvasRgba = await render(
+          (c) => player.draw(
+            c,
+            const Rect.fromLTWH(0, 0, 160, 160),
+            frame / span,
+            useFrameRate: false,
+          ),
+          size: 160,
+        );
+        final (mae, bad, _) = _diffMetrics(swRgba, canvasRgba, 160);
+        expect(mae, lessThan(1.0), reason: 'MAE failed at fraction $fraction');
+        expect(
+          bad,
+          lessThan(0.02),
+          reason: 'Bad fraction failed at fraction $fraction',
+        );
+      }
+      player.dispose();
+    },
+  );
 }

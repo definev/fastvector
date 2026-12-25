@@ -114,109 +114,58 @@ void main() {
     }
   }, skip: !isSimdSupported);
 
-  test('BitstreamStore native FFI vs pure Dart LZ4/CRC31 codec parity and timing', () {
-    const size = 256;
-    const frameBytes = size * size * 4;
-    const frameCount = 12;
-    const rounds = 6;
+  test(
+    'BitstreamStore native FFI vs pure Dart LZ4/CRC31 codec parity and timing',
+    () {
+      const size = 256;
+      const frameBytes = size * size * 4;
+      const frameCount = 12;
+      const rounds = 6;
 
-    final bytes = repositoryFile(
-      'test/fixtures/tgs/NotoEmoji/emoji_u1f426_200d_1f525.tgs',
-    ).readAsBytesSync();
-    final comp = FastLottieComposition.fromBytes(bytes);
-    final duration = math.max(1.0, comp.endFrame - comp.startFrame);
-    final session = FastLottieSoftwareSession(
-      comp,
-      pixelWidth: size,
-      pixelHeight: size,
-    );
-    final rawFrames = <Uint8List>[];
-    try {
-      for (var i = 0; i < frameCount; i++) {
-        final frame = comp.startFrame + (duration * i) / frameCount;
-        final px = session.renderFrame(frame);
-        rawFrames.add(Uint8List.fromList(Uint8List.sublistView(px)));
+      final bytes = repositoryFile(
+        'test/fixtures/tgs/NotoEmoji/emoji_u1f426_200d_1f525.tgs',
+      ).readAsBytesSync();
+      final comp = FastLottieComposition.fromBytes(bytes);
+      final duration = math.max(1.0, comp.endFrame - comp.startFrame);
+      final session = FastLottieSoftwareSession(
+        comp,
+        pixelWidth: size,
+        pixelHeight: size,
+      );
+      final rawFrames = <Uint8List>[];
+      try {
+        for (var i = 0; i < frameCount; i++) {
+          final frame = comp.startFrame + (duration * i) / frameCount;
+          final px = session.renderFrame(frame);
+          rawFrames.add(Uint8List.fromList(Uint8List.sublistView(px)));
+        }
+      } finally {
+        session.dispose();
       }
-    } finally {
-      session.dispose();
-    }
 
-    final nativeStats = BitstreamReadStats();
-    final nativeStore = BitstreamStore(
-      maximumRamBytes: 64 * 1024 * 1024,
-      useNativeDecoder: true,
-      useNativeEncoder: true,
-      readStats: nativeStats,
-    );
-    final dartStats = BitstreamReadStats();
-    final dartStore = BitstreamStore(
-      maximumRamBytes: 64 * 1024 * 1024,
-      useNativeDecoder: false,
-      useNativeEncoder: false,
-      readStats: dartStats,
-    );
-    addTearDown(nativeStore.dispose);
-    addTearDown(dartStore.dispose);
+      final nativeStats = BitstreamReadStats();
+      final nativeStore = BitstreamStore(
+        maximumRamBytes: 64 * 1024 * 1024,
+        useNativeDecoder: true,
+        useNativeEncoder: true,
+        readStats: nativeStats,
+      );
+      final dartStats = BitstreamReadStats();
+      final dartStore = BitstreamStore(
+        maximumRamBytes: 64 * 1024 * 1024,
+        useNativeDecoder: false,
+        useNativeEncoder: false,
+        readStats: dartStats,
+      );
+      addTearDown(nativeStore.dispose);
+      addTearDown(dartStore.dispose);
 
-    final scratch = Lz4Scratch();
-    final dstNative = Uint8List(frameBytes);
-    final dstDart = Uint8List(frameBytes);
+      final scratch = Lz4Scratch();
+      final dstNative = Uint8List(frameBytes);
+      final dstDart = Uint8List(frameBytes);
 
-    for (var i = 0; i < frameCount; i++) {
-      final rN = nativeStore.storeFrame(
-        entryKey: 'codec',
-        width: size,
-        height: size,
-        totalFrames: frameCount,
-        poster: false,
-        frameIndex: i,
-        srcBgra: rawFrames[i],
-        scratch: scratch,
-      );
-      final rD = dartStore.storeFrame(
-        entryKey: 'codec',
-        width: size,
-        height: size,
-        totalFrames: frameCount,
-        poster: false,
-        frameIndex: i,
-        srcBgra: rawFrames[i],
-        scratch: scratch,
-      );
-      expect(rN.crc31, rD.crc31);
-      expect(rN.compressedBytes, rD.compressedBytes);
-      expect(
-        nativeStore.tryReadFrame(
-          entryKey: 'codec',
-          width: size,
-          height: size,
-          totalFrames: frameCount,
-          poster: false,
-          frameIndex: i,
-          dstBgra: dstNative,
-        ),
-        isTrue,
-      );
-      expect(
-        dartStore.tryReadFrame(
-          entryKey: 'codec',
-          width: size,
-          height: size,
-          totalFrames: frameCount,
-          poster: false,
-          frameIndex: i,
-          dstBgra: dstDart,
-        ),
-        isTrue,
-      );
-      expect(dstNative, orderedEquals(rawFrames[i]));
-      expect(dstDart, orderedEquals(rawFrames[i]));
-    }
-
-    final swNativeEnc = Stopwatch()..start();
-    for (var r = 0; r < rounds; r++) {
       for (var i = 0; i < frameCount; i++) {
-        nativeStore.storeFrame(
+        final rN = nativeStore.storeFrame(
           entryKey: 'codec',
           width: size,
           height: size,
@@ -226,14 +175,7 @@ void main() {
           srcBgra: rawFrames[i],
           scratch: scratch,
         );
-      }
-    }
-    swNativeEnc.stop();
-
-    final swDartEnc = Stopwatch()..start();
-    for (var r = 0; r < rounds; r++) {
-      for (var i = 0; i < frameCount; i++) {
-        dartStore.storeFrame(
+        final rD = dartStore.storeFrame(
           entryKey: 'codec',
           width: size,
           height: size,
@@ -243,57 +185,119 @@ void main() {
           srcBgra: rawFrames[i],
           scratch: scratch,
         );
-      }
-    }
-    swDartEnc.stop();
-
-    final swNativeDec = Stopwatch()..start();
-    for (var r = 0; r < rounds; r++) {
-      for (var i = 0; i < frameCount; i++) {
-        nativeStore.tryReadFrame(
-          entryKey: 'codec',
-          width: size,
-          height: size,
-          totalFrames: frameCount,
-          poster: false,
-          frameIndex: i,
-          dstBgra: dstNative,
+        expect(rN.crc31, rD.crc31);
+        expect(rN.compressedBytes, rD.compressedBytes);
+        expect(
+          nativeStore.tryReadFrame(
+            entryKey: 'codec',
+            width: size,
+            height: size,
+            totalFrames: frameCount,
+            poster: false,
+            frameIndex: i,
+            dstBgra: dstNative,
+          ),
+          isTrue,
         );
-      }
-    }
-    swNativeDec.stop();
-
-    final swDartDec = Stopwatch()..start();
-    for (var r = 0; r < rounds; r++) {
-      for (var i = 0; i < frameCount; i++) {
-        dartStore.tryReadFrame(
-          entryKey: 'codec',
-          width: size,
-          height: size,
-          totalFrames: frameCount,
-          poster: false,
-          frameIndex: i,
-          dstBgra: dstDart,
+        expect(
+          dartStore.tryReadFrame(
+            entryKey: 'codec',
+            width: size,
+            height: size,
+            totalFrames: frameCount,
+            poster: false,
+            frameIndex: i,
+            dstBgra: dstDart,
+          ),
+          isTrue,
         );
+        expect(dstNative, orderedEquals(rawFrames[i]));
+        expect(dstDart, orderedEquals(rawFrames[i]));
       }
-    }
-    swDartDec.stop();
 
-    final nEncUs = swNativeEnc.elapsedMicroseconds / (rounds * frameCount);
-    final dEncUs = swDartEnc.elapsedMicroseconds / (rounds * frameCount);
-    final nDecUs = swNativeDec.elapsedMicroseconds / (rounds * frameCount);
-    final dDecUs = swDartDec.elapsedMicroseconds / (rounds * frameCount);
-    print(
-      '[JIT 256x256 LZ4+CRC31] Encode: FFI=${nEncUs.toStringAsFixed(1)} us vs Dart=${dEncUs.toStringAsFixed(1)} us (${(dEncUs / nEncUs).toStringAsFixed(2)}x) '
-      '[native=${nativeStats.nativeEncodes}, dart=${dartStats.dartEncodes}]',
-    );
-    print(
-      '[JIT 256x256 LZ4+CRC31] Decode: FFI=${nDecUs.toStringAsFixed(1)} us vs Dart=${dDecUs.toStringAsFixed(1)} us (${(dDecUs / nDecUs).toStringAsFixed(2)}x) '
-      '[native=${nativeStats.nativeDecodes}, dart=${dartStats.dartDecodes}]',
-    );
-    expect(nativeStats.nativeEncodes, greaterThan(0));
-    expect(nativeStats.nativeDecodes, greaterThan(0));
-    expect(dartStats.dartEncodes, greaterThan(0));
-    expect(dartStats.dartDecodes, greaterThan(0));
-  }, skip: !isSimdSupported);
+      final swNativeEnc = Stopwatch()..start();
+      for (var r = 0; r < rounds; r++) {
+        for (var i = 0; i < frameCount; i++) {
+          nativeStore.storeFrame(
+            entryKey: 'codec',
+            width: size,
+            height: size,
+            totalFrames: frameCount,
+            poster: false,
+            frameIndex: i,
+            srcBgra: rawFrames[i],
+            scratch: scratch,
+          );
+        }
+      }
+      swNativeEnc.stop();
+
+      final swDartEnc = Stopwatch()..start();
+      for (var r = 0; r < rounds; r++) {
+        for (var i = 0; i < frameCount; i++) {
+          dartStore.storeFrame(
+            entryKey: 'codec',
+            width: size,
+            height: size,
+            totalFrames: frameCount,
+            poster: false,
+            frameIndex: i,
+            srcBgra: rawFrames[i],
+            scratch: scratch,
+          );
+        }
+      }
+      swDartEnc.stop();
+
+      final swNativeDec = Stopwatch()..start();
+      for (var r = 0; r < rounds; r++) {
+        for (var i = 0; i < frameCount; i++) {
+          nativeStore.tryReadFrame(
+            entryKey: 'codec',
+            width: size,
+            height: size,
+            totalFrames: frameCount,
+            poster: false,
+            frameIndex: i,
+            dstBgra: dstNative,
+          );
+        }
+      }
+      swNativeDec.stop();
+
+      final swDartDec = Stopwatch()..start();
+      for (var r = 0; r < rounds; r++) {
+        for (var i = 0; i < frameCount; i++) {
+          dartStore.tryReadFrame(
+            entryKey: 'codec',
+            width: size,
+            height: size,
+            totalFrames: frameCount,
+            poster: false,
+            frameIndex: i,
+            dstBgra: dstDart,
+          );
+        }
+      }
+      swDartDec.stop();
+
+      final nEncUs = swNativeEnc.elapsedMicroseconds / (rounds * frameCount);
+      final dEncUs = swDartEnc.elapsedMicroseconds / (rounds * frameCount);
+      final nDecUs = swNativeDec.elapsedMicroseconds / (rounds * frameCount);
+      final dDecUs = swDartDec.elapsedMicroseconds / (rounds * frameCount);
+      print(
+        '[JIT 256x256 LZ4+CRC31] Encode: FFI=${nEncUs.toStringAsFixed(1)} us vs Dart=${dEncUs.toStringAsFixed(1)} us (${(dEncUs / nEncUs).toStringAsFixed(2)}x) '
+        '[native=${nativeStats.nativeEncodes}, dart=${dartStats.dartEncodes}]',
+      );
+      print(
+        '[JIT 256x256 LZ4+CRC31] Decode: FFI=${nDecUs.toStringAsFixed(1)} us vs Dart=${dDecUs.toStringAsFixed(1)} us (${(dDecUs / nDecUs).toStringAsFixed(2)}x) '
+        '[native=${nativeStats.nativeDecodes}, dart=${dartStats.dartDecodes}]',
+      );
+      expect(nativeStats.nativeEncodes, greaterThan(0));
+      expect(nativeStats.nativeDecodes, greaterThan(0));
+      expect(dartStats.dartEncodes, greaterThan(0));
+      expect(dartStats.dartDecodes, greaterThan(0));
+    },
+    skip: !isSimdSupported,
+  );
 }

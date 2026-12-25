@@ -91,8 +91,9 @@ void main() {
 
   for (final code in ['1f607', '1f623', '1f631']) {
     test('renders original Noto sticker $code', () async {
-      final bytes = File('$tgsCorpusPath/NotoEmoji/emoji_u$code.tgs')
-          .readAsBytesSync();
+      final bytes = File(
+        '$tgsCorpusPath/NotoEmoji/emoji_u$code.tgs',
+      ).readAsBytesSync();
       final comp = await FastLottieComposition.fromBytesAsync(bytes);
       final software = FastLottieSoftwareSession(
         comp,

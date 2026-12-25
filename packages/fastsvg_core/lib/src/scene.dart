@@ -1322,8 +1322,9 @@ final class _DrawScratch {
     this.currentColor,
     this._ctm,
     this.context, {
-    this._skipEffectCacheNode,
-  }) : _hasOverrides = context.hasOverrides;
+    SvgNode? skipEffectCacheNode,
+  }) : _hasOverrides = context.hasOverrides,
+       _skipEffectCacheNode = skipEffectCacheNode;
 
   final FastSvgScene scene;
   VectorCanvas canvas;

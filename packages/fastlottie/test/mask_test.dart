@@ -215,67 +215,70 @@ void main() {
     },
   );
 
-  test('cached static expanded mask on Canvas matches software rasterizer across frames', () async {
-    final doc = shapeSceneWithMask(
-      masks: [
-        maskObject(
-          pt: constant(maskPathRect(50, 50, 140, 140)),
-          mode: 'a',
-          x: constant(8),
-          o: constant(60),
-        ),
-      ],
-      shape: {
-        'ty': 'rc',
-        'p': animated([110, 128], [146, 128]),
-        's': constant([180, 180]),
-        'r': constant(10),
-      },
-      paint: fill([0.9, 0.4, 0.1]),
-    );
-    final comp = FastLottieComposition.fromJson(doc);
-    final player = FastLottiePlayer(
-      comp,
-      mode: const FastLottieRenderMode.vector(cache: FastLottieCache.none),
-    );
-    final session = FastLottieSoftwareSession(
-      comp,
-      pixelWidth: 256,
-      pixelHeight: 256,
-    );
-    addTearDown(player.dispose);
-    addTearDown(session.dispose);
-    for (final frame in [0.0, 15.0, 45.0, 15.0]) {
-      final canvasRgba = await render(
-        (c) => player.draw(
-          c,
-          const Rect.fromLTWH(0, 0, 256, 256),
-          frame / 60.0,
-          useFrameRate: false,
-        ),
+  test(
+    'cached static expanded mask on Canvas matches software rasterizer across frames',
+    () async {
+      final doc = shapeSceneWithMask(
+        masks: [
+          maskObject(
+            pt: constant(maskPathRect(50, 50, 140, 140)),
+            mode: 'a',
+            x: constant(8),
+            o: constant(60),
+          ),
+        ],
+        shape: {
+          'ty': 'rc',
+          'p': animated([110, 128], [146, 128]),
+          's': constant([180, 180]),
+          'r': constant(10),
+        },
+        paint: fill([0.9, 0.4, 0.1]),
       );
-      final swPixels = session.renderFrame(frame);
-      var diffSum = 0;
-      for (var p = 0; p < 256 * 256; p++) {
-        // Both ImageByteFormat.rawRgba and software output are premultiplied.
-        final cr = canvasRgba[p * 4 + 0];
-        final cg = canvasRgba[p * 4 + 1];
-        final cb = canvasRgba[p * 4 + 2];
-        final ca = canvasRgba[p * 4 + 3];
-        final sp = swPixels[p];
-        diffSum +=
-            (ca - (sp >>> 24)).abs() +
-            (cr - ((sp >>> 16) & 0xff)).abs() +
-            (cg - ((sp >>> 8) & 0xff)).abs() +
-            (cb - (sp & 0xff)).abs();
+      final comp = FastLottieComposition.fromJson(doc);
+      final player = FastLottiePlayer(
+        comp,
+        mode: const FastLottieRenderMode.vector(cache: FastLottieCache.none),
+      );
+      final session = FastLottieSoftwareSession(
+        comp,
+        pixelWidth: 256,
+        pixelHeight: 256,
+      );
+      addTearDown(player.dispose);
+      addTearDown(session.dispose);
+      for (final frame in [0.0, 15.0, 45.0, 15.0]) {
+        final canvasRgba = await render(
+          (c) => player.draw(
+            c,
+            const Rect.fromLTWH(0, 0, 256, 256),
+            frame / 60.0,
+            useFrameRate: false,
+          ),
+        );
+        final swPixels = session.renderFrame(frame);
+        var diffSum = 0;
+        for (var p = 0; p < 256 * 256; p++) {
+          // Both ImageByteFormat.rawRgba and software output are premultiplied.
+          final cr = canvasRgba[p * 4 + 0];
+          final cg = canvasRgba[p * 4 + 1];
+          final cb = canvasRgba[p * 4 + 2];
+          final ca = canvasRgba[p * 4 + 3];
+          final sp = swPixels[p];
+          diffSum +=
+              (ca - (sp >>> 24)).abs() +
+              (cr - ((sp >>> 16) & 0xff)).abs() +
+              (cg - ((sp >>> 8) & 0xff)).abs() +
+              (cb - (sp & 0xff)).abs();
+        }
+        expect(
+          diffSum / (256 * 256 * 4),
+          lessThan(0.65),
+          reason: 'expanded mask mismatch at frame=$frame',
+        );
       }
-      expect(
-        diffSum / (256 * 256 * 4),
-        lessThan(0.65),
-        reason: 'expanded mask mismatch at frame=$frame',
-      );
-    }
-  });
+    },
+  );
 
   test('real TGS masked stickers match reference', () async {
     for (final name in [

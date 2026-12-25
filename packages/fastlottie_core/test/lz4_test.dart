@@ -134,104 +134,107 @@ void main() {
     },
   );
 
-  test('BitstreamStore indexes RAM LRU via record keys, evicts cleanly, and trims scratch', () {
-    final tempDir = Directory.systemTemp.createTempSync(
-      'fastlottie_bitstream_',
-    );
-    addTearDown(() {
-      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
-    });
+  test(
+    'BitstreamStore indexes RAM LRU via record keys, evicts cleanly, and trims scratch',
+    () {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'fastlottie_bitstream_',
+      );
+      addTearDown(() {
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
 
-    final store = BitstreamStore(
-      diskCacheDirectory: tempDir.path,
-      maximumRamBytes: 512 * 1024,
-    );
-    addTearDown(store.dispose);
-    final scratch = Lz4Scratch();
+      final store = BitstreamStore(
+        diskCacheDirectory: tempDir.path,
+        maximumRamBytes: 512 * 1024,
+      );
+      addTearDown(store.dispose);
+      final scratch = Lz4Scratch();
 
-    const w = 32;
-    const h = 32;
-    const frameBytes = w * h * 4;
-    final srcA0 = Uint8List(frameBytes)..fillRange(0, frameBytes, 0x2A);
-    final srcA1 = Uint8List(frameBytes)..fillRange(0, frameBytes, 0x3B);
-    final srcB0 = Uint8List(frameBytes)..fillRange(0, frameBytes, 0x4C);
+      const w = 32;
+      const h = 32;
+      const frameBytes = w * h * 4;
+      final srcA0 = Uint8List(frameBytes)..fillRange(0, frameBytes, 0x2A);
+      final srcA1 = Uint8List(frameBytes)..fillRange(0, frameBytes, 0x3B);
+      final srcB0 = Uint8List(frameBytes)..fillRange(0, frameBytes, 0x4C);
 
-    final stA0 = store.storeFrame(
-      entryKey: 'entryA',
-      width: w,
-      height: h,
-      totalFrames: 4,
-      poster: false,
-      frameIndex: 0,
-      srcBgra: srcA0,
-      scratch: scratch,
-    );
-    final stA1 = store.storeFrame(
-      entryKey: 'entryA',
-      width: w,
-      height: h,
-      totalFrames: 4,
-      poster: false,
-      frameIndex: 1,
-      srcBgra: srcA1,
-      scratch: scratch,
-    );
-    final stB0 = store.storeFrame(
-      entryKey: 'entryB',
-      width: w,
-      height: h,
-      totalFrames: 4,
-      poster: false,
-      frameIndex: 0,
-      srcBgra: srcB0,
-      scratch: scratch,
-    );
-
-    expect(
-      store.ramBytes,
-      stA0.compressedBytes + stA1.compressedBytes + stB0.compressedBytes,
-    );
-
-    // Evicting entryA RAM frees both frames of entryA without touching entryB.
-    store.evictEntryRam('entryA');
-    expect(store.ramBytes, stB0.compressedBytes);
-
-    // Clear RAM and verify warm open-file disk read populates dst accurately.
-    store.clearRam();
-    expect(store.ramBytes, 0);
-
-    final out = Uint8List(frameBytes);
-    expect(
-      store.tryReadFrame(
-        entryKey: 'entryA',
-        width: w,
-        height: h,
-        totalFrames: 4,
-        poster: false,
-        frameIndex: 1,
-        dstBgra: out,
-      ),
-      isTrue,
-    );
-    expect(out, srcA1);
-    expect(store.ramBytes, stA1.compressedBytes);
-
-    // Close open file handles and verify disk reopen path still works.
-    store.closeOpenFiles();
-    store.clearRam();
-    out.fillRange(0, frameBytes, 0);
-    expect(
-      store.tryReadFrame(
+      final stA0 = store.storeFrame(
         entryKey: 'entryA',
         width: w,
         height: h,
         totalFrames: 4,
         poster: false,
         frameIndex: 0,
-        dstBgra: out,
-      ),
-      isTrue,
-    );
-    expect(out, srcA0);
-  });
+        srcBgra: srcA0,
+        scratch: scratch,
+      );
+      final stA1 = store.storeFrame(
+        entryKey: 'entryA',
+        width: w,
+        height: h,
+        totalFrames: 4,
+        poster: false,
+        frameIndex: 1,
+        srcBgra: srcA1,
+        scratch: scratch,
+      );
+      final stB0 = store.storeFrame(
+        entryKey: 'entryB',
+        width: w,
+        height: h,
+        totalFrames: 4,
+        poster: false,
+        frameIndex: 0,
+        srcBgra: srcB0,
+        scratch: scratch,
+      );
+
+      expect(
+        store.ramBytes,
+        stA0.compressedBytes + stA1.compressedBytes + stB0.compressedBytes,
+      );
+
+      // Evicting entryA RAM frees both frames of entryA without touching entryB.
+      store.evictEntryRam('entryA');
+      expect(store.ramBytes, stB0.compressedBytes);
+
+      // Clear RAM and verify warm open-file disk read populates dst accurately.
+      store.clearRam();
+      expect(store.ramBytes, 0);
+
+      final out = Uint8List(frameBytes);
+      expect(
+        store.tryReadFrame(
+          entryKey: 'entryA',
+          width: w,
+          height: h,
+          totalFrames: 4,
+          poster: false,
+          frameIndex: 1,
+          dstBgra: out,
+        ),
+        isTrue,
+      );
+      expect(out, srcA1);
+      expect(store.ramBytes, stA1.compressedBytes);
+
+      // Close open file handles and verify disk reopen path still works.
+      store.closeOpenFiles();
+      store.clearRam();
+      out.fillRange(0, frameBytes, 0);
+      expect(
+        store.tryReadFrame(
+          entryKey: 'entryA',
+          width: w,
+          height: h,
+          totalFrames: 4,
+          poster: false,
+          frameIndex: 0,
+          dstBgra: out,
+        ),
+        isTrue,
+      );
+      expect(out, srcA0);
+    },
+  );
 }

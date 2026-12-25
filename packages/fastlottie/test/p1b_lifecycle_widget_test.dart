@@ -552,50 +552,53 @@ void main() {
   });
 
   group('FastLottiePictureCache multi-user limits', () {
-    test('tight-budget sibling player does not clobber frames cached for unbounded sibling', () {
-      final doc = fixture('icon')..['op'] = 10;
-      final comp = FastLottieComposition.fromJson(doc);
-      final cache = FastLottiePictureCache(
-        maximumCompositions: 4,
-        bypassOversizedLoops: false,
-      );
-      addTearDown(cache.dispose);
+    test(
+      'tight-budget sibling player does not clobber frames cached for unbounded sibling',
+      () {
+        final doc = fixture('icon')..['op'] = 10;
+        final comp = FastLottieComposition.fromJson(doc);
+        final cache = FastLottiePictureCache(
+          maximumCompositions: 4,
+          bypassOversizedLoops: false,
+        );
+        addTearDown(cache.dispose);
 
-      final wide = FastLottiePlayer(
-        comp,
-        mode: FastLottieRenderMode.vector(
-          cache: FastLottieCache.unbounded,
-          pictureCache: cache,
-        ),
-      );
-      final tight = FastLottiePlayer(
-        comp,
-        mode: FastLottieRenderMode.vector(
-          cache: const FastLottieCache(
-            maximumFrames: 2,
-            maximumCommands: 1 << 20,
+        final wide = FastLottiePlayer(
+          comp,
+          mode: FastLottieRenderMode.vector(
+            cache: FastLottieCache.unbounded,
+            pictureCache: cache,
           ),
-          pictureCache: cache,
-        ),
-      );
-      addTearDown(() {
+        );
+        final tight = FastLottiePlayer(
+          comp,
+          mode: FastLottieRenderMode.vector(
+            cache: const FastLottieCache(
+              maximumFrames: 2,
+              maximumCommands: 1 << 20,
+            ),
+            pictureCache: cache,
+          ),
+        );
+        addTearDown(() {
+          wide.dispose();
+          tight.dispose();
+        });
+
+        for (var i = 0; i < 5; i++) {
+          record(wide, i / 10);
+        }
+        expect(cache.cachedFrames, 5);
+
+        // Tight player records a 6th frame; wide player's 5 frames must stay intact.
+        record(tight, 5 / 10);
+        expect(cache.cachedFrames, 6);
+
+        // Once wide leaves, entry trims down to tight's limit (2).
         wide.dispose();
-        tight.dispose();
-      });
-
-      for (var i = 0; i < 5; i++) {
-        record(wide, i / 10);
-      }
-      expect(cache.cachedFrames, 5);
-
-      // Tight player records a 6th frame; wide player's 5 frames must stay intact.
-      record(tight, 5 / 10);
-      expect(cache.cachedFrames, 6);
-
-      // Once wide leaves, entry trims down to tight's limit (2).
-      wide.dispose();
-      expect(cache.cachedFrames, 2);
-    });
+        expect(cache.cachedFrames, 2);
+      },
+    );
   });
 
   group('Widget layout, shared clock, Semantics & bytes', () {

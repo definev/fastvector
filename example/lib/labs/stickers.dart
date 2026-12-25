@@ -115,7 +115,8 @@ class _StickersState extends State<Stickers> {
               : GridView.builder(
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
-                  scrollCacheExtent: const ScrollCacheExtent.pixels(120),
+                  // ignore: deprecated_member_use
+                  cacheExtent: 120,
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
                   gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                     maxCrossAxisExtent: large ? 205 : 116,

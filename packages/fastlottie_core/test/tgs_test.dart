@@ -14,8 +14,9 @@ void main() {
       ('1f972', [13]),
     ]) {
       final scene = LottieScene.fromBytes(
-        repositoryFile('test/fixtures/tgs/NotoEmoji/emoji_u$name.tgs')
-            .readAsBytesSync(),
+        repositoryFile(
+          'test/fixtures/tgs/NotoEmoji/emoji_u$name.tgs',
+        ).readAsBytesSync(),
       );
       final fork = scene.fork();
       addTearDown(scene.dispose);
@@ -32,8 +33,9 @@ void main() {
   });
 
   test('animated gradient colors and cache key match across Map and bytes', () {
-    final tgs = repositoryFile('benchmark/fixtures/tgs/tg_topics_1.tgs')
-        .readAsBytesSync();
+    final tgs = repositoryFile(
+      'benchmark/fixtures/tgs/tg_topics_1.tgs',
+    ).readAsBytesSync();
     final json = utf8.decode(decodeLottieBytes(tgs));
     final fromMap = LottieScene.compile(
       jsonDecode(json) as Map<String, dynamic>,

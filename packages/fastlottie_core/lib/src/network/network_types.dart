@@ -74,8 +74,9 @@ final class FastLottieNetworkFetchResult {
   final bool fromDiskCache;
 }
 
-typedef FastLottieNetworkByteLoader = Future<Uint8List> Function(
-  Uri uri, {
-  Map<String, String>? headers,
-  FastLottieCancelToken? cancelToken,
-});
+typedef FastLottieNetworkByteLoader =
+    Future<Uint8List> Function(
+      Uri uri, {
+      Map<String, String>? headers,
+      FastLottieCancelToken? cancelToken,
+    });

@@ -227,34 +227,37 @@ void main() {
     },
   );
 
-  test('lazy spatial curve sentinel stays valid after cross-isolate transfer', () async {
-    final raw = repositoryFile(
-      'test/fixtures/tgs/NotoEmoji/emoji_u1f426_200d_1f525.tgs',
-    ).readAsBytesSync();
-    final scene = RasterScene.compileBytes(
-      decodeLottieBytes(raw),
-      const FastLottieOptions(),
-    );
-    // Warm spatial table in the host isolate (populates _noSpatial sentinels).
-    final hostWs = RasterWorkspace();
-    final hostPx = NativePixelBuffer(64 * 64);
-    renderSceneSoftware(scene, scene.start + 5, hostPx, 64, 64, hostWs);
-    renderSceneSoftware(scene, scene.start + 30, hostPx, 64, 64, hostWs);
-    final hostCopy = Uint32List.fromList(hostPx.typedList);
-    hostPx.dispose();
-    hostWs.dispose();
+  test(
+    'lazy spatial curve sentinel stays valid after cross-isolate transfer',
+    () async {
+      final raw = repositoryFile(
+        'test/fixtures/tgs/NotoEmoji/emoji_u1f426_200d_1f525.tgs',
+      ).readAsBytesSync();
+      final scene = RasterScene.compileBytes(
+        decodeLottieBytes(raw),
+        const FastLottieOptions(),
+      );
+      // Warm spatial table in the host isolate (populates _noSpatial sentinels).
+      final hostWs = RasterWorkspace();
+      final hostPx = NativePixelBuffer(64 * 64);
+      renderSceneSoftware(scene, scene.start + 5, hostPx, 64, 64, hostWs);
+      renderSceneSoftware(scene, scene.start + 30, hostPx, 64, 64, hostWs);
+      final hostCopy = Uint32List.fromList(hostPx.typedList);
+      hostPx.dispose();
+      hostWs.dispose();
 
-    // Send the already-warmed scene to a separate isolate and render again.
-    final workerOut = await Isolate.run(() {
-      final ws = RasterWorkspace();
-      final px = NativePixelBuffer(64 * 64);
-      renderSceneSoftware(scene, scene.start + 5, px, 64, 64, ws);
-      renderSceneSoftware(scene, scene.start + 30, px, 64, 64, ws);
-      final out = Uint32List.fromList(px.typedList);
-      px.dispose();
-      ws.dispose();
-      return out;
-    });
-    expect(workerOut, hostCopy);
-  });
+      // Send the already-warmed scene to a separate isolate and render again.
+      final workerOut = await Isolate.run(() {
+        final ws = RasterWorkspace();
+        final px = NativePixelBuffer(64 * 64);
+        renderSceneSoftware(scene, scene.start + 5, px, 64, 64, ws);
+        renderSceneSoftware(scene, scene.start + 30, px, 64, 64, ws);
+        final out = Uint32List.fromList(px.typedList);
+        px.dispose();
+        ws.dispose();
+        return out;
+      });
+      expect(workerOut, hostCopy);
+    },
+  );
 }

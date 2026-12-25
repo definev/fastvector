@@ -22,11 +22,8 @@ typedef FastSvgImageResolver = FutureOr<Object?> Function(String href);
 
 /// Builds an error widget when loading or parsing an SVG fails, receiving a
 /// [retry] callback that triggers a fresh load.
-typedef FastSvgErrorBuilder = Widget Function(
-  BuildContext context,
-  Object error,
-  VoidCallback retry,
-);
+typedef FastSvgErrorBuilder =
+    Widget Function(BuildContext context, Object error, VoidCallback retry);
 
 /// Flutter rendering strategy for [FastSvg].
 enum FastSvgRenderMode {
@@ -1021,26 +1018,44 @@ final class _FastSvgLeaf extends LeafRenderObjectWidget {
 
 final class _RenderFastSvg extends RenderBox {
   _RenderFastSvg({
-    required this._scene,
-    required this._width,
-    required this._height,
-    required this._fit,
-    required this._alignment,
-    required this._flipHorizontal,
-    required this._currentColor,
-    required this._tint,
-    required this._tokens,
-    required this._palette,
-    required this._strokeWidthScale,
-    required this._controller,
-    required this._renderMode,
-    required this._devicePixelRatio,
-    required this._rasterCache,
-    required this._imageCache,
-    required this._imageResolver,
-    required this._semanticsLabel,
-    required this._onReady,
-  });
+    required FastSvgScene scene,
+    required double? width,
+    required double? height,
+    required BoxFit fit,
+    required Alignment alignment,
+    required bool flipHorizontal,
+    required Color32? currentColor,
+    required Color32? tint,
+    required Map<String, Color32>? tokens,
+    required FastSvgPalette? palette,
+    required double strokeWidthScale,
+    required FastSvgController? controller,
+    required FastSvgRenderMode renderMode,
+    required double devicePixelRatio,
+    required FastSvgRasterCache rasterCache,
+    required FlutterVectorImageCache imageCache,
+    required FastSvgImageResolver? imageResolver,
+    required String? semanticsLabel,
+    required VoidCallback? onReady,
+  }) : _scene = scene,
+       _width = width,
+       _height = height,
+       _fit = fit,
+       _alignment = alignment,
+       _flipHorizontal = flipHorizontal,
+       _currentColor = currentColor,
+       _tint = tint,
+       _tokens = tokens,
+       _palette = palette,
+       _strokeWidthScale = strokeWidthScale,
+       _controller = controller,
+       _renderMode = renderMode,
+       _devicePixelRatio = devicePixelRatio,
+       _rasterCache = rasterCache,
+       _imageCache = imageCache,
+       _imageResolver = imageResolver,
+       _semanticsLabel = semanticsLabel,
+       _onReady = onReady;
 
   static final ui.Paint _sharedImagePaint = ui.Paint()
     ..filterQuality = ui.FilterQuality.medium

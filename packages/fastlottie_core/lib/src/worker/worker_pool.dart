@@ -1250,8 +1250,9 @@ final class RasterWorkerPool<T> {
         sharedNativeCacheDestroy(sharedId);
       } else {
         unawaited(
-          Future.wait(handlesToWait.map(workerHandleExited))
-              .whenComplete(() => sharedNativeCacheDestroy(sharedId)),
+          Future.wait(
+            handlesToWait.map(workerHandleExited),
+          ).whenComplete(() => sharedNativeCacheDestroy(sharedId)),
         );
       }
     }

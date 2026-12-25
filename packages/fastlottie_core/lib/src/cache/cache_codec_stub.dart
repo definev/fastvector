@@ -55,7 +55,7 @@ bool _rowNonZeroSimdUnchecked(
   }
   var q = i >>> 2;
   final qEnd = end >>> 2;
-  var acc = Int32x4.zero();
+  var acc = Int32x4(0, 0, 0, 0);
   final qEnd8 = qEnd - 7;
   while (q < qEnd8) {
     final t0 = v4[q] | v4[q + 1];
@@ -72,7 +72,7 @@ bool _rowNonZeroSimdUnchecked(
   while (i < end) {
     tail |= pixels[i++];
   }
-  return acc.anyTrue || tail != 0;
+  return (acc.x | acc.y | acc.z | acc.w) != 0 || tail != 0;
 }
 
 @pragma('vm:unsafe:no-bounds-checks')
@@ -276,7 +276,7 @@ void copyCroppedU32(
 bool _simdEqualChunkedUnchecked(Int32x4List va, Int32x4List vb, int count) {
   var i = 0;
   while (i + 256 <= count) {
-    var acc = Int32x4.zero();
+    var acc = Int32x4(0, 0, 0, 0);
     final chunkEnd = i + 256;
     for (; i < chunkEnd; i += 8) {
       final t0 = (va[i] ^ vb[i]) | (va[i + 1] ^ vb[i + 1]);
@@ -285,9 +285,9 @@ bool _simdEqualChunkedUnchecked(Int32x4List va, Int32x4List vb, int count) {
       final t3 = (va[i + 6] ^ vb[i + 6]) | (va[i + 7] ^ vb[i + 7]);
       acc |= (t0 | t1) | (t2 | t3);
     }
-    if (acc.anyTrue) return false;
+    if ((acc.x | acc.y | acc.z | acc.w) != 0) return false;
   }
-  var acc = Int32x4.zero();
+  var acc = Int32x4(0, 0, 0, 0);
   final end8 = count - 7;
   while (i < end8) {
     final t0 = (va[i] ^ vb[i]) | (va[i + 1] ^ vb[i + 1]);
@@ -301,7 +301,7 @@ bool _simdEqualChunkedUnchecked(Int32x4List va, Int32x4List vb, int count) {
     acc |= va[i] ^ vb[i];
     i++;
   }
-  return !acc.anyTrue;
+  return (acc.x | acc.y | acc.z | acc.w) == 0;
 }
 
 @pragma('vm:unsafe:no-bounds-checks')

@@ -14,9 +14,13 @@ typedef _Difference = ({double mae, double ratio, double interiorMae});
 
 class _ReviewedDifferences {
   _ReviewedDifferences() {
-    final samples = jsonDecode(
-      repositoryFile('test/tgs_reviewed_differences.json').readAsStringSync(),
-    ) as List<dynamic>;
+    final samples =
+        jsonDecode(
+              repositoryFile(
+                'test/tgs_reviewed_differences.json',
+              ).readAsStringSync(),
+            )
+            as List<dynamic>;
     for (final sample in samples.cast<Map<String, dynamic>>()) {
       final variant = sample['variant'] as String?;
       final label =
@@ -118,10 +122,12 @@ Future<List<String>> _compareAgainstLottie(
       final interiorMae = interiorError / interiorChannels;
       if (mae >= .65 || ratio >= .016 || interiorMae >= .5) {
         if (saveImagesOnFailure && fileName != null) {
-          File('/tmp/tgs_actual_${fileName}_$fraction.rgba')
-              .writeAsBytesSync(actual);
-          File('/tmp/tgs_expected_${fileName}_$fraction.rgba')
-              .writeAsBytesSync(expected);
+          File(
+            '/tmp/tgs_actual_${fileName}_$fraction.rgba',
+          ).writeAsBytesSync(actual);
+          File(
+            '/tmp/tgs_expected_${fileName}_$fraction.rgba',
+          ).writeAsBytesSync(expected);
         }
         // These sample positions have visually reviewed anti-aliasing differences.
         if (reviewed.accepts(label, fraction, (
