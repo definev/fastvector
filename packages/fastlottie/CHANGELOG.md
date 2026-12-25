@@ -1,7 +1,7 @@
 ## 2.2.1
 
 - Lowered Dart SDK constraint from `^3.14.0` to `^3.11.0` and Flutter constraint from `>=3.50.0` to `>=3.47.0`.
-- Updated dependencies to `fastlottie_core: ^2.2.1`, `fastvector: ^0.2.3`, and `fastvector_flutter: ^0.2.3`, relaxed `lottie` dev_dependency to `^3.3.1`, synced Android/iOS plugin versions to `2.2.1`, and formatted sources to Dart 3.11 `dart_style`.
+- Updated dependencies to `fastlottie_core: ^2.2.1`, `fastvector: ^0.2.3`, and `fastvector_flutter: ^0.2.3`, relaxed `lottie` dev_dependency to `^3.3.1`, synced Android/iOS plugin versions to `2.2.1`, added the required `FlutterFramework` dependency to iOS Swift Package Manager (`ios/fastlottie/Package.swift`), and formatted sources to Dart 3.11 `dart_style`.
 
 ## 2.2.0
 
