@@ -1,6 +1,6 @@
 name: fastvector_flutter
 description: Flutter Canvas, Picture, and ui.Image adapters plus bundled Wasm SIMD kernels for fastvector.
-version: 0.2.1
+version: 0.2.2
 repository: https://github.com/definev/fastvector/tree/main/packages/fastvector_flutter
 issue_tracker: https://github.com/definev/fastvector/issues
 topics:
@@ -17,7 +17,7 @@ environment:
 resolution: workspace
 
 dependencies:
-  fastvector: ^0.2.1
+  fastvector: ^0.2.2
   flutter:
     sdk: flutter
 

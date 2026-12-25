@@ -1,3 +1,18 @@
+## 2.2.0
+
+### New Features
+- **Lottie Image Layers (`ty: 2`) (#116):** Renders embedded base64 data URIs and dotLottie ZIP images across Flutter `Canvas`/Impeller and software raster pipelines, with `FastLottieComposition.hasImages` and GPU texture prewarming.
+- **Lottie Spec Wave 2 (#117):**
+  - Arbitrary Track Matte (`tp`) targeting and Auto-Orient along path (`ao: 1`).
+  - Gaussian Blur (`ef.ty: 29`) and Drop Shadow (`ef.ty: 25` & layer style `sy.ty: 1`) on Flutter `Canvas`/Impeller (`saveBlurLayer`) and software rasterizer.
+  - Animated Repeater (`rp`) with fractional offsets and Offset Path (`op`) modifier.
+  - **Timeline Markers (`LottieMarker`):** Exported from `package:fastlottie/fastlottie.dart` and exposed via `FastLottieComposition.markers`, `marker(name)`, and `markerProgressRange(name)`.
+- **AE/Bodymovin strict-mode compatibility (#117):** Supports integer `hix`, 2D-equivalent `rz` (with static-zero `rx`/`ry`/`or`), transparent solid layers (`sc: ""`), legacy `ADBE Fill` mask param `ty: 3`, `fillEnabled`, disabled effects (`en: 0`), and non-visual AE control rigs (`ADBE * Control`, `Pseudo/*`).
+
+### Performance, Assets & Dependencies
+- Picks up `fastlottie_core 2.2.0`, `fastvector 0.2.2`, and `fastvector_flutter 0.2.2` lossless software/GPU optimizations (direct rotated precomp rendering, opacity lifetime tightening, MRU GPU texture cache promotion, and carousel eviction flicker fix).
+- Updated dependencies to `fastlottie_core: ^2.2.0`, `fastvector: ^0.2.2`, and `fastvector_flutter: ^0.2.2`, synced Android/iOS plugin versions to `2.2.0`, and refreshed the bundled Web Worker (`fastlottie_worker.js`).
+
 ## 2.1.1
 
 ### Bug Fixes

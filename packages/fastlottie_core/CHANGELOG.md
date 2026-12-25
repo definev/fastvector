@@ -1,3 +1,17 @@
+## 2.2.0
+
+### New Features
+- **Lottie Image Layers (`ty: 2`) (#116):** Full support for embedded base64 data URI images and dotLottie ZIP bundled images (`PNG`, `JPEG`, `BMP`, `GIF`, `WebP`) in both DOM and streaming compilers and software rendering.
+- **Arbitrary Track Matte (`tp`) & Auto-Orient (`ao: 1`) (#117):** Non-adjacent, shared, and hidden matte source layers via `tp`, plus analytical spatial Bézier tangent alignment for `ao: 1`.
+- **Gaussian Blur (`ef.ty: 29`) & Drop Shadow (`ef.ty: 25` & `sy.ty: 1`) (#117):** Full static and animated blur and drop shadow (including Shadow Only and layer style `sy.ty: 1`) using C SIMD / Dart software blur and `VectorCanvas.saveBlurLayer`.
+- **Animated Repeater (`rp`) & Offset Path (`op`) (#117):** Runtime animated repeater count, fractional offsets, and animated transform/opacity ramps, plus full Offset Path (`op`) expansion/contraction with Miter, Round, and Bevel joins.
+- **Timeline Markers (`LottieMarker`) (#117):** Parsed in both streaming and DOM compilers and exposed via `LottieScene.markers`, `marker(name)`, and `markerProgressRange(name)`.
+
+### Compatibility & Performance
+- **AE/Bodymovin strict-mode compatibility (#117):** Accept standard integer layer `hix`, 2D-equivalent `rz` when `rx`/`ry`/`or` are static zero, transparent solid layers (`sc: ""`), legacy `ADBE Fill` mask param `ty: 3`, `fillEnabled` on fills, disabled effects (`en: 0`/`false`), and non-visual AE control rigs (`ADBE * Control`, `Pseudo/*`).
+- **Lossless optimizations (#116):** Opacity-based layer lifetime tightening, direct rotated precomp rendering, non-zero-origin image span blitting, redundant clip elision, and native zlib inflate threshold tuning.
+- Updated `fastvector` dependency to `^0.2.2`.
+
 ## 2.1.1
 
 ### Performance

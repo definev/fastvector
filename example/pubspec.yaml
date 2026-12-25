@@ -10,14 +10,14 @@ environment:
 resolution: workspace
 
 dependencies:
-  fastlottie: ^2.1.1
+  fastlottie: ^2.2.0
   flutter:
     sdk: flutter
   material_ui: ^1.11.1
 
 dev_dependencies:
   archive: ^4.6.0
-  fastlottie_core: ^2.1.1
+  fastlottie_core: ^2.2.0
   flutter_lints: ^6.0.0
   flutter_test:
     sdk: flutter

@@ -57,7 +57,7 @@ You can also draw a `LottieScene` directly into any `fastvector` `VectorCanvas` 
 
 ## Supported Modifiers & Formats
 
-`fastlottie_core` compiles standard Lottie `.json`, gzip-compressed `.tgs`, and `.lottie` (dotLottie v1/v2) archives — including animated **Round Corners (`rd`)**, static **Repeaters (`rp`)**, **Trim Paths (`tm`) & animated dashes**, **Merge Paths**, **gradients**, **masks**, **track mattes**, and **precompositions**:
+`fastlottie_core` compiles standard Lottie `.json`, gzip-compressed `.tgs`, and `.lottie` (dotLottie v1/v2) archives — including **Image layers (`ty: 2`)**, animated **Round Corners (`rd`)**, animated **Repeaters (`rp`)**, **Offset Path (`op`)**, **Trim Paths (`tm`) & animated dashes**, **Merge Paths**, **Gaussian Blur (`ef.ty: 29`) & Drop Shadow (`ef.ty: 25` / `sy.ty: 1`)**, **Auto-Orient (`ao: 1`)**, **gradients**, **masks**, **track mattes (`tt` & `tp`)**, **timeline markers**, and **precompositions**:
 
 | [Round corners (`rd`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/round-corners.json) | [Repeater (`rp`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/repeater.json) | [Trim paths (`tm`)](https://github.com/definev/fastvector/blob/main/doc/assets/operators/trim.json) |
 | :---: | :---: | :---: |
@@ -65,7 +65,7 @@ You can also draw a `LottieScene` directly into any `fastvector` `VectorCanvas` 
 
 The square changes its corner radius. The wheel rotates as one layer with 12 fixed copies. The arc animates the end of a path from 22% to 88%. Select a heading to inspect the JSON.
 
-Features outside the supported 2D vector subset (such as image layers, text layers, 3D layers, or dotLottie state machines) fail fast with `UnsupportedLottieException` including the exact JSON path. Opt in to `FastLottieOptions(compliance: FastLottieCompliance.lenient)` to tolerate extra metadata and omit unsupported optional layer effects while inspecting `scene.warnings`.
+Features outside the supported 2D subset (such as text layers, 3D layers, unbundled external image paths, or dotLottie state machines) fail fast with `UnsupportedLottieException` including the exact JSON path. Opt in to `FastLottieOptions(compliance: FastLottieCompliance.lenient)` to tolerate extra metadata and omit unsupported optional layer effects while inspecting `scene.warnings`.
 
 ---
 

@@ -1,3 +1,9 @@
+## 0.2.2
+
+- Exported `image_sampler.dart` and `blurRadius` / `blurSurfaceInto` from `package:fastvector/fastvector.dart`.
+- Added cached `PixelVectorImage.nonZeroBounds` for tight non-transparent pixel bounds.
+- Added a fixed-point CLAMP bilinear fast path and ARM NEON RGBA→BGRA swizzling in `fastvector_image.c` (#116).
+
 ## 0.2.1
 
 - Added the optional `VectorLineCanvas` interface for drawing a single stroked line without building a path.
