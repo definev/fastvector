@@ -45,15 +45,32 @@ typedef _TrackDecoder = Float32List Function(
   int width,
 );
 
-enum _LayerEffect { fill, setMatte, control }
+enum _LayerEffect { fill, setMatte, control, passiveControl, blur, dropShadow }
 
-_LayerEffect? _layerEffect(Map<String, dynamic> effect) =>
-    switch ((effect['ty'], effect['mn'])) {
-      (21, 'ADBE Fill') => _LayerEffect.fill,
-      (28, 'ADBE Set Matte3') => _LayerEffect.setMatte,
-      (5, 'ADBE Layer Control') => _LayerEffect.control,
-      _ => null,
-    };
+bool _isPassiveEffectControl(Object? mn) {
+  if (mn is! String) return false;
+  return mn.startsWith('Pseudo/') ||
+      mn == 'ADBE Slider Control' ||
+      mn == 'ADBE Checkbox Control' ||
+      mn == 'ADBE Angle Control' ||
+      mn == 'ADBE Point Control' ||
+      mn == 'ADBE Point3D Control' ||
+      mn == 'ADBE Color Control' ||
+      mn == 'ADBE Dropdown Control';
+}
+
+_LayerEffect? _layerEffect(Map<String, dynamic> effect) => switch ((
+  effect['ty'],
+  effect['mn'],
+)) {
+  (21, 'ADBE Fill') => _LayerEffect.fill,
+  (28, 'ADBE Set Matte3') => _LayerEffect.setMatte,
+  (5, 'ADBE Layer Control') => _LayerEffect.control,
+  (5, final mn) when _isPassiveEffectControl(mn) => _LayerEffect.passiveControl,
+  (29, 'ADBE Gaussian Blur 2') || (29, null) => _LayerEffect.blur,
+  (25, 'ADBE Drop Shadow') || (25, null) => _LayerEffect.dropShadow,
+  _ => null,
+};
 
 final class _EasingPool {
   final EasingTable table = EasingTable(Float64List(64));
@@ -474,6 +491,40 @@ class _Compiler {
   _Compiler(this.options, [this._overrides = const {}]);
   Map<String, Track> _overrides;
   static const _optionalLayerMetadata = {'hix'};
+  static const _layerFields = {
+    'ddd',
+    'ind',
+    'ty',
+    'nm',
+    'sr',
+    'st',
+    'ip',
+    'op',
+    'ks',
+    'shapes',
+    'parent',
+    'ao',
+    'bm',
+    'tt',
+    'td',
+    'tp',
+    'masksProperties',
+    'hasMask',
+    'ef',
+    'hd',
+    'cl',
+    'ln',
+    'refId',
+    'w',
+    'h',
+    'ct',
+    'sw',
+    'sh',
+    'sc',
+    'tm',
+    'sy',
+  };
+  static const _layerFieldsWithHix = {..._layerFields, 'hix'};
   static const double _maxFrameSpan = 36000;
   static const double _minFrameRate = 1e-3;
   static const double _maxFrameRate = 10000;
@@ -492,6 +543,7 @@ class _Compiler {
   Map<String, Track>? _slotTracks;
   bool hasSharedParents = false;
   List<LottieImageAsset> imageAssets = const <LottieImageAsset>[];
+  List<LottieMarker> markers = const <LottieMarker>[];
   late final bool isStatic = isStaticInRange(start, end);
   late final bool hasNonNormalBlend = layers.any((l) => l.usesNonNormalBlend);
   List<int>? _commandBudget;
@@ -821,6 +873,9 @@ class _Compiler {
     }
     width = number(json['w'], _JsonPath.root.field('w'));
     height = number(json['h'], _JsonPath.root.field('h'));
+    if (identical(documentPath, _JsonPath.root)) {
+      markers = _parseMarkers(json['markers'], _JsonPath.root.field('markers'));
+    }
     start = number(json['ip'], _JsonPath.root.field('ip'));
     end = number(json['op'], _JsonPath.root.field('op'));
     fps = number(json['fr'], _JsonPath.root.field('fr'));
@@ -867,46 +922,26 @@ class _Compiler {
       final path = layersPath.index(i);
       _chargeCommands(1, path);
       final m = map(list[i], path);
-      check(m, path, const {
-        'ddd',
-        'ind',
-        'ty',
-        'nm',
-        'sr',
-        'st',
-        'ip',
-        'op',
-        'ks',
-        'shapes',
-        'parent',
-        'ao',
-        'bm',
-        'tt',
-        'td',
-        'tp',
-        'masksProperties',
-        'hasMask',
-        'ef',
-        'hd',
-        'cl',
-        'ln',
-        'refId',
-        'w',
-        'h',
-        'ct',
-        'sw',
-        'sh',
-        'sc',
-        'tm',
-        'sy',
-      }, optionalMetadata: _optionalLayerMetadata);
+      check(
+        m,
+        path,
+        m['hix'] is int ? _layerFieldsWithHix : _layerFields,
+        optionalMetadata: _optionalLayerMetadata,
+      );
       final bm = _asIntOrDefault(m['bm'], 0);
       if (bm == null || bm < 0 || bm > 16) {
         fail(path.field('bm'), 'Blend mode ${m['bm']}');
       }
-      for (final key in ['ddd', 'ao']) {
-        zero(m, key, path);
+      zero(m, 'ddd', path);
+      final aoRaw = m['ao'];
+      if (aoRaw != null &&
+          aoRaw != 0 &&
+          aoRaw != 1 &&
+          aoRaw != false &&
+          aoRaw != true) {
+        fail(path.field('ao'), 'Invalid auto-orient flag');
       }
+      final autoOrient = aoRaw == 1 || aoRaw == true;
       if (m['hasMask'] != null &&
           m['hasMask'] is! bool &&
           m['hasMask'] != 0 &&
@@ -917,11 +952,11 @@ class _Compiler {
       if (matteType == null || matteType < 0 || matteType > 4) {
         fail(path.field('tt'), 'Matte type');
       }
-      if (m['tp'] != null && m['tp'] != 0) {
-        if (matteType == 0 ||
-            i == 0 ||
-            m['tp'] != (list[i - 1]['ind'] ?? (i - 1))) {
-          fail(path.field('tp'), 'Unsupported nonzero tp');
+      if (m['tp'] != null) {
+        final tp = _asInt(m['tp']);
+        if (tp == null) fail(path.field('tp'), 'Invalid matte parent id');
+        if (matteType == 0 && tp != 0) {
+          fail(path.field('tp'), 'Unsupported nonzero tp without matte type');
         }
       }
       if (m['td'] != null && m['td'] != 0 && m['td'] != 1) {
@@ -940,8 +975,13 @@ class _Compiler {
       if (type != 4 && type != 3 && type != 0 && type != 1 && type != 2) {
         fail(path.field('ty'), 'Layer type $type');
       }
-      final (fillEffect, setMatte) = _effects(m['ef'], path.field('ef'), list);
-      final shadow = _innerShadow(m['sy'], path.field('sy'));
+      final (fillEffect, setMatte, blurEffect, efDropShadow) = _effects(
+        m['ef'],
+        path.field('ef'),
+        list,
+      );
+      final (shadow, syDropShadow) = _layerStyles(m['sy'], path.field('sy'));
+      final dropShadow = efDropShadow ?? syDropShadow;
       if (shadow != null && fillEffect != null) {
         fail(path.field('ef'), 'Fill with Inner Shadow');
       }
@@ -952,7 +992,12 @@ class _Compiler {
         );
       }
       index?.push(m['nm']);
-      final transform = _transform(m['ks'], path.field('ks'), slots);
+      final transform = _transform(
+        m['ks'],
+        path.field('ks'),
+        slots,
+        autoOrient,
+      );
       _Group? group;
       if (type == 4) {
         group = _group(m['shapes'], path.field('shapes'), paths, slots, index);
@@ -960,56 +1005,60 @@ class _Compiler {
         final sw = number(m['sw'] ?? 0, path.field('sw'));
         final sh = number(m['sh'] ?? 0, path.field('sh'));
         final sc = m['sc'];
-        if (sc is! String || !sc.startsWith('#')) {
-          fail(path.field('sc'), 'Invalid solid color');
-        }
-        final hex = sc.substring(1);
-        final int? parsedRgb;
-        if (hex.length == 6 && _isHexDigits(hex)) {
-          parsedRgb = int.tryParse(hex, radix: 16);
-        } else if (hex.length == 3 && _isHexDigits(hex)) {
-          final v = int.tryParse(hex, radix: 16);
-          if (v == null) {
-            parsedRgb = null;
-          } else {
-            final r4 = (v >> 8) & 0xf;
-            final g4 = (v >> 4) & 0xf;
-            final b4 = v & 0xf;
-            parsedRgb = ((r4 * 17) << 16) | ((g4 * 17) << 8) | (b4 * 17);
-          }
+        if (sc is String && sc.isEmpty) {
+          // Empty solid color string represents a transparent solid (no draw).
         } else {
-          parsedRgb = null;
+          if (sc is! String || !sc.startsWith('#')) {
+            fail(path.field('sc'), 'Invalid solid color');
+          }
+          final hex = sc.substring(1);
+          final int? parsedRgb;
+          if (hex.length == 6 && _isHexDigits(hex)) {
+            parsedRgb = int.tryParse(hex, radix: 16);
+          } else if (hex.length == 3 && _isHexDigits(hex)) {
+            final v = int.tryParse(hex, radix: 16);
+            if (v == null) {
+              parsedRgb = null;
+            } else {
+              final r4 = (v >> 8) & 0xf;
+              final g4 = (v >> 4) & 0xf;
+              final b4 = v & 0xf;
+              parsedRgb = ((r4 * 17) << 16) | ((g4 * 17) << 8) | (b4 * 17);
+            }
+          } else {
+            parsedRgb = null;
+          }
+          if (parsedRgb == null) {
+            fail(path.field('sc'), 'Invalid solid color');
+          }
+          final rgb = parsedRgb;
+          final r = ((rgb >> 16) & 0xff) / 255.0;
+          final g = ((rgb >> 8) & 0xff) / 255.0;
+          final b = (rgb & 0xff) / 255.0;
+          final pos = (_staticTrackPool ??= _StaticTrackPool()).intern2(
+            sw * 0.5,
+            sh * 0.5,
+          );
+          final size = _staticTrackPool!.intern2(sw, sh);
+          final radius = Track.zero;
+          final shape = _Primitive(false, pos, size, radius, false);
+          final color = _staticTrackPool!.intern3(r, g, b, gamma: true);
+          final opacity = Track.hundred;
+          final width = Track.one;
+          final style = _Style(
+            [shape],
+            color,
+            opacity,
+            width,
+            false,
+            false,
+            1,
+            1,
+            4.0,
+          );
+          group = _Group([shape], [style], _Transform.identity());
+          index?.paint(style, m);
         }
-        if (parsedRgb == null) {
-          fail(path.field('sc'), 'Invalid solid color');
-        }
-        final rgb = parsedRgb;
-        final r = ((rgb >> 16) & 0xff) / 255.0;
-        final g = ((rgb >> 8) & 0xff) / 255.0;
-        final b = (rgb & 0xff) / 255.0;
-        final pos = (_staticTrackPool ??= _StaticTrackPool()).intern2(
-          sw * 0.5,
-          sh * 0.5,
-        );
-        final size = _staticTrackPool!.intern2(sw, sh);
-        final radius = Track.zero;
-        final shape = _Primitive(false, pos, size, radius, false);
-        final color = _staticTrackPool!.intern3(r, g, b, gamma: true);
-        final opacity = Track.hundred;
-        final width = Track.one;
-        final style = _Style(
-          [shape],
-          color,
-          opacity,
-          width,
-          false,
-          false,
-          1,
-          1,
-          4.0,
-        );
-        group = _Group([shape], [style], _Transform.identity());
-        index?.paint(style, m);
       }
       _Compiler? child;
       LottieImageAsset? imageAsset;
@@ -1159,6 +1208,8 @@ class _Compiler {
         blendMode: bm,
         innerShadow: shadow,
         fillEffect: fillEffect,
+        blurEffect: blurEffect,
+        dropShadow: dropShadow,
         usesSetMatte: setMatte != null,
       );
       index?.transform(layer, m['ks']);
@@ -1188,6 +1239,28 @@ class _Compiler {
     }
     _finalizeCompilePools(tightenOpacity: index == null);
     _warnings = null;
+  }
+
+  List<LottieMarker> _parseMarkers(dynamic raw, _JsonPath path) {
+    if (raw is! List || raw.isEmpty) return const <LottieMarker>[];
+    final out = <LottieMarker>[];
+    for (var i = 0; i < raw.length; i++) {
+      final entry = raw[i];
+      if (entry is! Map<String, dynamic>) continue;
+      final cm = entry['cm'];
+      final tm = entry['tm'];
+      if (cm is! String || tm is! num || !tm.isFinite) continue;
+      final drRaw = entry['dr'];
+      final dr = drRaw is num && drRaw.isFinite && drRaw >= 0
+          ? drRaw.toDouble()
+          : 0.0;
+      out.add(
+        LottieMarker(name: cm, startFrame: tm.toDouble(), durationFrames: dr),
+      );
+    }
+    return out.isEmpty
+        ? const <LottieMarker>[]
+        : List<LottieMarker>.unmodifiable(out);
   }
 
   List<_Mask>? _compileMasks(dynamic raw, _JsonPath path) {
@@ -1226,22 +1299,59 @@ class _Compiler {
     Map<_Layer, (int, _JsonPath)> setMattes,
     _JsonPath layersPath,
   ) {
+    final rawByLayer = Map<_Layer, Map<String, dynamic>>.identity();
+    for (var i = 0; i < layers.length; i++) {
+      rawByLayer[layers[i]] = rawLayers[i] as Map<String, dynamic>;
+    }
     for (var i = 0; i < layers.length; i++) {
       final layer = layers[i];
       if (layer.matteType != 0 && !layer.usesSetMatte) {
-        if (i == 0) {
+        final rawTp = (rawLayers[i] as Map<String, dynamic>)['tp'];
+        final tp = rawTp == null ? null : _asInt(rawTp);
+        final _Layer source;
+        final bool explicitTarget;
+        if (tp != null && tp != 0) {
+          final target = byId[tp];
+          if (target == null) {
+            fail(layersPath.index(i).field('tp'), 'Missing matte source $tp');
+          }
+          if (identical(target, layer)) {
+            fail(layersPath.index(i).field('tp'), 'Self-referencing matte');
+          }
+          source = target;
+          explicitTarget = true;
+        } else {
+          if (i == 0) {
+            fail(
+              layersPath.index(i).field('tt'),
+              'Missing preceding matte source',
+            );
+          }
+          source = layers[i - 1];
+          explicitTarget = false;
+        }
+        if (source.matteType != 0) {
           fail(
-            layersPath.index(i).field('tt'),
-            'Missing preceding matte source',
+            layersPath.index(i).field(explicitTarget ? 'tp' : 'tt'),
+            'Chained matte',
           );
         }
-        final source = layers[i - 1];
-        if (source.matteType != 0) {
-          fail(layersPath.index(i).field('tt'), 'Chained matte');
-        }
         layer.matte = source;
-        source.isMatteSource = true;
-        _chargeCommands(4, layersPath.index(i).field('tt'));
+        if (!explicitTarget) {
+          source.isMatteSource = true;
+        } else {
+          final rawSrc = rawByLayer[source];
+          if (rawSrc?['td'] == 1 || source.hidden) {
+            // AE CC 2023+ hides tp matte sources via hd:true or td:1; preserve
+            // their content for matte sampling while skipping their normal draw.
+            source.hidden = false;
+            source.isMatteSource = true;
+          }
+        }
+        _chargeCommands(
+          4,
+          layersPath.index(i).field(explicitTarget ? 'tp' : 'tt'),
+        );
       }
     }
     for (final entry in setMattes.entries) {
@@ -1537,6 +1647,7 @@ class _Compiler {
     dynamic value,
     _JsonPath path, [
     Map<String, dynamic>? slots,
+    bool autoOrient = false,
   ]) {
     if (value == null) return _Transform.identity();
     final m = map(value, path);
@@ -1558,10 +1669,32 @@ class _Compiler {
       'rz',
       'or',
     });
-    if (m['rx'] != null) fail(path.field('rx'), '3D transform');
-    if (m['ry'] != null) fail(path.field('ry'), '3D transform');
-    if (m['rz'] != null) fail(path.field('rz'), '3D transform');
-    if (m['or'] != null) fail(path.field('or'), '3D transform');
+    void requireZero3dComponent(
+      dynamic raw,
+      String field,
+      int dimensions,
+      List<double> zeros,
+    ) {
+      if (raw == null) return;
+      final fieldPath = path.field(field);
+      final track = _track(raw, fieldPath, dimensions, zeros);
+      final constant = track.constant;
+      if (constant == null) {
+        fail(fieldPath, '3D transform');
+      }
+      for (var i = 0; i < constant.length; i++) {
+        if (constant[i] != 0.0) {
+          fail(fieldPath, '3D transform');
+        }
+      }
+    }
+
+    requireZero3dComponent(m['rx'], 'rx', 1, const [0.0]);
+    requireZero3dComponent(m['ry'], 'ry', 1, const [0.0]);
+    requireZero3dComponent(m['or'], 'or', 3, const [0.0, 0.0, 0.0]);
+    if (m['r'] != null && m['rz'] != null) {
+      fail(path.field('rz'), '3D transform');
+    }
     final rawSk = m['sk'];
     final sk = rawSk == null
         ? Track.zero
@@ -1605,10 +1738,11 @@ class _Compiler {
     final scale = rawS == null
         ? Track.hundred2
         : _track(rawS, path.field('s'), 2, const [100.0, 100.0], z: 100);
-    final rawR = _property(m['r'], slots, path);
+    final rawR = _property(m['r'] ?? m['rz'], slots, path);
+    final rotField = m['r'] != null ? 'r' : 'rz';
     final rot = rawR == null
         ? Track.zero
-        : _track(rawR, path.field('r'), 1, const [0.0]);
+        : _track(rawR, path.field(rotField), 1, const [0.0]);
     final rawO = _property(m['o'], slots, path);
     final opacity = rawO == null
         ? Track.hundred
@@ -1636,21 +1770,29 @@ class _Compiler {
       y,
       skTrack,
       saTrack,
+      autoOrient,
     );
     return _internTransform(result);
   }
 
-  (_FillEffect?, (int, _JsonPath)?) _effects(
+  (_FillEffect?, (int, _JsonPath)?, _BlurEffect?, _DropShadow?) _effects(
     dynamic raw,
     _JsonPath path,
     List layers,
   ) {
-    if (raw == null) return (null, null);
+    if (raw == null) return (null, null, null, null);
     if (raw is! List) fail(path, 'Expected effects array');
     _FillEffect? fill;
     (int, _JsonPath)? matte;
+    _BlurEffect? blur;
+    _DropShadow? dropShadow;
     for (var i = 0; i < raw.length; i++) {
       final at = path.index(i), effect = map(raw[i], path.index(i));
+      final en = effect['en'];
+      if (en != null && en != 0 && en != 1 && en != false && en != true) {
+        fail(at.field('en'), 'Invalid effect enabled flag');
+      }
+      if (en == 0 || en == false) continue;
       final kind = _layerEffect(effect);
       if (kind == null && _lenient && effect['ty'] is int) {
         _warn(at, 'Ignored unsupported visual effect');
@@ -1660,9 +1802,111 @@ class _Compiler {
       if (kind == null) {
         fail(at, 'Unsupported visual effect');
       }
-      if (effect['en'] == 0 || effect['en'] == false) continue;
-      if (effect['en'] != null && effect['en'] != 1 && effect['en'] != true) {
-        fail(at.field('en'), 'Invalid effect enabled flag');
+      if (kind == _LayerEffect.passiveControl) {
+        final parameters = effect['ef'];
+        if (parameters != null && parameters is! List) {
+          fail(at.field('ef'), 'Invalid effect parameters');
+        }
+        continue;
+      }
+      if (kind == _LayerEffect.blur) {
+        final parameters = effect['ef'];
+        if (parameters is! List || parameters.isEmpty) {
+          fail(at.field('ef'), 'Invalid Gaussian Blur parameters');
+        }
+        Track? blurriness;
+        var dimensions = 1;
+        for (var j = 0; j < parameters.length; j++) {
+          final p = at.field('ef').index(j);
+          final param = map(parameters[j], p);
+          check(param, p, const {'ty', 'nm', 'mn', 'ix', 'v'});
+          final pTy = param['ty'];
+          if (pTy == 0 && blurriness == null && param['v'] != null) {
+            blurriness = _track(param['v'], p.field('v'), 1, const [0.0]);
+          } else if (pTy == 7 && j == 1 && param['v'] != null) {
+            final dimTrack = _track(param['v'], p.field('v'), 1, const [1.0]);
+            if (dimTrack.isStatic) {
+              final d = dimTrack.scalar(0).round();
+              if (d >= 1 && d <= 3) dimensions = d;
+            }
+          }
+        }
+        if (blurriness != null &&
+            !(blurriness.isStatic && blurriness.scalar(0) <= 0.0)) {
+          blur = _BlurEffect(blurriness, dimensions);
+          _chargeCommands(8, at);
+        }
+        continue;
+      }
+      if (kind == _LayerEffect.dropShadow) {
+        final parameters = effect['ef'];
+        if (parameters is! List || parameters.isEmpty) {
+          fail(at.field('ef'), 'Invalid Drop Shadow parameters');
+        }
+        Track? color;
+        Track? opacity;
+        Track? direction;
+        Track? distance;
+        Track? softness;
+        var shadowOnly = false;
+        for (var j = 0; j < parameters.length; j++) {
+          final p = at.field('ef').index(j);
+          final param = map(parameters[j], p);
+          check(param, p, const {'ty', 'nm', 'mn', 'ix', 'v'});
+          final v = param['v'];
+          if (v == null) continue;
+          final nm = param['nm'] as String?;
+          final mn = param['mn'] as String?;
+          if (nm == 'Shadow Color' ||
+              mn == 'ADBE Drop Shadow-0001' ||
+              (nm == null && j == 0)) {
+            color = _track(v, p.field('v'), 3, const [0.0, 0.0, 0.0]);
+          } else if (nm == 'Opacity' ||
+              mn == 'ADBE Drop Shadow-0002' ||
+              (nm == null && j == 1)) {
+            opacity = _track(v, p.field('v'), 1, const [127.5]);
+          } else if (nm == 'Direction' ||
+              mn == 'ADBE Drop Shadow-0003' ||
+              (nm == null && j == 2)) {
+            direction = _track(v, p.field('v'), 1, const [135.0]);
+          } else if (nm == 'Distance' ||
+              mn == 'ADBE Drop Shadow-0004' ||
+              (nm == null && j == 3)) {
+            distance = _track(v, p.field('v'), 1, const [5.0]);
+          } else if (nm == 'Softness' ||
+              mn == 'ADBE Drop Shadow-0005' ||
+              (nm == null && j == 4)) {
+            softness = _track(v, p.field('v'), 1, const [0.0]);
+          } else if (nm == 'Shadow Only' ||
+              mn == 'ADBE Drop Shadow-0006' ||
+              (nm == null && j == 5)) {
+            final so = _track(v, p.field('v'), 1, const [0.0]);
+            if (so.isStatic && so.scalar(0) != 0.0) shadowOnly = true;
+          }
+        }
+        if (color != null ||
+            opacity != null ||
+            distance != null ||
+            softness != null) {
+          dropShadow = _DropShadow(
+            color:
+                color ??
+                Track.constantValues(Float32List.fromList(const [0, 0, 0])),
+            opacity:
+                opacity ??
+                Track.constantValues(Float32List.fromList(const [127.5])),
+            angle:
+                direction ??
+                Track.constantValues(Float32List.fromList(const [135.0])),
+            distance: distance ?? Track.zero,
+            softness: softness ?? Track.zero,
+            opacityScale: 1.0,
+            isLayerStyle: false,
+            shadowOnly: shadowOnly,
+          );
+          _chargeCommands(10, at);
+        }
+        continue;
       }
       if (kind != _LayerEffect.control) {
         final isFill = kind == _LayerEffect.fill;
@@ -1678,7 +1922,11 @@ class _Compiler {
           final p = at.field('ef').index(index);
           final value = map(parameters[index], p);
           check(value, p, const {'ty', 'nm', 'mn', 'ix', 'v'});
-          if (value['ty'] != types[index] || value['v'] == null) {
+          final actualType = value['ty'];
+          final validType =
+              actualType == types[index] ||
+              (isFill && index == 0 && actualType == 3);
+          if (!validType || value['v'] == null) {
             fail(p, 'Invalid effect parameter');
           }
           return _track(value['v'], p.field('v'), dimensions, []);
@@ -1764,61 +2012,107 @@ class _Compiler {
         }
       }
     }
-    return (fill, matte);
+    return (fill, matte, blur, dropShadow);
   }
 
-  _InnerShadow? _innerShadow(dynamic raw, _JsonPath path) {
-    if (raw == null || raw is List && raw.isEmpty) return null;
-    if (raw is! List || raw.length != 1) {
-      fail(path, 'Expected one Inner Shadow style');
+  (_InnerShadow?, _DropShadow?) _layerStyles(dynamic raw, _JsonPath path) {
+    if (raw == null || raw is List && raw.isEmpty) return (null, null);
+    if (raw is! List) {
+      fail(path, 'Expected layer style list');
     }
-    final at = path.index(0);
-    final style = map(raw.single, at);
-    if (style['ty'] != 2) fail(at.field('ty'), 'Unsupported layer style');
-    check(style, at, const {
-      'ty',
-      'nm',
-      'mn',
-      'c',
-      'o',
-      'a',
-      's',
-      'd',
-      'ch',
-      'bm',
-      'no',
-    });
-    double scalar(String key, double fallback) {
-      final track = _track(style[key], at.field(key), 1, [fallback]);
-      if (!track.isStatic) fail(at.field(key), 'Animated Inner Shadow');
-      return track.scalar(0);
-    }
-
-    for (final key in ['s', 'ch', 'no']) {
-      if (scalar(key, 0) != 0) {
-        fail(at.field(key), 'Unsupported Inner Shadow parameter');
+    _InnerShadow? inner;
+    _DropShadow? drop;
+    for (var i = 0; i < raw.length; i++) {
+      final at = path.index(i);
+      final style = map(raw[i], at);
+      final ty = style['ty'];
+      if (ty == 1) {
+        // Drop Shadow layer style (ty: 1)
+        check(style, at, const {
+          'ty',
+          'nm',
+          'mn',
+          'c',
+          'o',
+          'a',
+          's',
+          'd',
+          'ch',
+          'bm',
+          'no',
+          'ls',
+        });
+        final color = _track(style['c'], at.field('c'), 3, const [0, 0, 0]);
+        final opacity = _track(style['o'], at.field('o'), 1, const [75]);
+        final angle = _track(style['a'], at.field('a'), 1, const [120]);
+        final distance = _track(style['d'], at.field('d'), 1, const [5]);
+        final size = _track(style['s'], at.field('s'), 1, const [5]);
+        drop = _DropShadow(
+          color: color,
+          opacity: opacity,
+          angle: angle,
+          distance: distance,
+          softness: size,
+          opacityScale: 2.55,
+          isLayerStyle: true,
+        );
+        _chargeCommands(10, at);
+        continue;
       }
+      if (ty != 2) {
+        if (_lenient) {
+          _warn(at.field('ty'), 'Ignored unsupported layer style $ty');
+          continue;
+        }
+        fail(at.field('ty'), 'Unsupported layer style');
+      }
+      if (inner != null) fail(at, 'Multiple Inner Shadow styles');
+      check(style, at, const {
+        'ty',
+        'nm',
+        'mn',
+        'c',
+        'o',
+        'a',
+        's',
+        'd',
+        'ch',
+        'bm',
+        'no',
+      });
+      double scalar(String key, double fallback) {
+        final track = _track(style[key], at.field(key), 1, [fallback]);
+        if (!track.isStatic) fail(at.field(key), 'Animated Inner Shadow');
+        return track.scalar(0);
+      }
+
+      for (final key in ['s', 'ch', 'no']) {
+        if (scalar(key, 0) != 0) {
+          fail(at.field(key), 'Unsupported Inner Shadow parameter');
+        }
+      }
+      if (scalar('bm', 1) != 1) {
+        fail(at.field('bm'), 'Inner Shadow requires Multiply');
+      }
+      final color = _track(style['c'], at.field('c'), 3, const [0, 0, 0]);
+      if (!color.isStatic) fail(at.field('c'), 'Animated Inner Shadow');
+      final rgb = color.at(0);
+      final opacity = (scalar('o', 100) * 255 / 100).round().clamp(0, 255);
+      final angle = (scalar('a', 0) % 360) * math.pi / 180;
+      final distance = scalar('d', 0);
+      if (distance < 0) fail(at.field('d'), 'Negative Inner Shadow distance');
+      if (distance == 0 || opacity == 0) continue;
+      inner = _InnerShadow(
+        // The local light angle points toward the light (Y up).
+        -math.cos(angle) * distance,
+        math.sin(angle) * distance,
+        (opacity << 24) |
+            ((rgb[0] * 255).round().clamp(0, 255) << 16) |
+            ((rgb[1] * 255).round().clamp(0, 255) << 8) |
+            (rgb[2] * 255).round().clamp(0, 255),
+      );
     }
-    if (scalar('bm', 1) != 1) {
-      fail(at.field('bm'), 'Inner Shadow requires Multiply');
-    }
-    final color = _track(style['c'], at.field('c'), 3, const [0, 0, 0]);
-    if (!color.isStatic) fail(at.field('c'), 'Animated Inner Shadow');
-    final rgb = color.at(0);
-    final opacity = (scalar('o', 100) * 255 / 100).round().clamp(0, 255);
-    final angle = (scalar('a', 0) % 360) * math.pi / 180;
-    final distance = scalar('d', 0);
-    if (distance < 0) fail(at.field('d'), 'Negative Inner Shadow distance');
-    if (distance == 0 || opacity == 0) return null;
-    return _InnerShadow(
-      // The local light angle points toward the light (Y up).
-      -math.cos(angle) * distance,
-      math.sin(angle) * distance,
-      (opacity << 24) |
-          ((rgb[0] * 255).round().clamp(0, 255) << 16) |
-          ((rgb[1] * 255).round().clamp(0, 255) << 8) |
-          (rgb[2] * 255).round().clamp(0, 255),
-    );
+    return (inner, drop);
   }
 
   _BezierGeometry _parseBezierTrack(dynamic rawKs, _JsonPath p) {
@@ -2037,22 +2331,34 @@ class _Compiler {
         ..remove('eo'),
       trPath,
     );
-    if (!copies.isStatic ||
-        !offset.isStatic ||
-        !step.isStatic ||
-        !start.isStatic ||
-        !end.isStatic) {
-      fail(p, 'Animated repeater parameters');
+    final shift = offset.isStatic ? offset.scalar(0) : 0.0;
+    final isFullyStatic =
+        copies.isStatic &&
+        offset.isStatic &&
+        step.isStatic &&
+        start.isStatic &&
+        end.isStatic &&
+        shift == shift.truncateToDouble();
+    if (!isFullyStatic) {
+      // Dynamic/animated repeater or fractional offset: evaluate copies at
+      // runtime via _RepeaterDraw (capped at 256 copies per frame).
+      final estCopies = copies.isStatic
+          ? copies.scalar(0).clamp(0.0, 256.0).ceil()
+          : 8;
+      _chargeCommands(math.max(1, estCopies) * (cost + 2), p);
+      final original = _Group(sources, draws, _Transform.identity());
+      sources.clear();
+      draws.clear();
+      draws.add(
+        _RepeaterDraw(original, copies, offset, start, end, step, mode!),
+      );
+      return;
     }
     final count = copies.scalar(0);
     if (count < 0 || count > 256) {
       fail(p.field('c'), 'Repeater count outside 0..256');
     }
     final n = count.ceil();
-    final shift = offset.scalar(0);
-    if (shift != shift.truncateToDouble()) {
-      fail(p.field('o'), 'Fractional repeater offset');
-    }
     // Charge the full expanded work before building the graph, including
     // nested repeaters. Independent of how many copies share storage.
     _chargeCommands(n * (cost + 2), p);
@@ -2404,6 +2710,38 @@ class _Compiler {
             }
             _repeat(m, p, sources, draws, commands - groupStart);
           }
+        case 'op':
+          needsVectorWorker = true;
+          check(m, p, const {
+            'ty',
+            'nm',
+            'mn',
+            'ix',
+            'hd',
+            'bm',
+            'a',
+            'lj',
+            'ml',
+          });
+          final amount = m['a'] == null
+              ? Track.zero
+              : _track(m['a'], p.field('a'), 1, const [0.0]);
+          final lj = _asIntOrDefault(m['lj'], 1);
+          if (lj == null || lj < 1 || lj > 3) {
+            fail(p.field('lj'), 'Offset path line join');
+          }
+          final ml = m['ml'] == null
+              ? Track.constantValues(Float32List.fromList(const [4.0]))
+              : _track(m['ml'], p.field('ml'), 1, const [4.0]);
+          if (!hidden && !(amount.isStatic && amount.constant![0] == 0.0)) {
+            for (final shape in _modifierTargets(sources, p)) {
+              final input = shape.content;
+              if (input is! _Geometry) {
+                fail(p, 'Offset path after a non-geometry modifier');
+              }
+              shape.content = _OffsetPathGeometry(input, amount, lj, ml);
+            }
+          }
         case 'rd':
           needsVectorWorker = true;
           check(m, p, const {'ty', 'nm', 'mn', 'ix', 'hd', 'bm', 'r'});
@@ -2480,8 +2818,18 @@ class _Compiler {
             't',
             'h',
             'a',
+            'fillEnabled',
           });
           final stroke = type == 'st' || type == 'gs';
+          final fillEnabled = m['fillEnabled'];
+          if (fillEnabled != null) {
+            if (stroke) {
+              fail(p.field('fillEnabled'), 'Unsupported field');
+            }
+            if (fillEnabled is! bool) {
+              fail(p.field('fillEnabled'), 'Expected boolean fillEnabled');
+            }
+          }
           if (stroke) {
             hasStroke = true;
           }
@@ -2514,7 +2862,7 @@ class _Compiler {
                         1,
                         const [1.0],
                       ));
-          if (!hidden) {
+          if (!hidden && fillEnabled != false) {
             // Account for the copied source-reference list before allocating it.
             _chargeCommands(sources.length + 2, p);
             draws.add(
@@ -2608,6 +2956,8 @@ class _Compiler {
               d.unwrapSources(visitSource);
             } else if (d is _Group) {
               visitSource(d);
+            } else if (d is _RepeaterDraw) {
+              visitSource(d.content);
             }
           }
         case _MergePathSource m:

@@ -50,7 +50,7 @@ The decoder reads the root manifest, selected animation and optional selected
 theme. It accepts up to 1,024 ZIP entries, 256 KiB each for the manifest and
 theme, and 16 MiB of decoded animation JSON by default, including theme edits.
 An unknown or incompatible ID raises `ArgumentError`. Malformed bundles raise
-`FormatException`. Image layers, fonts and state machine playback are unsupported.
+`FormatException`. Text/font layers and state machine playback are unsupported.
 Flutter controls playback.
 
 ### Color slots and dotLottie v2 themes

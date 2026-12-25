@@ -10,6 +10,7 @@ export 'src/platform/compile_pool_stub.dart'
 export 'src/renderer/raster_core.dart'
     show
         LottieImageAsset,
+        LottieMarker,
         LottieScene,
         RasterScene,
         RasterWorkspace,

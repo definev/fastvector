@@ -31,6 +31,7 @@ part '../scene/flat_scene.dart';
 part '../scene/fork.dart';
 part '../scene/frame_changes.dart';
 part '../scene/gradient.dart';
+part '../scene/offset_path.dart';
 part '../scene/path_ops.dart';
 part '../scene/round_corners.dart';
 part '../scene/scene.dart';
@@ -382,6 +383,26 @@ final class LottieScene {
 
   /// Compiled image assets referenced by `ty: 2` layers in this composition.
   List<LottieImageAsset> get imageAssets => _base.imageAssets;
+
+  /// Named timeline markers defined in the document (`markers`).
+  List<LottieMarker> get markers => _base.markers;
+
+  /// Returns the first marker matching [name] (falling back to trimmed
+  /// comparison to handle After Effects trailing `\r\n`), or `null`.
+  LottieMarker? marker(String name) => _findMarker(_base.markers, name);
+
+  /// Returns the clamped `[0.0, 1.0]` normalized progress range for marker
+  /// [name], or `null` if no matching marker exists.
+  ({double start, double end})? markerProgressRange(String name) {
+    final m = marker(name);
+    if (m == null) return null;
+    final span = end - start;
+    if (!(span > 0.0)) return (start: 0.0, end: 1.0);
+    final s = ((m.startFrame - start) / span).clamp(0.0, 1.0);
+    final e = ((m.endFrame - start) / span).clamp(s, 1.0);
+    return (start: s, end: e);
+  }
+
   bool get hasCanonicalSourceFrames => _base.hasCanonicalSourceFrames;
   int canonicalSourceFrame(int index, int sourceTotalFrames) =>
       _base.canonicalSourceFrame(index, sourceTotalFrames);

@@ -83,6 +83,18 @@ final class _FrameChanges {
         clock.track(fill.color, first, end);
         clock.track(fill.opacity, first, end);
       }
+      final blur = layer.blurEffect;
+      if (blur != null) {
+        clock.track(blur.blurriness, first, end);
+      }
+      final ds = layer.dropShadow;
+      if (ds != null) {
+        clock.track(ds.color, first, end);
+        clock.track(ds.opacity, first, end);
+        clock.track(ds.angle, first, end);
+        clock.track(ds.distance, first, end);
+        clock.track(ds.softness, first, end);
+      }
       final group = layer.group;
       if (group != null) {
         // A new layer may expose the same sources over a different interval.
@@ -190,6 +202,14 @@ final class _SampleClock {
       final d = g.drawAt(i);
       if (d is _Group) {
         group(d, lo, hi);
+      } else if (d is _RepeaterDraw) {
+        if (d.isStatic) continue;
+        track(d.copies, lo, hi);
+        track(d.offset, lo, hi);
+        track(d.startOpacity, lo, hi);
+        track(d.endOpacity, lo, hi);
+        transform(d.step, lo, hi);
+        group(d.content, lo, hi);
       } else if (d.isStatic) {
         continue;
       } else if (d is _Style) {
@@ -245,6 +265,10 @@ final class _SampleClock {
         for (final input in trim.inputs) {
           source(input, lo, hi);
         }
+      case _OffsetPathGeometry():
+        track(s.amount, lo, hi);
+        track(s.miterLimit, lo, hi);
+        source(s.input, lo, hi);
       case _RoundedGeometry():
         track(s.radius, lo, hi);
         source(s.input, lo, hi);

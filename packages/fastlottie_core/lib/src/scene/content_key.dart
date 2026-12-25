@@ -157,7 +157,8 @@ final class _ContentKeyHasher {
       (t.x != null ? 1 : 0) |
           (t.y != null ? 2 : 0) |
           (t.skew != null ? 4 : 0) |
-          (t.skewAxis != null ? 8 : 0),
+          (t.skewAxis != null ? 8 : 0) |
+          (t.autoOrient ? 16 : 0),
     );
     if (t.x != null) _mixTrack(t.x!);
     if (t.y != null) _mixTrack(t.y!);
@@ -168,6 +169,12 @@ final class _ContentKeyHasher {
   void _mixSource(_PathSource s) {
     if (s is _Shape) {
       _mixSource(s.content);
+    } else if (s is _OffsetPathGeometry) {
+      _mixInt(12);
+      _mixInt(s.lineJoin);
+      _mixTrack(s.amount);
+      _mixTrack(s.miterLimit);
+      _mixSource(s.input);
     } else if (s is _RoundedGeometry) {
       _mixInt(10);
       _mixTrack(s.radius);
@@ -264,6 +271,15 @@ final class _ContentKeyHasher {
       for (final sub in d.draws) {
         _mixDraw(sub);
       }
+    } else if (d is _RepeaterDraw) {
+      _mixInt(11);
+      _mixInt(d.mode);
+      _mixTrack(d.copies);
+      _mixTrack(d.offset);
+      _mixTrack(d.startOpacity);
+      _mixTrack(d.endOpacity);
+      _mixTransform(d.step);
+      _mixDraw(d.content);
     } else if (d is _Style) {
       _mixInt(8);
       _mixInt(
@@ -325,6 +341,8 @@ final class _ContentKeyHasher {
       final img = l.image;
       final fill = l.fillEffect;
       final shadow = l.innerShadow;
+      final blur = l.blurEffect;
+      final ds = l.dropShadow;
       _mixInt(
         (l.hidden ? 1 : 0) |
             (l.matteType << 1) |
@@ -337,7 +355,9 @@ final class _ContentKeyHasher {
             (hasMasks ? 1 << 14 : 0) |
             (g != null ? 1 << 15 : 0) |
             (ch != null ? 1 << 16 : 0) |
-            (img != null ? 1 << 17 : 0),
+            (img != null ? 1 << 17 : 0) |
+            (blur != null ? 1 << 18 : 0) |
+            (ds != null ? 1 << 19 : 0),
       );
       if (l.blendMode != 0) _mixInt(0x424c454e); // Blend raster revision.
       if (l.timeRemap != null) {
@@ -351,6 +371,9 @@ final class _ContentKeyHasher {
       if (l.usesSetMatte) {
         _mixInt(0x534d4154);
         _mixInt(l.matte!.index);
+      } else if (l.matte != null && l.matte!.index != l.index - 1) {
+        _mixInt(0x4d415450);
+        _mixInt(l.matte!.index);
       }
       if (fill != null) {
         _mixInt(0x46494c4c);
@@ -362,6 +385,21 @@ final class _ContentKeyHasher {
         _mixDouble(shadow.dx);
         _mixDouble(shadow.dy);
         _mixInt(shadow.argb);
+      }
+      if (blur != null) {
+        _mixInt(0x424c5552); // Gaussian Blur.
+        _mixInt(blur.dimensions);
+        _mixTrack(blur.blurriness);
+      }
+      if (ds != null) {
+        _mixInt(0x44534844); // Drop Shadow.
+        _mixInt((ds.isLayerStyle ? 1 : 0) | (ds.shadowOnly ? 2 : 0));
+        _mixDouble(ds.opacityScale);
+        _mixTrack(ds.color);
+        _mixTrack(ds.opacity);
+        _mixTrack(ds.angle);
+        _mixTrack(ds.distance);
+        _mixTrack(ds.softness);
       }
       _mixTransform(l.transform);
       if (hasMasks) {

@@ -1,6 +1,6 @@
 name: fastvector
 description: 2D vector geometry and software rendering with native and Wasm kernels.
-version: 0.2.1
+version: 0.2.2
 repository: https://github.com/definev/fastvector/tree/main/packages/fastvector
 issue_tracker: https://github.com/definev/fastvector/issues
 topics:

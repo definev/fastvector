@@ -43,12 +43,12 @@ For full API guides, code examples, and visual demonstrations, open the individu
 
 | Package | Version | Platform | Summary & Documentation |
 | :--- | :--- | :--- | :--- |
-| [**`fastvector`**](packages/fastvector/README.md) | `0.2.0` | Pure Dart *(Native + Web)* | 2D vector canvas, portable command recorder, Bézier/boolean geometry, image/pattern shaders, and CPU rasterizer with C FFI & Wasm SIMD kernels. |
-| [**`fastvector_flutter`**](packages/fastvector_flutter/README.md) | `0.2.0` | Flutter *(Native + Web)* | `FlutterVectorCanvas`, premultiplied BGRA8888 ↔ `ui.Image` pixel bridge, bounded image cache, and bundled Web Wasm SIMD loader. |
-| [**`fastlottie_core`**](packages/fastlottie_core/README.md) | `2.1.1` | Pure Dart *(Native + Web)* | Headless Lottie / dotLottie / TGS decoder, scene compiler, live styling, software sessions, codecs, and worker pool. |
-| [**`fastlottie`**](packages/fastlottie/README.md) | `2.1.1` | Flutter *(Native + Web)* | Flutter widgets, `FastLottieComposition`, `FastLottiePlayer`, render modes, live styling, and shared raster/picture caches. |
-| [**`fastsvg_core`**](packages/fastsvg_core/README.md) | `0.1.0` | Pure Dart *(Native + Web)* | Dependency-free SVG XML/CSS parser, Secure Static Mode sandbox, immutable scene compiler, runtime styling, and vector hit-testing. |
-| [**`fastsvg`**](packages/fastsvg/README.md) | `0.1.0` | Flutter *(Native + Web)* | `FastSvg` widgets, `FastSvgController`, shared off-UI SIMD raster cache, and direct vector rendering. |
+| [**`fastvector`**](packages/fastvector/README.md) | `0.2.2` | Pure Dart *(Native + Web)* | 2D vector canvas, portable command recorder, Bézier/boolean geometry, image/pattern shaders, and CPU rasterizer with C FFI & Wasm SIMD kernels. |
+| [**`fastvector_flutter`**](packages/fastvector_flutter/README.md) | `0.2.2` | Flutter *(Native + Web)* | `FlutterVectorCanvas`, premultiplied BGRA8888 ↔ `ui.Image` pixel bridge, bounded image cache, and bundled Web Wasm SIMD loader. |
+| [**`fastlottie_core`**](packages/fastlottie_core/README.md) | `2.2.0` | Pure Dart *(Native + Web)* | Headless Lottie / dotLottie / TGS decoder, scene compiler, live styling, software sessions, codecs, and worker pool. |
+| [**`fastlottie`**](packages/fastlottie/README.md) | `2.2.0` | Flutter *(Native + Web)* | Flutter widgets, `FastLottieComposition`, `FastLottiePlayer`, render modes, live styling, and shared raster/picture caches. |
+| [**`fastsvg_core`**](packages/fastsvg_core/README.md) | `0.2.0` | Pure Dart *(Native + Web)* | Dependency-free SVG XML/CSS parser, Secure Static Mode sandbox, immutable scene compiler, SVG morphing, runtime styling, and vector hit-testing. |
+| [**`fastsvg`**](packages/fastsvg/README.md) | `0.2.0` | Flutter *(Native + Web)* | `FastSvg` widgets, `FastSvgMorph`, `FastSvgController`, shared off-UI SIMD raster cache, and direct vector rendering. |
 
 - Interactive Flutter showcases: FastLottie gallery ([`example/`](example/README.md)) · FastSVG gallery ([`packages/fastsvg/example/`](packages/fastsvg/example/README.md))
 - Head-to-head software & Flutter release benchmarks: **[`doc/benchmarks.md`](doc/benchmarks.md)** (FastLottie) · **[`doc/fastsvg.md`](doc/fastsvg.md#6-ma-trận-tương-thích-tính-năng--benchmark-image--pattern)** (FastSVG)

@@ -1,3 +1,21 @@
+## 2.2.0 (Workspace Release: `fastvector 0.2.2`, `fastvector_flutter 0.2.2`, `fastlottie_core 2.2.0`, `fastlottie 2.2.0`)
+
+### FastLottie (`2.2.0`) & FastLottie Core (`2.2.0`)
+- **Lottie Image Layers (`ty: 2`) (#116):** Full support for embedded base64 data URI images and dotLottie ZIP image assets (`PNG`, `JPEG`, `BMP`, `GIF`, `WebP`) in both DOM and UTF-8 streaming compilers, software rasterizer, and Flutter `Canvas` / Impeller, with `FastLottieComposition.hasImages` and GPU texture prewarming.
+- **Lottie Spec Wave 2 (#117):**
+  - Arbitrary track matte parent targeting (`tp`), including shared and hidden matte sources.
+  - Auto-Orient along motion path (`ao: 1`) via analytical spatial Bézier tangents.
+  - Gaussian Blur (`ef.ty: 29`, `ADBE Gaussian Blur 2`) and Drop Shadow (`ef.ty: 25` `ADBE Drop Shadow` with Shadow Only & layer style `sy.ty: 1`) across Flutter `Canvas`/Impeller and native C SIMD / Dart software rendering.
+  - Animated Repeater (`rp`) with animated count, fractional offsets, and animated transform/opacity ramps.
+  - Offset Path (`op`) shape modifier (Miter, Round, and Bevel joins with miter limit) for rectangles, ellipses, polystars, and arbitrary Bézier paths.
+  - Timeline Markers (`LottieMarker`) parsed in both streaming and DOM compilers and exposed via `markers`, `marker(name)`, and `markerProgressRange(name)` on `LottieScene` and `FastLottieComposition`.
+- **After Effects / Bodymovin strict-mode compatibility (#117):** Accept standard integer layer `hix`, 2D-equivalent `rz` when `rx`/`ry`/`or` are static zero, transparent solid layers (`sc: ""`), legacy `ADBE Fill` mask parameter `ty: 3`, `fillEnabled` on fills, disabled effects (`en: 0`/`false`), and non-visual AE control rigs (`ADBE * Control`, `Pseudo/*`). Raises strict `rlottie` corpus acceptance to `75/93` (`80.6%`).
+- **Lossless Performance Optimizations (#116):** Opacity-based layer lifetime tightening, direct rotated precomp rendering (up to `12–15%` faster on rotated precomps), non-zero-origin image span blitting, redundant clip elision, and native zlib threshold tuning. Refreshed bundled `fastlottie_worker.js` and synced Android/iOS plugin versions to `2.2.0`.
+
+### FastVector (`0.2.2`) & FastVector Flutter (`0.2.2`)
+- Exported `image_sampler.dart` and `blurRadius` / `blurSurfaceInto` from `package:fastvector/fastvector.dart`, added `PixelVectorImage.nonZeroBounds`, and accelerated C11 image sampling with a fixed-point CLAMP bilinear fast path and ARM NEON RGBA→BGRA decode swizzling (#116).
+- Added `FlutterVectorImageCache.touchGpuImage` (`O(1)` MRU promotion on draw), raised default cache budgets (`maxGpuBytes = 96 MiB`, `maxPixelBytes = 64 MiB`), and wired `onCacheMiss` on disposed `FlutterVectorImage` handles to prevent multi-animation carousel texture eviction flicker (#116).
+
 ## SVG morphing (#115)
 
 ### fastsvg_core 0.2.0

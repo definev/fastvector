@@ -21,19 +21,19 @@ The square changes its corner radius. The wheel rotates as one layer with 12 fix
 
 | Category | Supported Features & Constraints |
 | :--- | :--- |
-| **Layers** | Shape (`ty: 4`), Null (`ty: 3`), Solid (`ty: 1`), Image (`ty: 2`: base64 data URI & dotLottie ZIP PNG/JPEG/BMP/GIF/WebP), Precomp (`ty: 0`); parenting, hidden flag (`hd`), `ip`/`op` ranges; 17 layer blend modes (`bm: 0..16`); normal and inverted alpha/luma track mattes from the immediately preceding layer (`tt: 1..4`); layer masks (`Add`, `Subtract`, `Intersect`, `Difference`, `None`, `inv`, opacity, and expansion `x`). |
+| **Layers** | Shape (`ty: 4`), Null (`ty: 3`), Solid (`ty: 1`), Image (`ty: 2`: base64 data URI & dotLottie ZIP PNG/JPEG/BMP/GIF/WebP), Precomp (`ty: 0`); parenting, hidden flag (`hd`), `ip`/`op` ranges, Auto-Orient along path (`ao: 1`); 17 layer blend modes (`bm: 0..16`); normal and inverted alpha/luma track mattes from the preceding layer or any arbitrary target layer via `tp` (`tt: 1..4`); layer masks (`Add`, `Subtract`, `Intersect`, `Difference`, `None`, `inv`, opacity, and expansion `x`). |
 | **Precomps** | Child timeline start offset (`st`) and non-zero stretch (`sr`), plus static or animated time remapping (`tm` in seconds, overriding offset/stretch). |
-| **Shapes & Modifiers** | Cubic Bézier paths (`sh`), rectangles (`rc`) + corner radius, ellipses (`el`), stars & regular polygons (`sr`), reverse path direction (`d: 3` on `rc`/`el`/`sr`); nested groups (`gr`) & group transforms (`tr`); simultaneous (`m: 1`) and individual (`m: 2`) Trim Paths; Merge Paths (`mm: 1..5`: Merge, Add, Subtract, Intersect, Exclude). |
+| **Shapes & Modifiers** | Cubic Bézier paths (`sh`), rectangles (`rc`) + corner radius, ellipses (`el`), stars & regular polygons (`sr`), reverse path direction (`d: 3` on `rc`/`el`/`sr`); nested groups (`gr`) & group transforms (`tr`); simultaneous (`m: 1`) and individual (`m: 2`) Trim Paths; Merge Paths (`mm: 1..5`: Merge, Add, Subtract, Intersect, Exclude); static or animated Offset Path (`op`: amount, Miter/Round/Bevel joins, miter limit). |
 | **Round Corners** | `rd` with static or animated radius on sharp Bézier, rectangle and star/polygon corners. Open endpoints and curved vertices are preserved. Place before trim and merge. Stacked rounding and changing path closure are unsupported. |
-| **Repeater** | `rp` after artwork and paints, before an optional final group transform. Static count (0–256, rounded up), integer offset, anchor, position, rotation, scale, start/end opacity and both stacking orders. The repeated artwork can animate. |
+| **Repeater** | `rp` after artwork and paints, before an optional final group transform. Static or animated count (0–256, rounded up), integer or fractional offset, static or animated anchor, position, rotation, scale, start/end opacity and both stacking orders. |
 | **Dynamic properties** | Ordered style rules by path, property slot, constant solid RGB or all matching nodes. Color, opacity, stroke width, position, rotation, scale and gradient stop colors. |
 | **Color slots** | Solid fill and stroke color `sid`, including precomps, static or keyframed defaults, dotLottie v2 `Color` rules with shared RGB easing and opaque app overrides. |
 | **Paints** | Solid fills & strokes (`fl`, `st` with opacity, fill rule, cap, join, miter limit); linear & radial gradients (`gf`, `gs`) with animated color/opacity stops and radial focal point (`h`/`a`); animated stroke dashes, gaps, and offset. |
-| **Layer Styles & Effects** | Sharp-edged Inner Shadow (`sy[0].ty: 2`: static params, Multiply, no blur/choke/noise); `ADBE Fill` (`ef.ty: 21`, optional animated color/opacity; cannot be combined with Inner Shadow on the same layer); `ADBE Set Matte3` (`ef.ty: 28` referencing a shape layer by `ind` on a normal shape layer without a track matte; chaining not supported). |
-| **Transforms & Keyframes** | 2D transforms (`ks`: anchor, spatial Bézier position, split X/Y position, rotation, uniform/non-uniform scale, opacity, animated skew/axis); static, hold, linear, and cubic Bézier keyframes (including per-component point easing). |
+| **Layer Styles & Effects** | Gaussian Blur (`ef.ty: 29` `ADBE Gaussian Blur 2`: static or animated blurriness and H/V dimensions); Drop Shadow (`ef.ty: 25` `ADBE Drop Shadow` with Shadow Only and layer style `sy.ty: 1`: static or animated color, opacity, angle/direction, distance, and softness); sharp-edged Inner Shadow (`sy.ty: 2`: static params, Multiply, no blur/choke/noise); `ADBE Fill` (`ef.ty: 21`, optional animated color/opacity; cannot be combined with Inner Shadow on the same layer); `ADBE Set Matte3` (`ef.ty: 28` referencing a shape layer by `ind` on a normal shape layer without a track matte; chaining not supported). |
+| **Transforms & Keyframes** | 2D transforms (`ks`: anchor, spatial Bézier position, split X/Y position, rotation, auto-orient `ao: 1`, uniform/non-uniform scale, opacity, animated skew/axis); static, hold, linear, and cubic Bézier keyframes (including per-component point easing). |
 | **Path Morphing** | Animated paths (`v`/`i`/`o` interpolation) with matching vertex counts across keyframes; open/closed state may change at keyframes. |
 | **Compiled Expressions** | `ADBE Layer Control`; expressions referencing `scale`, `rotation`, or `opacity` via `content(...)` within the same layer; Bézier path references via `thisComp.layer(...).content(...).path` within the same composition. Missing, duplicate, or cyclic targets are rejected at compile time. |
-| **Layout & Timing** | Source FPS, raster FPS cap (`maximumFrameRate`), vector subframes (`useFrameRate: false`), reverse scrubbing/playback, non-zero composition `ip`, and `BoxFit` modes (`contain`, `cover`, `fill`, `fitWidth`, `fitHeight`, `none`, `scaleDown`). |
+| **Layout & Timing** | Source FPS, raster FPS cap (`maximumFrameRate`), vector subframes (`useFrameRate: false`), reverse scrubbing/playback, non-zero composition `ip`, named timeline `markers` (`markers`, `marker(name)`, `markerProgressRange(name)`), and `BoxFit` modes (`contain`, `cover`, `fill`, `fitWidth`, `fitHeight`, `none`, `scaleDown`). |
 
 *(Note: Parent opacity is not inherited by child layers through parenting; opacity
 is applied per paint/layer as authored. Shape/group-level blend modes are not
@@ -52,9 +52,8 @@ Share these rules with motion designers exporting `.json`, `.lottie` or `.tgs` f
 | **Unbundled external images** | Image layers (`ty: 2`) support embedded base64 data URIs and images bundled inside `.lottie` ZIP archives, but external file/URL paths (`u`/`p`) are not fetched automatically. | Embed raster assets as base64 data URIs or pack them in a `.lottie` archive (`images/` or `i/`). |
 | **Hidden / guide layers** | `fastlottie` validates hidden layers (`hd: true`) too. | Delete muted, guide, or reference layers before exporting rather than hiding them with the eye icon. |
 | **3D layers / Cameras** | 3D transforms (`ddd: 1`) and cameras are out of scope. | Keep 3D switch off on every layer and precomp. |
-| **Auto-Orient along path** | `ao: 1` on layers is unsupported. | Bake orientation into explicit rotation keyframes before export. |
-| **Non-adjacent Track Mattes** | Track mattes referencing another layer via `tp` outside the immediately preceding layer fail. | Place each matte layer directly above the single layer it masks (standard AE track matte order). |
-| **Animated repeaters and blur/glow** | Animated repeater parameters, fractional offsets and blur/drop-shadow/glow effects are unsupported. | Animate the repeated artwork or expand copies manually. Avoid raster blur and feather styles. |
+| **Chained Track Mattes** | A matte source layer cannot itself have a track matte (`tt != 0`). | Flatten matte sources or precompose before applying a second matte. |
+| **Unsupported effects/styles** | Effects outside Gaussian Blur, Drop Shadow, Fill, Set Matte, Layer Control, and sharp Inner Shadow fail in strict mode. | Bake unsupported effects or enable lenient compilation to ignore optional effects with warnings. |
 | **Arbitrary JS expressions** | General runtime expression engines are not included. | Select expression properties -> **Animation -> Keyframe Assistant -> Convert Expression to Keyframes**. |
 | **Changing vertex count in morphs** | Path morph keyframes must keep the same number of vertices. | Re-key or match vertex counts across path morph keyframes. |
 | **dotLottie themes and state machines** | Only opaque RGB color rules for solid fills and strokes are supported. Theme expressions, other rule types and state machine playback are unsupported. | Use color slots and select a standalone animation with `FastLottieOptions(animationId: ...)`. |
@@ -79,9 +78,8 @@ try {
 
 ### Common `jsonPath` Clues
 
-- **`$.layers[2].ty` (`Layer type 5` / `Layer type 2`)** — Layer index `2` is a text layer (`5`) or image layer (`2`).
+- **`$.layers[2].ty` (`Layer type 5`)** — Layer index `2` is a text layer (`5`).
 - **`$.layers[1].ddd` (`Unsupported nonzero ddd`)** — Layer index `1` has 3D enabled.
-- **`$.layers[4].ao` (`Unsupported nonzero ao`)** — Layer index `4` uses Auto-Orient along path.
-- **`$.layers[3].tp` (`Unsupported nonzero tp`)** — Track matte on layer `3` targets a non-preceding layer instead of layer `2`.
+- **`$.layers[3].tp` (`Missing matte source ...` / `Chained matte`)** — Track matte target `tp` on layer `3` does not exist or references another matted layer.
 - **`$.layers[0].ef` (`Fill with Inner Shadow` or `Unsupported field`)** — Effect stack on layer `0` combines incompatible effects or uses an unsupported AE effect.
 - **`$.assets` / `$.comps`** — Issue inside a precomp or asset entry rather than the root layer array.

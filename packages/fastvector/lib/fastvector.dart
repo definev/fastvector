@@ -28,3 +28,4 @@ export 'src/software/scanline_rasterizer.dart';
 export 'src/software/software_backend.dart';
 export 'src/software/software_workspace.dart';
 export 'src/software/swar_blender.dart';
+export 'src/software/vector_pixels.dart' show blurRadius, blurSurfaceInto;

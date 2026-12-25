@@ -1300,12 +1300,330 @@ void _renderLayerInto(
   bool alphaOnly = false,
   bool rawShadowContent = false,
   bool applyFill = true,
+  bool applyDropShadow = true,
+  bool applyBlur = true,
 ]) {
   if (!layer.visible(frame)) return;
   final nativeDst = useNative ? dst : null;
   final alpha = rawShadowContent ? 255 : layer.layerAlpha(frame, parentAlpha);
   final maskAlpha = applyMaskAlpha ? layer.singleMaskAlpha(frame) : 255;
   if (alpha == 0 || maskAlpha == 0) return;
+
+  final dropShadow = applyDropShadow && !rawShadowContent && !alphaOnly
+      ? layer.dropShadow
+      : null;
+  if (dropShadow != null) {
+    final (dx, dy, sigma, argb) = dropShadow.evaluate(frame);
+    final shadowAlpha = SwarBlender.div255(
+      (argb >>> 24) * SwarBlender.div255(alpha * maskAlpha),
+    );
+    if (shadowAlpha > 0) {
+      final bounds = ws._bounds4;
+      if (layer.writeWorldBounds(frame, bounds, ws._tmpBounds4)) {
+        final devDx = ma * dx + mc * dy;
+        final devDy = mb * dx + md * dy;
+        final scaleX = math.sqrt(ma * ma + mb * mb);
+        final scaleY = math.sqrt(mc * mc + md * md);
+        final devSigmaX = sigma * scaleX;
+        final devSigmaY = sigma * scaleY;
+        final padX = blurRadius(devSigmaX, 512);
+        final padY = blurRadius(devSigmaY, 512);
+        final ox0 = _clampFloor(
+          _transformedMinX4(bounds, ma, mc, mtx),
+          clipX0,
+          clipX1,
+          -1,
+        );
+        final oy0 = _clampFloor(
+          _transformedMinY4(bounds, mb, md, mty),
+          clipY0,
+          clipY1,
+          -1,
+        );
+        final ox1 = _clampCeil(
+          _transformedMaxX4(bounds, ma, mc, mtx),
+          clipX0,
+          clipX1,
+          1,
+        );
+        final oy1 = _clampCeil(
+          _transformedMaxY4(bounds, mb, md, mty),
+          clipY0,
+          clipY1,
+          1,
+        );
+        if (ox0 < ox1 && oy0 < oy1) {
+          final bx0 = math.max(0, ox0 - padX);
+          final by0 = math.max(0, oy0 - padY);
+          final bx1 = ox1 + padX;
+          final by1 = oy1 + padY;
+          final bw = bx1 - bx0;
+          final bh = by1 - by0;
+          if (bw > 0 && bh > 0 && bw * bh <= 16 * 1024 * 1024) {
+            final shadowPlane = ws._acquireScratch(depth * 2 + 1, bw * bh);
+            if (useNative) {
+              simdClearPixels(shadowPlane, bw * bh);
+            } else {
+              SwarBlender.clearPixels(shadowPlane.typedList, bw * bh);
+            }
+            _renderLayerInto(
+              layer,
+              frame,
+              255,
+              shadowPlane,
+              bx0,
+              by0,
+              bw,
+              bx0,
+              by0,
+              bx1,
+              by1,
+              ma,
+              mb,
+              mc,
+              md,
+              mtx + devDx,
+              mty + devDy,
+              null,
+              ws,
+              depth + 1,
+              stableTransform,
+              useNative,
+              0,
+              true,
+              true,
+              true,
+              false,
+              applyFill,
+              false,
+              applyBlur,
+            );
+            // Tint silhouette alpha with premultiplied drop-shadow color.
+            final sr = (argb >>> 16) & 0xFF;
+            final sg = (argb >>> 8) & 0xFF;
+            final sb = argb & 0xFF;
+            final px = shadowPlane.typedList;
+            final totalPx = bw * bh;
+            for (var i = 0; i < totalPx; i++) {
+              final pa = px[i] >>> 24;
+              if (pa == 0) continue;
+              final sa = SwarBlender.div255(pa * shadowAlpha);
+              if (sa == 0) {
+                px[i] = 0;
+              } else {
+                px[i] =
+                    (sa << 24) |
+                    (SwarBlender.div255(sr * sa) << 16) |
+                    (SwarBlender.div255(sg * sa) << 8) |
+                    SwarBlender.div255(sb * sa);
+              }
+            }
+            var hasPixels = true;
+            if (devSigmaX > 0.0 || devSigmaY > 0.0) {
+              final surf = PixelBufferSurface.borrowed(
+                bw,
+                bh,
+                shadowPlane,
+                rowStride: bw,
+              );
+              hasPixels = blurSurfaceInto(
+                surf,
+                devSigmaX,
+                devSigmaY,
+                math.max(bw, clipX1),
+                math.max(bh, clipY1),
+                ws._acquireBlurTemp,
+                ws._blurOutRect,
+                preferNative: useNative,
+                weightScratch: ws._blurWeights,
+              );
+            }
+            if (hasPixels) {
+              if (ws._tileActive && identical(dst, ws._tileDst)) {
+                ws._flushTilesMidFrame();
+              }
+              final effectiveBlend = blendMode == 0
+                  ? layer.blendMode
+                  : blendMode;
+              _compositeScratchRegion(
+                dst,
+                dstOriginX,
+                dstOriginY,
+                dstStride,
+                shadowPlane,
+                bx0,
+                by0,
+                bw,
+                ox0,
+                oy0,
+                ox1,
+                oy1,
+                clipMask,
+                effectiveBlend,
+              );
+            }
+          }
+        }
+      }
+    }
+    if (dropShadow.shadowOnly) return;
+    _renderLayerInto(
+      layer,
+      frame,
+      parentAlpha,
+      dst,
+      dstOriginX,
+      dstOriginY,
+      dstStride,
+      clipX0,
+      clipY0,
+      clipX1,
+      clipY1,
+      ma,
+      mb,
+      mc,
+      md,
+      mtx,
+      mty,
+      clipMask,
+      ws,
+      depth,
+      stableTransform,
+      useNative,
+      blendMode,
+      applyMaskAlpha,
+      isolated,
+      alphaOnly,
+      rawShadowContent,
+      applyFill,
+      false,
+      applyBlur,
+    );
+    return;
+  }
+
+  final blur = applyBlur && !rawShadowContent ? layer.blurEffect : null;
+  if (blur != null) {
+    final (lsx, lsy) = blur.sigmas(frame);
+    final sigmaX = lsx * math.sqrt(ma * ma + mb * mb);
+    final sigmaY = lsy * math.sqrt(mc * mc + md * md);
+    if (sigmaX > 0.0 || sigmaY > 0.0) {
+      final bounds = ws._bounds4;
+      if (!layer.writeWorldBounds(frame, bounds, ws._tmpBounds4)) return;
+      final ox0 = _clampFloor(
+        _transformedMinX4(bounds, ma, mc, mtx),
+        clipX0,
+        clipX1,
+        -1,
+      );
+      final oy0 = _clampFloor(
+        _transformedMinY4(bounds, mb, md, mty),
+        clipY0,
+        clipY1,
+        -1,
+      );
+      final ox1 = _clampCeil(
+        _transformedMaxX4(bounds, ma, mc, mtx),
+        clipX0,
+        clipX1,
+        1,
+      );
+      final oy1 = _clampCeil(
+        _transformedMaxY4(bounds, mb, md, mty),
+        clipY0,
+        clipY1,
+        1,
+      );
+      if (ox0 >= ox1 || oy0 >= oy1) return;
+      final padX = blurRadius(sigmaX, 512);
+      final padY = blurRadius(sigmaY, 512);
+      final bx0 = math.max(0, ox0 - padX);
+      final by0 = math.max(0, oy0 - padY);
+      final bx1 = ox1 + padX;
+      final by1 = oy1 + padY;
+      final bw = bx1 - bx0;
+      final bh = by1 - by0;
+      if (bw > 0 && bh > 0 && bw * bh <= 16 * 1024 * 1024) {
+        final blurPlane = ws._acquireScratch(depth * 2, bw * bh);
+        if (useNative) {
+          simdClearPixels(blurPlane, bw * bh);
+        } else {
+          SwarBlender.clearPixels(blurPlane.typedList, bw * bh);
+        }
+        _renderLayerInto(
+          layer,
+          frame,
+          parentAlpha,
+          blurPlane,
+          bx0,
+          by0,
+          bw,
+          bx0,
+          by0,
+          bx1,
+          by1,
+          ma,
+          mb,
+          mc,
+          md,
+          mtx,
+          mty,
+          null,
+          ws,
+          depth + 1,
+          stableTransform,
+          useNative,
+          0,
+          applyMaskAlpha,
+          true,
+          alphaOnly,
+          rawShadowContent,
+          applyFill,
+          false,
+          false,
+        );
+        final surf = PixelBufferSurface.borrowed(
+          bw,
+          bh,
+          blurPlane,
+          rowStride: bw,
+        );
+        if (blurSurfaceInto(
+          surf,
+          sigmaX,
+          sigmaY,
+          math.max(bw, clipX1),
+          math.max(bh, clipY1),
+          ws._acquireBlurTemp,
+          ws._blurOutRect,
+          preferNative: useNative,
+          weightScratch: ws._blurWeights,
+        )) {
+          if (ws._tileActive && identical(dst, ws._tileDst)) {
+            ws._flushTilesMidFrame();
+          }
+          final effectiveBlend = blendMode == 0 ? layer.blendMode : blendMode;
+          _compositeScratchRegion(
+            dst,
+            dstOriginX,
+            dstOriginY,
+            dstStride,
+            blurPlane,
+            bx0,
+            by0,
+            bw,
+            ox0,
+            oy0,
+            ox1,
+            oy1,
+            clipMask,
+            effectiveBlend,
+          );
+        }
+        return;
+      }
+    }
+  }
   final shadow =
       rawShadowContent || alphaOnly && alpha == 255 && maskAlpha == 255
       ? null
@@ -2387,6 +2705,50 @@ void _renderGroupInto(
         useNative,
         blendMode,
       );
+    } else if (d is _RepeaterDraw) {
+      final n = d.copyCount(frame);
+      if (n > 0) {
+        final shift = d.offset.scalar(frame);
+        final cm = d._mat6;
+        final repStable = stable && d.isStatic;
+        for (var c = n - 1; c >= 0; c--) {
+          final a = d.copyAlpha(frame, nextAlpha, c, n);
+          if (a == 0) continue;
+          final t = (d.mode == 1 ? c : n - 1 - c) + shift;
+          d.writeCopyMatrix(frame, t, cm);
+          final ca = ga * cm[0] + gc * cm[1];
+          final cb = gb * cm[0] + gd * cm[1];
+          final cc = ga * cm[2] + gc * cm[3];
+          final cd = gb * cm[2] + gd * cm[3];
+          final ctx = ga * cm[4] + gc * cm[5] + gtx;
+          final cty = gb * cm[4] + gd * cm[5] + gty;
+          _renderGroupInto(
+            d.content,
+            frame,
+            a,
+            dst,
+            dstOriginX,
+            dstOriginY,
+            dstStride,
+            clipX0,
+            clipY0,
+            clipX1,
+            clipY1,
+            ca,
+            cb,
+            cc,
+            cd,
+            ctx,
+            cty,
+            clipMask,
+            ws,
+            depth + 1,
+            repStable,
+            useNative,
+            blendMode,
+          );
+        }
+      }
     } else if (d is _Style) {
       _renderStyleInto(
         d,
@@ -4689,4 +5051,65 @@ void _fillGradientLutFromValues(
     final bi = bf <= 0.0 ? 0 : (bf >= 1.0 ? 255 : (bf * 255.0 + 0.5).toInt());
     lut[k] = SwarBlender.premulBgra(ai, ri, gi, bi);
   }
+}
+
+void _compositeScratchRegion(
+  NativePixelBuffer dst,
+  int dstOriginX,
+  int dstOriginY,
+  int dstStride,
+  NativePixelBuffer src,
+  int srcOriginX,
+  int srcOriginY,
+  int srcStride,
+  int x0,
+  int y0,
+  int x1,
+  int y1,
+  RleSpans? clipMask,
+  int blendMode,
+) {
+  final srcPx = src.typedList;
+  final dstPx = dst.typedList;
+  if (clipMask != null) {
+    final sdata = clipMask.data;
+    final count = clipMask.spanCount * 2;
+    for (var k = 0; k < count; k += 2) {
+      final w0 = sdata[k], w1 = sdata[k + 1];
+      final y = w0 >>> 16;
+      if (y < y0 || y >= y1) continue;
+      final x = w0 & 0xFFFF;
+      final len = w1 >>> 8;
+      final sx0 = x < x0 ? x0 : x;
+      final sx1 = (x + len) > x1 ? x1 : (x + len);
+      if (sx0 >= sx1) continue;
+      final cov = (w1 & 0xFF) + 1;
+      final sRow = (y - srcOriginY) * srcStride - srcOriginX;
+      final dRow = (y - dstOriginY) * dstStride - dstOriginX;
+      for (var cx = sx0; cx < sx1; cx++) {
+        final p = srcPx[sRow + cx];
+        if (p == 0) continue;
+        final scaled = cov == 256 ? p : SwarBlender.scalePremul(p, cov);
+        if (scaled == 0) continue;
+        final i = dRow + cx;
+        dstPx[i] = blendMode == 0
+            ? SwarBlender.blendSrcOver(scaled, dstPx[i])
+            : SwarBlender.blendPixel(scaled, dstPx[i], blendMode);
+      }
+    }
+    return;
+  }
+  SwarBlender.compositeBlended(
+    dstPx,
+    x0 - dstOriginX,
+    y0 - dstOriginY,
+    dstStride,
+    srcPx,
+    x0 - srcOriginX,
+    y0 - srcOriginY,
+    srcStride,
+    x1 - x0,
+    y1 - y0,
+    blendMode,
+  );
 }

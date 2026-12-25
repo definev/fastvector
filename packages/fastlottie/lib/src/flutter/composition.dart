@@ -263,6 +263,17 @@ class FastLottieComposition {
   /// Whether this composition contains any embedded image layers (`ty: 2`).
   bool get hasImages => _template.hasImages;
 
+  /// Named timeline markers authored in the document (`markers`).
+  List<LottieMarker> get markers => _template.markers;
+
+  /// Finds the first marker matching [name] (trimming trailing `\r\n`), or `null`.
+  LottieMarker? marker(String name) => _template.marker(name);
+
+  /// Returns the normalized `[0.0, 1.0]` progress range for marker [name],
+  /// suitable for passing to `AnimationController.repeat(min: ..., max: ...)`.
+  ({double start, double end})? markerProgressRange(String name) =>
+      _template.markerProgressRange(name);
+
   bool get _needsSoftwarePlatformDecode =>
       !kIsWeb &&
       _template.imageAssets.any((a) => a.needsSoftwarePlatformDecode);

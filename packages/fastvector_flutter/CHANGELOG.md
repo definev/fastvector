@@ -1,3 +1,9 @@
+## 0.2.2
+
+- Added `FlutterVectorImageCache.touchGpuImage` for `O(1)` MRU promotion of actively drawn textures and raised default cache budgets (`maxGpuBytes = 96 MiB`, `maxPixelBytes = 64 MiB`) (#116).
+- Invoked `onCacheMiss` in `FlutterVectorCanvas` when a cached `FlutterVectorImage` has been disposed, preventing eviction flicker in multi-animation carousels (#116).
+- Updated `fastvector` dependency to `^0.2.2`.
+
 ## 0.2.1
 
 - Implemented `VectorLineCanvas` in `FlutterVectorCanvas` using `Canvas.drawLine`.
