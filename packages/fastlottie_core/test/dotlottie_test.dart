@@ -389,37 +389,40 @@ void main() {
     },
   );
 
-  test('unused images are skipped, selected image layers without refId keep diagnostics', () {
-    final bytes = bundleBytes({
-      'manifest.json': {
-        'version': '2',
-        'animations': [
-          {'id': 'ok'},
-          {'id': 'image'},
-        ],
-      },
-      'a/ok.json': raw,
-      'a/image.json': animation(32, type: 2),
-      'i/img.png': Uint8List(8192),
-    });
-    expect(decodeLottieBytes(bytes, maximumBytes: raw.length), raw);
-    for (final compliance in FastLottieCompliance.values) {
-      expect(
-        () => LottieScene.fromBytes(
-          bytes,
-          options: FastLottieOptions(
-            animationId: 'image',
-            compliance: compliance,
+  test(
+    'unused images are skipped, selected image layers without refId keep diagnostics',
+    () {
+      final bytes = bundleBytes({
+        'manifest.json': {
+          'version': '2',
+          'animations': [
+            {'id': 'ok'},
+            {'id': 'image'},
+          ],
+        },
+        'a/ok.json': raw,
+        'a/image.json': animation(32, type: 2),
+        'i/img.png': Uint8List(8192),
+      });
+      expect(decodeLottieBytes(bytes, maximumBytes: raw.length), raw);
+      for (final compliance in FastLottieCompliance.values) {
+        expect(
+          () => LottieScene.fromBytes(
+            bytes,
+            options: FastLottieOptions(
+              animationId: 'image',
+              compliance: compliance,
+            ),
           ),
-        ),
-        throwsA(
-          isA<UnsupportedLottieException>().having(
-            (e) => e.jsonPath,
-            'path',
-            r'$.layers[0].refId',
+          throwsA(
+            isA<UnsupportedLottieException>().having(
+              (e) => e.jsonPath,
+              'path',
+              r'$.layers[0].refId',
+            ),
           ),
-        ),
-      );
-    }
-  });
+        );
+      }
+    },
+  );
 }

@@ -29,7 +29,7 @@
 
 ## Quick start
 
-Requires Flutter `>=3.50.0` and Dart `^3.14.0`. Supports Android, iOS, macOS, Windows, Linux and web.
+Requires Flutter `>=3.47.0` and Dart `^3.11.0`. Supports Android, iOS, macOS, Windows, Linux and web.
 
 ```sh
 flutter pub add fastsvg

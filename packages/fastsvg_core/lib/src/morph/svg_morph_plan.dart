@@ -356,13 +356,17 @@ final class FastSvgMorphPlan {
     required this.fromHeight,
     required this.toWidth,
     required this.toHeight,
-    required this._fromNormWidth,
-    required this._fromNormHeight,
-    required this._toNormWidth,
-    required this._toNormHeight,
+    required double fromNormWidth,
+    required double fromNormHeight,
+    required double toNormWidth,
+    required double toNormHeight,
     required this.usesCurrentColor,
     required List<_MorphLayerPair> pairs,
-  }) : _pairs = List<_MorphLayerPair>.unmodifiable(pairs);
+  }) : _fromNormWidth = fromNormWidth,
+       _fromNormHeight = fromNormHeight,
+       _toNormWidth = toNormWidth,
+       _toNormHeight = toNormHeight,
+       _pairs = List<_MorphLayerPair>.unmodifiable(pairs);
 
   /// Original source scene, or `null` when created via [fromSnapshot].
   final FastSvgScene? fromScene;

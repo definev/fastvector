@@ -1,3 +1,8 @@
+## 0.2.3
+
+- Lowered Dart SDK constraint from `^3.14.0` to `^3.11.0` and Flutter constraint from `>=3.50.0` to `>=3.47.0`.
+- Updated `fastvector` dependency to `^0.2.3` and formatted sources to Dart 3.11 `dart_style`.
+
 ## 0.2.2
 
 - Added `FlutterVectorImageCache.touchGpuImage` for `O(1)` MRU promotion of actively drawn textures and raised default cache budgets (`maxGpuBytes = 96 MiB`, `maxPixelBytes = 64 MiB`) (#116).

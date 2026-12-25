@@ -58,126 +58,129 @@ void main() {
     },
   );
 
-  test('FtScanlineRasterizer._prepareDense dirty-slice clear leaves no stale bits', () {
-    final reuse = FtScanlineRasterizer(256);
-    final cases = <(PolyPath, int, int, int, int, int)>[
-      (_rectPoly(10, 10, 240, 240), 0, 0, 256, 256, 0xFF224466),
-      (PolyPath(), 0, 0, 256, 256, 0xFF112233),
-      (_rectPoly(110, 110, 130, 130), 100, 100, 140, 140, 0x80AA5522),
-      (_rectPoly(2, 2, 18, 250), 0, 0, 256, 256, 0xCC3399CC),
-      (_rectPoly(200, 200, 254, 254), 192, 192, 256, 256, 0xFF00FF88),
-      (_rectPoly(40, 50, 210, 190), 0, 0, 256, 256, 0x99EE7733),
-    ];
+  test(
+    'FtScanlineRasterizer._prepareDense dirty-slice clear leaves no stale bits',
+    () {
+      final reuse = FtScanlineRasterizer(256);
+      final cases = <(PolyPath, int, int, int, int, int)>[
+        (_rectPoly(10, 10, 240, 240), 0, 0, 256, 256, 0xFF224466),
+        (PolyPath(), 0, 0, 256, 256, 0xFF112233),
+        (_rectPoly(110, 110, 130, 130), 100, 100, 140, 140, 0x80AA5522),
+        (_rectPoly(2, 2, 18, 250), 0, 0, 256, 256, 0xCC3399CC),
+        (_rectPoly(200, 200, 254, 254), 192, 192, 256, 256, 0xFF00FF88),
+        (_rectPoly(40, 50, 210, 190), 0, 0, 256, 256, 0x99EE7733),
+      ];
 
-    for (var i = 0; i < cases.length; i++) {
-      final (poly, x0, y0, x1, y1, color) = cases[i];
-      final actual = Uint32List(256 * 256);
-      final expected = Uint32List(256 * 256);
-      final fresh = FtScanlineRasterizer(256);
-      final okA = reuse.rasterizePolyPathSolid(
-        poly,
-        false,
-        x0,
-        y0,
-        x1,
-        y1,
-        actual,
-        0,
-        0,
-        256,
-        color,
-      );
-      final okB = fresh.rasterizePolyPathSolid(
-        poly,
-        false,
-        x0,
-        y0,
-        x1,
-        y1,
-        expected,
-        0,
-        0,
-        256,
-        color,
-      );
-      expect(okA, okB, reason: 'case $i');
-      expect(actual, orderedEquals(expected), reason: 'case $i pixels');
+      for (var i = 0; i < cases.length; i++) {
+        final (poly, x0, y0, x1, y1, color) = cases[i];
+        final actual = Uint32List(256 * 256);
+        final expected = Uint32List(256 * 256);
+        final fresh = FtScanlineRasterizer(256);
+        final okA = reuse.rasterizePolyPathSolid(
+          poly,
+          false,
+          x0,
+          y0,
+          x1,
+          y1,
+          actual,
+          0,
+          0,
+          256,
+          color,
+        );
+        final okB = fresh.rasterizePolyPathSolid(
+          poly,
+          false,
+          x0,
+          y0,
+          x1,
+          y1,
+          expected,
+          0,
+          0,
+          256,
+          color,
+        );
+        expect(okA, okB, reason: 'case $i');
+        expect(actual, orderedEquals(expected), reason: 'case $i pixels');
 
-      final spansA = RleSpans();
-      final spansB = RleSpans();
-      reuse.rasterizePolyPath(poly, false, spansA, x0, y0, x1, y1);
-      fresh.rasterizePolyPath(poly, false, spansB, x0, y0, x1, y1);
-      expect(spansA.spanCount, spansB.spanCount, reason: 'case $i spans');
+        final spansA = RleSpans();
+        final spansB = RleSpans();
+        reuse.rasterizePolyPath(poly, false, spansA, x0, y0, x1, y1);
+        fresh.rasterizePolyPath(poly, false, spansB, x0, y0, x1, y1);
+        expect(spansA.spanCount, spansB.spanCount, reason: 'case $i spans');
+        expect(
+          spansA.data.sublist(0, spansA.spanCount * 2),
+          orderedEquals(spansB.data.sublist(0, spansB.spanCount * 2)),
+          reason: 'case $i span words',
+        );
+        spansA.dispose();
+        spansB.dispose();
+      }
+
+      // Simulate an aborted dense draw (RangeError on undersized dst) followed
+      // by a sparse draw (> 262,144 cells) that overwrites _dirtyMinY/_dirtyMaxY,
+      // then another dense draw: _prepareDense must clear stale dense bits cleanly.
+      final tinyDst = Uint32List(4);
       expect(
-        spansA.data.sublist(0, spansA.spanCount * 2),
-        orderedEquals(spansB.data.sublist(0, spansB.spanCount * 2)),
-        reason: 'case $i span words',
+        () => reuse.rasterizePolyPathSolid(
+          _rectPoly(10, 10, 240, 240),
+          false,
+          0,
+          0,
+          256,
+          256,
+          tinyDst,
+          0,
+          0,
+          256,
+          0xFF112233,
+        ),
+        throwsRangeError,
       );
-      spansA.dispose();
-      spansB.dispose();
-    }
+      final sparseSpans = RleSpans();
+      reuse.rasterizePolyPath(
+        _rectPoly(5, 5, 20, 20),
+        false,
+        sparseSpans,
+        0,
+        0,
+        600,
+        600, // 360,000 cells > _maxDenseCells -> forces sparse path
+      );
+      sparseSpans.dispose();
 
-    // Simulate an aborted dense draw (RangeError on undersized dst) followed
-    // by a sparse draw (> 262,144 cells) that overwrites _dirtyMinY/_dirtyMaxY,
-    // then another dense draw: _prepareDense must clear stale dense bits cleanly.
-    final tinyDst = Uint32List(4);
-    expect(
-      () => reuse.rasterizePolyPathSolid(
-        _rectPoly(10, 10, 240, 240),
+      final recovered = Uint32List(256 * 256);
+      final freshDst = Uint32List(256 * 256);
+      final fresh = FtScanlineRasterizer(256);
+      reuse.rasterizePolyPathSolid(
+        _rectPoly(180, 180, 210, 210),
         false,
         0,
         0,
         256,
         256,
-        tinyDst,
+        recovered,
         0,
         0,
         256,
-        0xFF112233,
-      ),
-      throwsRangeError,
-    );
-    final sparseSpans = RleSpans();
-    reuse.rasterizePolyPath(
-      _rectPoly(5, 5, 20, 20),
-      false,
-      sparseSpans,
-      0,
-      0,
-      600,
-      600, // 360,000 cells > _maxDenseCells -> forces sparse path
-    );
-    sparseSpans.dispose();
-
-    final recovered = Uint32List(256 * 256);
-    final freshDst = Uint32List(256 * 256);
-    final fresh = FtScanlineRasterizer(256);
-    reuse.rasterizePolyPathSolid(
-      _rectPoly(180, 180, 210, 210),
-      false,
-      0,
-      0,
-      256,
-      256,
-      recovered,
-      0,
-      0,
-      256,
-      0xFF4488CC,
-    );
-    fresh.rasterizePolyPathSolid(
-      _rectPoly(180, 180, 210, 210),
-      false,
-      0,
-      0,
-      256,
-      256,
-      freshDst,
-      0,
-      0,
-      256,
-      0xFF4488CC,
-    );
-    expect(recovered, orderedEquals(freshDst));
-  });
+        0xFF4488CC,
+      );
+      fresh.rasterizePolyPathSolid(
+        _rectPoly(180, 180, 210, 210),
+        false,
+        0,
+        0,
+        256,
+        256,
+        freshDst,
+        0,
+        0,
+        256,
+        0xFF4488CC,
+      );
+      expect(recovered, orderedEquals(freshDst));
+    },
+  );
 }

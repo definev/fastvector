@@ -358,66 +358,63 @@ void main() {
   });
 
   group('matchTextDirection (RTL mirroring) & sync errorBuilder', () {
-    testWidgets(
-      'mirrors both rendered pixels and onTapNode hit-testing in RTL',
-      (tester) async {
-        String? tappedId;
-        final repaintKey = GlobalKey();
+    testWidgets('mirrors both rendered pixels and onTapNode hit-testing in RTL', (
+      tester,
+    ) async {
+      String? tappedId;
+      final repaintKey = GlobalKey();
 
-        await tester.pumpWidget(
-          Directionality(
-            textDirection: TextDirection.rtl,
-            child: Center(
-              child: RepaintBoundary(
-                key: repaintKey,
-                child: FastSvg.string(
-                  _leftArrowSvg,
-                  width: 100,
-                  height: 100,
-                  matchTextDirection: true,
-                  renderMode: FastSvgRenderMode.vector,
-                  onTapNode: (hit) => tappedId = hit.nodeId,
-                ),
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.rtl,
+          child: Center(
+            child: RepaintBoundary(
+              key: repaintKey,
+              child: FastSvg.string(
+                _leftArrowSvg,
+                width: 100,
+                height: 100,
+                matchTextDirection: true,
+                renderMode: FastSvgRenderMode.vector,
+                onTapNode: (hit) => tappedId = hit.nodeId,
               ),
             ),
           ),
-        );
-        await tester.pumpAndSettle();
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        // In RTL with matchTextDirection: true, #left-half (x: 0..40, red)
-        // is mirrored onto the RIGHT side (x: 60..100), and #right-half (blue)
-        // is mirrored onto the LEFT side (x: 0..40).
-        final topLeft = tester.getTopLeft(find.byKey(repaintKey));
-        await tester.tapAt(topLeft + const Offset(80, 50));
-        await tester.pump();
-        expect(tappedId, 'left-half');
+      // In RTL with matchTextDirection: true, #left-half (x: 0..40, red)
+      // is mirrored onto the RIGHT side (x: 60..100), and #right-half (blue)
+      // is mirrored onto the LEFT side (x: 0..40).
+      final topLeft = tester.getTopLeft(find.byKey(repaintKey));
+      await tester.tapAt(topLeft + const Offset(80, 50));
+      await tester.pump();
+      expect(tappedId, 'left-half');
 
-        await tester.tapAt(topLeft + const Offset(20, 50));
-        await tester.pump();
-        expect(tappedId, 'right-half');
+      await tester.tapAt(topLeft + const Offset(20, 50));
+      await tester.pump();
+      expect(tappedId, 'right-half');
 
-        // Verify actual rendered pixels are mirrored (left is blue, right is red).
-        final boundary =
-            repaintKey.currentContext!.findRenderObject()!
-                as RenderRepaintBoundary;
-        final bytes = await tester.runAsync(() async {
-          final image = await boundary.toImage(pixelRatio: 1.0);
-          final data = await image.toByteData(
-            format: ui.ImageByteFormat.rawRgba,
-          );
-          image.dispose();
-          return data!.buffer.asUint8List();
-        });
-        final leftIdx = (50 * 100 + 20) * 4;
-        final rightIdx = (50 * 100 + 80) * 4;
-        // Left pixel should be blue (#0000FF).
-        expect(bytes![leftIdx], lessThan(10)); // R
-        expect(bytes[leftIdx + 2], greaterThan(240)); // B
-        // Right pixel should be red (#FF0000).
-        expect(bytes[rightIdx], greaterThan(240)); // R
-        expect(bytes[rightIdx + 2], lessThan(10)); // B
-      },
-    );
+      // Verify actual rendered pixels are mirrored (left is blue, right is red).
+      final boundary =
+          repaintKey.currentContext!.findRenderObject()!
+              as RenderRepaintBoundary;
+      final bytes = await tester.runAsync(() async {
+        final image = await boundary.toImage(pixelRatio: 1.0);
+        final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        image.dispose();
+        return data!.buffer.asUint8List();
+      });
+      final leftIdx = (50 * 100 + 20) * 4;
+      final rightIdx = (50 * 100 + 80) * 4;
+      // Left pixel should be blue (#0000FF).
+      expect(bytes![leftIdx], lessThan(10)); // R
+      expect(bytes[leftIdx + 2], greaterThan(240)); // B
+      // Right pixel should be red (#FF0000).
+      expect(bytes[rightIdx], greaterThan(240)); // R
+      expect(bytes[rightIdx + 2], lessThan(10)); // B
+    });
 
     testWidgets('FastSvg.string renders errorBuilder on malformed XML', (
       tester,

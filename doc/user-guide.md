@@ -325,7 +325,7 @@ and asynchronous composition loaders.
 ### Build Commands
 
 FastLottie supports both JavaScript and WebAssembly (`--wasm`) Flutter Web
-targets using Flutter `>= 3.50.0`:
+targets using Flutter `>= 3.47.0`:
 
 ```sh
 # Standard Web (JavaScript) build

@@ -38,44 +38,47 @@ Map<String, dynamic> morphFill({bool stroked = false, bool trimmed = false}) {
 }
 
 void main() {
-  test('fused animated fill stays within antialias tolerance across transforms and reverse seeks', () {
-    for (final native in [false, true]) {
-      final composition = LottieScene.compile(
-        morphFill(),
-        const FastLottieOptions(),
-      );
-      final fused = LottieSoftwareSession(
-        composition,
-        pixelWidth: 127,
-        pixelHeight: 105,
-        fuseFillTransforms: true,
-        preferNative: native,
-      );
-      final baseline = LottieSoftwareSession(
-        composition,
-        pixelWidth: 127,
-        pixelHeight: 105,
-        preferNative: native,
-        fuseFillTransforms: false,
-      );
-      try {
-        for (final frame in [0.0, 12.5, 59.0, 31.0, 0.0]) {
-          final a = Uint8List.sublistView(fused.renderFrame(frame));
-          final b = Uint8List.sublistView(baseline.renderFrame(frame));
-          var sum = 0;
-          for (var i = 0; i < a.length; i++) {
-            sum += (a[i] - b[i]).abs();
+  test(
+    'fused animated fill stays within antialias tolerance across transforms and reverse seeks',
+    () {
+      for (final native in [false, true]) {
+        final composition = LottieScene.compile(
+          morphFill(),
+          const FastLottieOptions(),
+        );
+        final fused = LottieSoftwareSession(
+          composition,
+          pixelWidth: 127,
+          pixelHeight: 105,
+          fuseFillTransforms: true,
+          preferNative: native,
+        );
+        final baseline = LottieSoftwareSession(
+          composition,
+          pixelWidth: 127,
+          pixelHeight: 105,
+          preferNative: native,
+          fuseFillTransforms: false,
+        );
+        try {
+          for (final frame in [0.0, 12.5, 59.0, 31.0, 0.0]) {
+            final a = Uint8List.sublistView(fused.renderFrame(frame));
+            final b = Uint8List.sublistView(baseline.renderFrame(frame));
+            var sum = 0;
+            for (var i = 0; i < a.length; i++) {
+              sum += (a[i] - b[i]).abs();
+            }
+            expect(sum / a.length, lessThan(.5));
+            expect(a.any((v) => v != 0), isTrue);
           }
-          expect(sum / a.length, lessThan(.5));
-          expect(a.any((v) => v != 0), isTrue);
+          expect(fused.fusedFillDraws, greaterThan(0));
+        } finally {
+          fused.dispose();
+          baseline.dispose();
         }
-        expect(fused.fusedFillDraws, greaterThan(0));
-      } finally {
-        fused.dispose();
-        baseline.dispose();
       }
-    }
-  });
+    },
+  );
   test('stroke and trim bypass fused fill with exact pixels', () {
     for (final json in [morphFill(stroked: true), morphFill(trimmed: true)]) {
       final composition = LottieScene.compile(json, const FastLottieOptions());

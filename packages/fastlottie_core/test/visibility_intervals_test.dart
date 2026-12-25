@@ -53,8 +53,9 @@ void main() {
     'visibility index keeps adjacent intervals and their layers distinct',
     () {
       final scene = LottieScene.fromBytes(
-        repositoryFile('test/fixtures/tgs/NotoEmoji/emoji_u1f32e.tgs')
-            .readAsBytesSync(),
+        repositoryFile(
+          'test/fixtures/tgs/NotoEmoji/emoji_u1f32e.tgs',
+        ).readAsBytesSync(),
       );
       final workspace = RasterWorkspace(preferNative: false);
       final expected = NativePixelBuffer(128 * 128);

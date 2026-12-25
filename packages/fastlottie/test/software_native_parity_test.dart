@@ -491,238 +491,259 @@ void main() {
     skip: !isSimdSupported,
   );
 
-  test('SIMD gradients (linear/radial, opaque/translucent, clamped, blend modes) match Dart bit-for-bit', () {
-    for (final gradType in [1, 2]) {
-      for (final blendMode in [0, 1, 2]) {
-        for (final opacity in [100, 65]) {
-          for (final translucent in [false, true]) {
-            final stops = translucent
-                ? [
-                    0,
-                    0.95,
-                    0.25,
-                    0.1,
-                    0.5,
-                    0.15,
-                    0.7,
-                    0.9,
-                    1,
-                    0.1,
-                    0.85,
-                    0.35,
-                    0,
-                    0.0,
-                    0.5,
-                    0.72,
-                    1,
-                    0.95,
-                  ]
-                : [0, 0.95, 0.25, 0.1, 0.5, 0.15, 0.7, 0.9, 1, 0.1, 0.85, 0.35];
-            final doc = {
-              'v': '5.5.2',
-              'fr': 60,
-              'ip': 0,
-              'op': 60,
-              'w': 128,
-              'h': 128,
-              'layers': [
-                {
-                  'ty': 4,
-                  'ip': 0,
-                  'op': 60,
-                  'st': 0,
-                  'bm': blendMode,
-                  'ks': {
-                    'o': constant(100),
-                    'r': constant(0),
-                    'p': constant([0, 0]),
-                    'a': constant([0, 0]),
-                    's': constant([100, 100]),
-                  },
-                  'shapes': [
-                    {
-                      'ty': 'rc',
-                      'p': constant([64, 64]),
-                      's': constant([103, 97]),
-                      'r': constant(11),
+  test(
+    'SIMD gradients (linear/radial, opaque/translucent, clamped, blend modes) match Dart bit-for-bit',
+    () {
+      for (final gradType in [1, 2]) {
+        for (final blendMode in [0, 1, 2]) {
+          for (final opacity in [100, 65]) {
+            for (final translucent in [false, true]) {
+              final stops = translucent
+                  ? [
+                      0,
+                      0.95,
+                      0.25,
+                      0.1,
+                      0.5,
+                      0.15,
+                      0.7,
+                      0.9,
+                      1,
+                      0.1,
+                      0.85,
+                      0.35,
+                      0,
+                      0.0,
+                      0.5,
+                      0.72,
+                      1,
+                      0.95,
+                    ]
+                  : [
+                      0,
+                      0.95,
+                      0.25,
+                      0.1,
+                      0.5,
+                      0.15,
+                      0.7,
+                      0.9,
+                      1,
+                      0.1,
+                      0.85,
+                      0.35,
+                    ];
+              final doc = {
+                'v': '5.5.2',
+                'fr': 60,
+                'ip': 0,
+                'op': 60,
+                'w': 128,
+                'h': 128,
+                'layers': [
+                  {
+                    'ty': 4,
+                    'ip': 0,
+                    'op': 60,
+                    'st': 0,
+                    'bm': blendMode,
+                    'ks': {
+                      'o': constant(100),
+                      'r': constant(0),
+                      'p': constant([0, 0]),
+                      'a': constant([0, 0]),
+                      's': constant([100, 100]),
                     },
-                    {
-                      'ty': 'gf',
-                      't': gradType,
-                      'o': constant(opacity),
-                      'r': 1,
-                      's': animated([30, 30], [70, 50]),
-                      'e': animated([90, 90], [70, 50]),
-                      'g': {'p': 3, 'k': constant(stops)},
-                    },
-                  ],
-                },
-                {
-                  'ty': 1,
-                  'sw': 128,
-                  'sh': 128,
-                  'sc': '#305070',
-                  'ip': 0,
-                  'op': 60,
-                  'st': 0,
-                  'ks': {
-                    'o': constant(80),
-                    'r': constant(0),
-                    'p': constant([0, 0]),
-                    'a': constant([0, 0]),
-                    's': constant([100, 100]),
+                    'shapes': [
+                      {
+                        'ty': 'rc',
+                        'p': constant([64, 64]),
+                        's': constant([103, 97]),
+                        'r': constant(11),
+                      },
+                      {
+                        'ty': 'gf',
+                        't': gradType,
+                        'o': constant(opacity),
+                        'r': 1,
+                        's': animated([30, 30], [70, 50]),
+                        'e': animated([90, 90], [70, 50]),
+                        'g': {'p': 3, 'k': constant(stops)},
+                      },
+                    ],
                   },
-                },
-              ],
-            };
-            final comp = FastLottieComposition.fromJson(doc);
-            final native = FastLottieSoftwareSession(
-              comp,
-              pixelWidth: 113,
-              pixelHeight: 113,
-              preferNative: true,
-            );
-            final dartRef = FastLottieSoftwareSession(
-              comp,
-              pixelWidth: 113,
-              pixelHeight: 113,
-              preferNative: false,
-              retainCoverage: false,
-            );
-            try {
-              // frame 59 tests degenerate zero-length gradient (s == e) too
-              for (final f in [0.0, 29.5, 59.0]) {
-                expect(
-                  native.renderFrame(f),
-                  orderedEquals(dartRef.renderFrame(f)),
-                  reason:
-                      'gradType=$gradType bm=$blendMode op=$opacity trans=$translucent f=$f',
-                );
+                  {
+                    'ty': 1,
+                    'sw': 128,
+                    'sh': 128,
+                    'sc': '#305070',
+                    'ip': 0,
+                    'op': 60,
+                    'st': 0,
+                    'ks': {
+                      'o': constant(80),
+                      'r': constant(0),
+                      'p': constant([0, 0]),
+                      'a': constant([0, 0]),
+                      's': constant([100, 100]),
+                    },
+                  },
+                ],
+              };
+              final comp = FastLottieComposition.fromJson(doc);
+              final native = FastLottieSoftwareSession(
+                comp,
+                pixelWidth: 113,
+                pixelHeight: 113,
+                preferNative: true,
+              );
+              final dartRef = FastLottieSoftwareSession(
+                comp,
+                pixelWidth: 113,
+                pixelHeight: 113,
+                preferNative: false,
+                retainCoverage: false,
+              );
+              try {
+                // frame 59 tests degenerate zero-length gradient (s == e) too
+                for (final f in [0.0, 29.5, 59.0]) {
+                  expect(
+                    native.renderFrame(f),
+                    orderedEquals(dartRef.renderFrame(f)),
+                    reason:
+                        'gradType=$gradType bm=$blendMode op=$opacity trans=$translucent f=$f',
+                  );
+                }
+              } finally {
+                native.dispose();
+                dartRef.dispose();
               }
-            } finally {
-              native.dispose();
-              dartRef.dispose();
             }
           }
         }
       }
-    }
-  }, skip: !isSimdSupported);
+    },
+    skip: !isSimdSupported,
+  );
 
-  test('SIMD alpha and luma mattes (in/out) match Dart bit-for-bit across odd widths', () {
-    for (final tt in [1, 2, 3, 4]) {
-      final doc = {
-        'v': '5.5.2',
-        'fr': 60,
-        'ip': 0,
-        'op': 60,
-        'w': 128,
-        'h': 128,
-        'layers': [
-          {
-            'ty': 4,
-            'ind': 1,
-            'td': 1,
-            'ip': 0,
-            'op': 60,
-            'st': 0,
-            'ks': {
-              'o': constant(77),
-              'r': constant(0),
-              'p': animated([58, 64], [70, 64]),
-              'a': constant([0, 0]),
-              's': constant([100, 100]),
+  test(
+    'SIMD alpha and luma mattes (in/out) match Dart bit-for-bit across odd widths',
+    () {
+      for (final tt in [1, 2, 3, 4]) {
+        final doc = {
+          'v': '5.5.2',
+          'fr': 60,
+          'ip': 0,
+          'op': 60,
+          'w': 128,
+          'h': 128,
+          'layers': [
+            {
+              'ty': 4,
+              'ind': 1,
+              'td': 1,
+              'ip': 0,
+              'op': 60,
+              'st': 0,
+              'ks': {
+                'o': constant(77),
+                'r': constant(0),
+                'p': animated([58, 64], [70, 64]),
+                'a': constant([0, 0]),
+                's': constant([100, 100]),
+              },
+              'shapes': [
+                {
+                  'ty': 'el',
+                  'p': constant([0, 0]),
+                  's': constant([79, 73]),
+                },
+                {
+                  'ty': 'fl',
+                  'c': constant([0.8, 0.5, 0.3, 1.0]),
+                  'o': constant(100),
+                  'r': 1,
+                },
+              ],
             },
-            'shapes': [
-              {
-                'ty': 'el',
+            {
+              'ty': 4,
+              'ind': 2,
+              'tt': tt,
+              'ip': 0,
+              'op': 60,
+              'st': 0,
+              'ks': {
+                'o': constant(85),
+                'r': constant(0),
+                'p': constant([64, 64]),
+                'a': constant([0, 0]),
+                's': constant([100, 100]),
+              },
+              'shapes': [
+                {
+                  'ty': 'rc',
+                  'p': constant([0, 0]),
+                  's': constant([95, 89]),
+                  'r': constant(9),
+                },
+                {
+                  'ty': 'fl',
+                  'c': constant([0.9, 0.3, 0.2, 1.0]),
+                  'o': constant(100),
+                  'r': 1,
+                },
+              ],
+            },
+            {
+              'ty': 1,
+              'ind': 3,
+              'sw': 128,
+              'sh': 128,
+              'sc': '#224466',
+              'ip': 0,
+              'op': 60,
+              'st': 0,
+              'ks': {
+                'o': constant(90),
+                'r': constant(0),
                 'p': constant([0, 0]),
-                's': constant([79, 73]),
+                'a': constant([0, 0]),
+                's': constant([100, 100]),
               },
-              {
-                'ty': 'fl',
-                'c': constant([0.8, 0.5, 0.3, 1.0]),
-                'o': constant(100),
-                'r': 1,
-              },
-            ],
-          },
-          {
-            'ty': 4,
-            'ind': 2,
-            'tt': tt,
-            'ip': 0,
-            'op': 60,
-            'st': 0,
-            'ks': {
-              'o': constant(85),
-              'r': constant(0),
-              'p': constant([64, 64]),
-              'a': constant([0, 0]),
-              's': constant([100, 100]),
             },
-            'shapes': [
-              {
-                'ty': 'rc',
-                'p': constant([0, 0]),
-                's': constant([95, 89]),
-                'r': constant(9),
-              },
-              {
-                'ty': 'fl',
-                'c': constant([0.9, 0.3, 0.2, 1.0]),
-                'o': constant(100),
-                'r': 1,
-              },
-            ],
-          },
-          {
-            'ty': 1,
-            'ind': 3,
-            'sw': 128,
-            'sh': 128,
-            'sc': '#224466',
-            'ip': 0,
-            'op': 60,
-            'st': 0,
-            'ks': {
-              'o': constant(90),
-              'r': constant(0),
-              'p': constant([0, 0]),
-              'a': constant([0, 0]),
-              's': constant([100, 100]),
-            },
-          },
-        ],
-      };
-      final comp = FastLottieComposition.fromJson(doc);
-      for (final size in [65, 97, 114]) {
-        final native = FastLottieSoftwareSession(
-          comp,
-          pixelWidth: size,
-          pixelHeight: size,
-          preferNative: true,
-        );
-        final dartRef = FastLottieSoftwareSession(
-          comp,
-          pixelWidth: size,
-          pixelHeight: size,
-          preferNative: false,
-          retainCoverage: false,
-        );
-        try {
-          for (final f in [0.0, 29.5]) {
-            expect(
-              native.renderFrame(f),
-              orderedEquals(dartRef.renderFrame(f)),
-              reason: 'tt=$tt size=$size f=$f',
-            );
+          ],
+        };
+        final comp = FastLottieComposition.fromJson(doc);
+        for (final size in [65, 97, 114]) {
+          final native = FastLottieSoftwareSession(
+            comp,
+            pixelWidth: size,
+            pixelHeight: size,
+            preferNative: true,
+          );
+          final dartRef = FastLottieSoftwareSession(
+            comp,
+            pixelWidth: size,
+            pixelHeight: size,
+            preferNative: false,
+            retainCoverage: false,
+          );
+          try {
+            for (final f in [0.0, 29.5]) {
+              expect(
+                native.renderFrame(f),
+                orderedEquals(dartRef.renderFrame(f)),
+                reason: 'tt=$tt size=$size f=$f',
+              );
+            }
+          } finally {
+            native.dispose();
+            dartRef.dispose();
           }
-        } finally {
-          native.dispose();
-          dartRef.dispose();
         }
       }
-    }
-  }, skip: !isSimdSupported);
+    },
+    skip: !isSimdSupported,
+  );
 }

@@ -1,3 +1,9 @@
+## 0.2.3
+
+- Lowered Dart SDK constraint from `^3.14.0` to `^3.11.0` and relaxed `test` dev_dependency to `^1.25.15`.
+- Replaced Dart 3.14 `Int32x4.splat` / `.anyTrue` / `.equal(...).allTrue` usages in `scanline_rasterizer.dart`, `swar_blender.dart`, and `compositing.dart` with Dart 3.11-compatible equivalents, upgrading software alpha-matte compositing to 64-bit `Uint64List` SWAR.
+- Formatted sources to match Dart 3.11 `dart_style`.
+
 ## 0.2.2
 
 - Exported `image_sampler.dart` and `blurRadius` / `blurSurfaceInto` from `package:fastvector/fastvector.dart`.

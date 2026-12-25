@@ -1,3 +1,11 @@
+## 2.2.1 (Workspace Release: `fastvector 0.2.3`, `fastvector_flutter 0.2.3`, `fastlottie_core 2.2.1`, `fastlottie 2.2.1`, `fastsvg_core 0.2.1`, `fastsvg 0.2.1`)
+
+### SDK & Dependency Compatibility
+- Lowered Dart SDK constraint from `^3.14.0` to **`^3.11.0`** across all 6 publishable packages and Flutter constraint from `>=3.50.0` to **`>=3.47.0`** across all Flutter packages (`fastvector_flutter`, `fastlottie`, `fastsvg`) to keep transitive `hooks`/`code_assets`/`native_toolchain_c` (`meta ^1.19.0`) dependency resolution clean on Flutter stable `3.47+`.
+- Replaced Dart 3.12 private named parameters in `BitstreamStore`, `_RenderFastSvg`, `FastSvgMorphPlan._`, and `_DrawScratch` with standard named parameters + initializer lists (no public API changes).
+- Replaced Dart 3.14 `Int32x4` helpers (`Int32x4.zero()`, `Int32x4.splat()`, `.anyTrue`, `.equal(...).allTrue`) in software rasterization and cache codecs with Dart 3.11-compatible equivalents, and upgraded software alpha-matte compositing (`compositing.dart`) to 64-bit `Uint64List` SWAR (`-6.8%` faster on 512×512 alpha-matte microbenchmark; end-to-end AOT parity within measurement noise).
+- Relaxed `meta` (`^1.16.0`), `test` (`^1.25.15`), and `lottie` (`^3.3.1` dev_dependency) constraints for clean resolution across Flutter `3.47+`, formatted all packages to Dart 3.11 `dart_style`, and synced Android/iOS plugin versions to `2.2.1`.
+
 ## 2.2.0 (Workspace Release: `fastvector 0.2.2`, `fastvector_flutter 0.2.2`, `fastlottie_core 2.2.0`, `fastlottie 2.2.0`)
 
 ### FastLottie (`2.2.0`) & FastLottie Core (`2.2.0`)

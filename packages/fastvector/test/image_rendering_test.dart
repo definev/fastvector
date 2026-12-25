@@ -398,33 +398,41 @@ void main() {
       },
     );
 
-    test('VectorCommandRecorder.portable replays drawImageRect and VectorImageShader', () {
-      final img = _makeQuadrantImage(size: 4);
-      final rec = VectorCommandRecorder.portable();
-      rec.drawImage(img, const Offset2D(2, 2), VectorPaint());
-      rec.drawRect(
-        const Rect2D.fromLTWH(10, 2, 12, 12),
-        VectorPaint()
-          ..shader = VectorImageShader(
-            img,
-            tileX: TileMode2D.repeat,
-            tileY: TileMode2D.repeat,
-            filterQuality: FilterQuality2D.none,
-          ),
-      );
+    test(
+      'VectorCommandRecorder.portable replays drawImageRect and VectorImageShader',
+      () {
+        final img = _makeQuadrantImage(size: 4);
+        final rec = VectorCommandRecorder.portable();
+        rec.drawImage(img, const Offset2D(2, 2), VectorPaint());
+        rec.drawRect(
+          const Rect2D.fromLTWH(10, 2, 12, 12),
+          VectorPaint()
+            ..shader = VectorImageShader(
+              img,
+              tileX: TileMode2D.repeat,
+              tileY: TileMode2D.repeat,
+              filterQuality: FilterQuality2D.none,
+            ),
+        );
 
-      final direct = _render(24, 16, (c) => rec.replay(c), preferNative: true);
-      expect(direct[2 * 24 + 2], 0xFFFF0000);
-      expect(
-        direct[2 * 24 + 12],
-        0xFF0000FF,
-      ); // (12%4=0, 2%4=2) -> blue quadrant
-      expect(
-        direct[4 * 24 + 12],
-        0xFFFF0000,
-      ); // (12%4=0, 4%4=0) -> repeated red tile!
-      rec.dispose();
-    });
+        final direct = _render(
+          24,
+          16,
+          (c) => rec.replay(c),
+          preferNative: true,
+        );
+        expect(direct[2 * 24 + 2], 0xFFFF0000);
+        expect(
+          direct[2 * 24 + 12],
+          0xFF0000FF,
+        ); // (12%4=0, 2%4=2) -> blue quadrant
+        expect(
+          direct[4 * 24 + 12],
+          0xFFFF0000,
+        ); // (12%4=0, 4%4=0) -> repeated red tile!
+        rec.dispose();
+      },
+    );
 
     test('extreme image shader scale does not overflow native sampling', () {
       final img = _makeQuadrantImage(size: 4);

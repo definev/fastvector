@@ -1,11 +1,8 @@
 part of 'widget.dart';
 
 /// Builds an error state and receives a callback that reloads the source.
-typedef FastLottieErrorBuilder = Widget Function(
-  BuildContext context,
-  Object error,
-  VoidCallback retry,
-);
+typedef FastLottieErrorBuilder =
+    Widget Function(BuildContext context, Object error, VoidCallback retry);
 
 abstract class _FastLottieSource extends _FastLottieWidget {
   const _FastLottieSource({

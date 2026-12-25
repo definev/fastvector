@@ -108,24 +108,21 @@ void compositeMatteDart(
         (bw & 3) == 0 &&
         (dstStride & 3) == 0 &&
         (dstColOffset & 3) == 0 &&
-        (target.offsetInBytes & 15) == 0 &&
-        (layerBuf.offsetInBytes & 15) == 0 &&
-        (matteBuf.offsetInBytes & 15) == 0;
+        (target.offsetInBytes & 7) == 0 &&
+        (layerBuf.offsetInBytes & 7) == 0 &&
+        (matteBuf.offsetInBytes & 7) == 0;
     if (!isDstOut) {
       if (canSimd) {
         _compositeMatteAlphaDstInSimdUnchecked(
           target,
-          target.buffer.asInt32x4List(
-            target.offsetInBytes,
-            target.length >>> 2,
-          ),
+          target.buffer.asUint64List(target.offsetInBytes, target.length >>> 1),
           dstOriginY,
           dstStride,
           dstColOffset,
           layerBuf,
-          layerBuf.buffer.asInt32x4List(layerBuf.offsetInBytes, srcCount >>> 2),
+          layerBuf.buffer.asUint64List(layerBuf.offsetInBytes, srcCount >>> 1),
           matteBuf,
-          matteBuf.buffer.asInt32x4List(matteBuf.offsetInBytes, srcCount >>> 2),
+          matteBuf.buffer.asUint64List(matteBuf.offsetInBytes, srcCount >>> 1),
           bw,
           bh,
           by0,
@@ -148,14 +145,14 @@ void compositeMatteDart(
     if (canSimd) {
       _compositeMatteAlphaDstOutSimdUnchecked(
         target,
-        target.buffer.asInt32x4List(target.offsetInBytes, target.length >>> 2),
+        target.buffer.asUint64List(target.offsetInBytes, target.length >>> 1),
         dstOriginY,
         dstStride,
         dstColOffset,
         layerBuf,
-        layerBuf.buffer.asInt32x4List(layerBuf.offsetInBytes, srcCount >>> 2),
+        layerBuf.buffer.asUint64List(layerBuf.offsetInBytes, srcCount >>> 1),
         matteBuf,
-        matteBuf.buffer.asInt32x4List(matteBuf.offsetInBytes, srcCount >>> 2),
+        matteBuf.buffer.asUint64List(matteBuf.offsetInBytes, srcCount >>> 1),
         bw,
         bh,
         by0,
@@ -214,38 +211,42 @@ void compositeMatteDart(
 @pragma('vm:unsafe:no-interrupts')
 void _compositeMatteAlphaDstInSimdUnchecked(
   Uint32List target,
-  Int32x4List target4,
+  Uint64List target64,
   int dstOriginY,
   int dstStride,
   int dstColOffset,
   Uint32List layerBuf,
-  Int32x4List layer4,
+  Uint64List layer64,
   Uint32List matteBuf,
-  Int32x4List matte4,
+  Uint64List matte64,
   int bw,
   int bh,
   int by0,
 ) {
-  final alphaMask = Int32x4.splat(0xFF000000);
-  final bw4 = bw >>> 2;
-  final dstStride4 = dstStride >>> 2;
-  final dstCol4 = dstColOffset >>> 2;
+  const alphaMask64 = (0xFF000000 << 32) | 0xFF000000;
+  final bw2 = bw >>> 1;
+  final dstStride2 = dstStride >>> 1;
+  final dstCol2 = dstColOffset >>> 1;
   for (var row = 0; row < bh; row++) {
-    final sRow4 = row * bw4;
-    final dRow4 = (by0 + row - dstOriginY) * dstStride4 + dstCol4;
-    for (var q = 0; q < bw4; q++) {
-      final tv = layer4[sRow4 + q];
-      if (!tv.anyTrue) continue;
-      final mv = matte4[sRow4 + q];
-      final ma = mv & alphaMask;
-      if (!ma.anyTrue) continue;
-      if (ma.equal(alphaMask).allTrue &&
-          (tv & alphaMask).equal(alphaMask).allTrue) {
-        target4[dRow4 + q] = tv;
+    final sRow2 = row * bw2;
+    final dRow2 = (by0 + row - dstOriginY) * dstStride2 + dstCol2;
+    for (var q = 0; q < bw2; q += 2) {
+      final sIdx = sRow2 + q;
+      final t0 = layer64[sIdx];
+      final t1 = layer64[sIdx + 1];
+      if ((t0 | t1) == 0) continue;
+      final ma0 = matte64[sIdx] & alphaMask64;
+      final ma1 = matte64[sIdx + 1] & alphaMask64;
+      if ((ma0 | ma1) == 0) continue;
+      final dIdx = dRow2 + q;
+      if ((ma0 & ma1) == alphaMask64 &&
+          ((t0 & t1) & alphaMask64) == alphaMask64) {
+        target64[dIdx] = t0;
+        target64[dIdx + 1] = t1;
         continue;
       }
-      final s = (sRow4 + q) << 2;
-      final d = (dRow4 + q) << 2;
+      final s = sIdx << 1;
+      final d = dIdx << 1;
       for (var k = 0; k < 4; k++) {
         final t = layerBuf[s + k];
         if (t == 0) continue;
@@ -262,37 +263,41 @@ void _compositeMatteAlphaDstInSimdUnchecked(
 @pragma('vm:unsafe:no-interrupts')
 void _compositeMatteAlphaDstOutSimdUnchecked(
   Uint32List target,
-  Int32x4List target4,
+  Uint64List target64,
   int dstOriginY,
   int dstStride,
   int dstColOffset,
   Uint32List layerBuf,
-  Int32x4List layer4,
+  Uint64List layer64,
   Uint32List matteBuf,
-  Int32x4List matte4,
+  Uint64List matte64,
   int bw,
   int bh,
   int by0,
 ) {
-  final alphaMask = Int32x4.splat(0xFF000000);
-  final bw4 = bw >>> 2;
-  final dstStride4 = dstStride >>> 2;
-  final dstCol4 = dstColOffset >>> 2;
+  const alphaMask64 = (0xFF000000 << 32) | 0xFF000000;
+  final bw2 = bw >>> 1;
+  final dstStride2 = dstStride >>> 1;
+  final dstCol2 = dstColOffset >>> 1;
   for (var row = 0; row < bh; row++) {
-    final sRow4 = row * bw4;
-    final dRow4 = (by0 + row - dstOriginY) * dstStride4 + dstCol4;
-    for (var q = 0; q < bw4; q++) {
-      final tv = layer4[sRow4 + q];
-      if (!tv.anyTrue) continue;
-      final mv = matte4[sRow4 + q];
-      final ma = mv & alphaMask;
-      if (ma.equal(alphaMask).allTrue) continue;
-      if (!ma.anyTrue && (tv & alphaMask).equal(alphaMask).allTrue) {
-        target4[dRow4 + q] = tv;
+    final sRow2 = row * bw2;
+    final dRow2 = (by0 + row - dstOriginY) * dstStride2 + dstCol2;
+    for (var q = 0; q < bw2; q += 2) {
+      final sIdx = sRow2 + q;
+      final t0 = layer64[sIdx];
+      final t1 = layer64[sIdx + 1];
+      if ((t0 | t1) == 0) continue;
+      final ma0 = matte64[sIdx] & alphaMask64;
+      final ma1 = matte64[sIdx + 1] & alphaMask64;
+      if ((ma0 & ma1) == alphaMask64) continue;
+      final dIdx = dRow2 + q;
+      if ((ma0 | ma1) == 0 && ((t0 & t1) & alphaMask64) == alphaMask64) {
+        target64[dIdx] = t0;
+        target64[dIdx + 1] = t1;
         continue;
       }
-      final s = (sRow4 + q) << 2;
-      final d = (dRow4 + q) << 2;
+      final s = sIdx << 1;
+      final d = dIdx << 1;
       for (var k = 0; k < 4; k++) {
         final t = layerBuf[s + k];
         if (t == 0) continue;

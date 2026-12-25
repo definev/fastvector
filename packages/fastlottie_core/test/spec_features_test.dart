@@ -241,152 +241,158 @@ void main() {
   });
 
   group('Gaussian Blur (ef.ty: 29) and Drop Shadow (ef.ty: 25 & sy.ty: 1)', () {
-    test('Gaussian Blur expands soft halo outside sharp rect bounds with C vs Dart parity', () {
-      final doc = _doc([
-        {
-          'ind': 1,
-          'ty': 4,
-          'ip': 0,
-          'op': 60,
-          'ks': _ks(p: [32, 32]),
-          'ef': [
-            {
-              'ty': 29,
-              'nm': 'Gaussian Blur',
-              'mn': 'ADBE Gaussian Blur 2',
-              'en': 1,
-              'ef': [
-                {
-                  'ty': 0,
-                  'nm': 'Blurriness',
-                  'mn': 'ADBE Gaussian Blur 2-0001',
-                  'v': {'a': 0, 'k': 8},
-                },
-                {
-                  'ty': 7,
-                  'nm': 'Blur Dimensions',
-                  'mn': 'ADBE Gaussian Blur 2-0002',
-                  'v': {'a': 0, 'k': 1},
-                },
-              ],
-            },
-          ],
-          'shapes': [
-            _rectShape(16, 16, [1, 0, 0]),
-          ],
-        },
-      ]);
-
-      final nat = _render(doc, preferNative: true);
-      final dart = _render(doc, preferNative: false);
-      // Native SIMD blur and Dart blur match within 1 LSB.
-      var maxDiff = 0;
-      for (var i = 0; i < nat.length; i++) {
-        for (var sh = 0; sh < 32; sh += 8) {
-          final d = (((nat[i] >>> sh) & 0xFF) - ((dart[i] >>> sh) & 0xFF))
-              .abs();
-          if (d > maxDiff) maxDiff = d;
-        }
-      }
-      expect(maxDiff, lessThanOrEqualTo(1));
-      // Center is red; halo pixel 3px outside [24..40] (at x=43, y=32) has partial alpha.
-      expect(nat[32 * 64 + 32] >>> 24, greaterThan(180));
-      final haloAlpha = nat[32 * 64 + 43] >>> 24;
-      expect(haloAlpha, greaterThan(5));
-      expect(haloAlpha, lessThan(200));
-    });
-
-    test('Drop Shadow effect (ef.ty: 25) and layer style (sy.ty: 1) cast offset shadow behind content', () {
-      // 16x16 white square at (24, 24) with blue drop shadow 10px right (direction=90 deg).
-      final docEf = _doc([
-        {
-          'ind': 1,
-          'ty': 4,
-          'ip': 0,
-          'op': 60,
-          'ks': _ks(p: [24, 24]),
-          'ef': [
-            {
-              'ty': 25,
-              'nm': 'Drop Shadow',
-              'mn': 'ADBE Drop Shadow',
-              'en': 1,
-              'ef': [
-                {
-                  'ty': 2,
-                  'nm': 'Shadow Color',
-                  'v': {
-                    'a': 0,
-                    'k': [0, 0, 1],
+    test(
+      'Gaussian Blur expands soft halo outside sharp rect bounds with C vs Dart parity',
+      () {
+        final doc = _doc([
+          {
+            'ind': 1,
+            'ty': 4,
+            'ip': 0,
+            'op': 60,
+            'ks': _ks(p: [32, 32]),
+            'ef': [
+              {
+                'ty': 29,
+                'nm': 'Gaussian Blur',
+                'mn': 'ADBE Gaussian Blur 2',
+                'en': 1,
+                'ef': [
+                  {
+                    'ty': 0,
+                    'nm': 'Blurriness',
+                    'mn': 'ADBE Gaussian Blur 2-0001',
+                    'v': {'a': 0, 'k': 8},
                   },
-                },
-                {
-                  'ty': 0,
-                  'nm': 'Opacity',
-                  'v': {'a': 0, 'k': 255},
-                },
-                {
-                  'ty': 0,
-                  'nm': 'Direction',
-                  'v': {'a': 0, 'k': 90},
-                },
-                {
-                  'ty': 0,
-                  'nm': 'Distance',
-                  'v': {'a': 0, 'k': 10},
-                },
-                {
-                  'ty': 0,
-                  'nm': 'Softness',
-                  'v': {'a': 0, 'k': 0},
-                },
-              ],
-            },
-          ],
-          'shapes': [
-            _rectShape(16, 16, [1, 1, 1]),
-          ],
-        },
-      ]);
-
-      final pxEf = _render(docEf);
-      // Foreground white square at (24, 24).
-      expect(pxEf[24 * 64 + 24], 0xFFFFFFFF);
-      // Blue shadow shifted +10px right -> at (36, 24), outside white square [16..32].
-      expect(pxEf[24 * 64 + 36], 0xFF0000FF);
-      // Left side (12, 24) remains empty.
-      expect(pxEf[24 * 64 + 12], 0);
-
-      // Layer style sy.ty: 1 (angle=180 deg -> dx = -cos(180)*10 = +10, dy = 0).
-      final docSy = _doc([
-        {
-          'ind': 1,
-          'ty': 4,
-          'ip': 0,
-          'op': 60,
-          'ks': _ks(p: [24, 24]),
-          'sy': [
-            {
-              'ty': 1,
-              'c': {
-                'a': 0,
-                'k': [0, 1, 0],
+                  {
+                    'ty': 7,
+                    'nm': 'Blur Dimensions',
+                    'mn': 'ADBE Gaussian Blur 2-0002',
+                    'v': {'a': 0, 'k': 1},
+                  },
+                ],
               },
-              'o': {'a': 0, 'k': 100},
-              'a': {'a': 0, 'k': 180},
-              'd': {'a': 0, 'k': 10},
-              's': {'a': 0, 'k': 0},
-            },
-          ],
-          'shapes': [
-            _rectShape(16, 16, [1, 1, 1]),
-          ],
-        },
-      ]);
-      final pxSy = _render(docSy);
-      expect(pxSy[24 * 64 + 24], 0xFFFFFFFF);
-      expect(pxSy[24 * 64 + 36], 0xFF00FF00);
-    });
+            ],
+            'shapes': [
+              _rectShape(16, 16, [1, 0, 0]),
+            ],
+          },
+        ]);
+
+        final nat = _render(doc, preferNative: true);
+        final dart = _render(doc, preferNative: false);
+        // Native SIMD blur and Dart blur match within 1 LSB.
+        var maxDiff = 0;
+        for (var i = 0; i < nat.length; i++) {
+          for (var sh = 0; sh < 32; sh += 8) {
+            final d = (((nat[i] >>> sh) & 0xFF) - ((dart[i] >>> sh) & 0xFF))
+                .abs();
+            if (d > maxDiff) maxDiff = d;
+          }
+        }
+        expect(maxDiff, lessThanOrEqualTo(1));
+        // Center is red; halo pixel 3px outside [24..40] (at x=43, y=32) has partial alpha.
+        expect(nat[32 * 64 + 32] >>> 24, greaterThan(180));
+        final haloAlpha = nat[32 * 64 + 43] >>> 24;
+        expect(haloAlpha, greaterThan(5));
+        expect(haloAlpha, lessThan(200));
+      },
+    );
+
+    test(
+      'Drop Shadow effect (ef.ty: 25) and layer style (sy.ty: 1) cast offset shadow behind content',
+      () {
+        // 16x16 white square at (24, 24) with blue drop shadow 10px right (direction=90 deg).
+        final docEf = _doc([
+          {
+            'ind': 1,
+            'ty': 4,
+            'ip': 0,
+            'op': 60,
+            'ks': _ks(p: [24, 24]),
+            'ef': [
+              {
+                'ty': 25,
+                'nm': 'Drop Shadow',
+                'mn': 'ADBE Drop Shadow',
+                'en': 1,
+                'ef': [
+                  {
+                    'ty': 2,
+                    'nm': 'Shadow Color',
+                    'v': {
+                      'a': 0,
+                      'k': [0, 0, 1],
+                    },
+                  },
+                  {
+                    'ty': 0,
+                    'nm': 'Opacity',
+                    'v': {'a': 0, 'k': 255},
+                  },
+                  {
+                    'ty': 0,
+                    'nm': 'Direction',
+                    'v': {'a': 0, 'k': 90},
+                  },
+                  {
+                    'ty': 0,
+                    'nm': 'Distance',
+                    'v': {'a': 0, 'k': 10},
+                  },
+                  {
+                    'ty': 0,
+                    'nm': 'Softness',
+                    'v': {'a': 0, 'k': 0},
+                  },
+                ],
+              },
+            ],
+            'shapes': [
+              _rectShape(16, 16, [1, 1, 1]),
+            ],
+          },
+        ]);
+
+        final pxEf = _render(docEf);
+        // Foreground white square at (24, 24).
+        expect(pxEf[24 * 64 + 24], 0xFFFFFFFF);
+        // Blue shadow shifted +10px right -> at (36, 24), outside white square [16..32].
+        expect(pxEf[24 * 64 + 36], 0xFF0000FF);
+        // Left side (12, 24) remains empty.
+        expect(pxEf[24 * 64 + 12], 0);
+
+        // Layer style sy.ty: 1 (angle=180 deg -> dx = -cos(180)*10 = +10, dy = 0).
+        final docSy = _doc([
+          {
+            'ind': 1,
+            'ty': 4,
+            'ip': 0,
+            'op': 60,
+            'ks': _ks(p: [24, 24]),
+            'sy': [
+              {
+                'ty': 1,
+                'c': {
+                  'a': 0,
+                  'k': [0, 1, 0],
+                },
+                'o': {'a': 0, 'k': 100},
+                'a': {'a': 0, 'k': 180},
+                'd': {'a': 0, 'k': 10},
+                's': {'a': 0, 'k': 0},
+              },
+            ],
+            'shapes': [
+              _rectShape(16, 16, [1, 1, 1]),
+            ],
+          },
+        ]);
+        final pxSy = _render(docSy);
+        expect(pxSy[24 * 64 + 24], 0xFFFFFFFF);
+        expect(pxSy[24 * 64 + 36], 0xFF00FF00);
+      },
+    );
   });
 
   group('Animated Repeater (rp)', () {
@@ -585,98 +591,104 @@ void main() {
   });
 
   group('Timeline Markers (markers)', () {
-    test('parses markers identically in streaming and DOM compilers and preserves across fork', () {
-      final doc = _doc(
-        [
+    test(
+      'parses markers identically in streaming and DOM compilers and preserves across fork',
+      () {
+        final doc = _doc(
+          [
+            {
+              'ind': 1,
+              'ty': 4,
+              'ip': 0,
+              'op': 120,
+              'ks': _ks(p: [32, 32]),
+              'shapes': [
+                _rectShape(16, 16, [1, 0, 0]),
+              ],
+            },
+          ],
+          op: 120,
+          markers: [
+            {'cm': 'intro\r\n', 'tm': 0, 'dr': 30},
+            {'cm': 'loop', 'tm': 30, 'dr': 60},
+            {'cm': 'outro', 'tm': 90, 'dr': 30},
+          ],
+        );
+        final bytes = Uint8List.fromList(utf8.encode(jsonEncode(doc)));
+        final streamed = LottieScene.fromBytes(bytes);
+        final dom = LottieScene.compile(doc, const FastLottieOptions());
+        final forked = streamed.fork();
+        addTearDown(() {
+          streamed.dispose();
+          dom.dispose();
+          forked.dispose();
+        });
+
+        expect(streamed.markers.length, 3);
+        expect(streamed.markers, orderedEquals(dom.markers));
+        expect(forked.markers, orderedEquals(streamed.markers));
+
+        // Trims AE trailing \r\n when looking up by clean name.
+        final intro = streamed.marker('intro');
+        expect(intro, isNotNull);
+        expect(intro!.startFrame, 0.0);
+        expect(intro.endFrame, 30.0);
+
+        final loopRange = streamed.markerProgressRange('loop');
+        expect(loopRange, isNotNull);
+        expect(loopRange!.start, closeTo(0.25, 1e-6));
+        expect(loopRange.end, closeTo(0.75, 1e-6));
+        expect(streamed.marker('missing'), isNull);
+      },
+    );
+  });
+
+  group('After Effects / Bodymovin compatibility quirks', () {
+    test(
+      'accepts integer hix in strict mode and keeps non-int hix strict-rejected',
+      () {
+        final doc = _doc([
           {
             'ind': 1,
+            'hix': 10,
             'ty': 4,
             'ip': 0,
-            'op': 120,
+            'op': 60,
             'ks': _ks(p: [32, 32]),
             'shapes': [
               _rectShape(16, 16, [1, 0, 0]),
             ],
           },
-        ],
-        op: 120,
-        markers: [
-          {'cm': 'intro\r\n', 'tm': 0, 'dr': 30},
-          {'cm': 'loop', 'tm': 30, 'dr': 60},
-          {'cm': 'outro', 'tm': 90, 'dr': 30},
-        ],
-      );
-      final bytes = Uint8List.fromList(utf8.encode(jsonEncode(doc)));
-      final streamed = LottieScene.fromBytes(bytes);
-      final dom = LottieScene.compile(doc, const FastLottieOptions());
-      final forked = streamed.fork();
-      addTearDown(() {
-        streamed.dispose();
-        dom.dispose();
-        forked.dispose();
-      });
+        ]);
+        final bytes = Uint8List.fromList(utf8.encode(jsonEncode(doc)));
+        final streamed = LottieScene.fromBytes(bytes);
+        final dom = LottieScene.compile(doc, const FastLottieOptions());
+        addTearDown(() {
+          streamed.dispose();
+          dom.dispose();
+        });
+        expect(streamed.contentKey, dom.contentKey);
+        expect(_render(doc)[32 * 64 + 32], 0xFFFF0000);
 
-      expect(streamed.markers.length, 3);
-      expect(streamed.markers, orderedEquals(dom.markers));
-      expect(forked.markers, orderedEquals(streamed.markers));
-
-      // Trims AE trailing \r\n when looking up by clean name.
-      final intro = streamed.marker('intro');
-      expect(intro, isNotNull);
-      expect(intro!.startFrame, 0.0);
-      expect(intro.endFrame, 30.0);
-
-      final loopRange = streamed.markerProgressRange('loop');
-      expect(loopRange, isNotNull);
-      expect(loopRange!.start, closeTo(0.25, 1e-6));
-      expect(loopRange.end, closeTo(0.75, 1e-6));
-      expect(streamed.marker('missing'), isNull);
-    });
-  });
-
-  group('After Effects / Bodymovin compatibility quirks', () {
-    test('accepts integer hix in strict mode and keeps non-int hix strict-rejected', () {
-      final doc = _doc([
-        {
-          'ind': 1,
-          'hix': 10,
-          'ty': 4,
-          'ip': 0,
-          'op': 60,
-          'ks': _ks(p: [32, 32]),
-          'shapes': [
-            _rectShape(16, 16, [1, 0, 0]),
-          ],
-        },
-      ]);
-      final bytes = Uint8List.fromList(utf8.encode(jsonEncode(doc)));
-      final streamed = LottieScene.fromBytes(bytes);
-      final dom = LottieScene.compile(doc, const FastLottieOptions());
-      addTearDown(() {
-        streamed.dispose();
-        dom.dispose();
-      });
-      expect(streamed.contentKey, dom.contentKey);
-      expect(_render(doc)[32 * 64 + 32], 0xFFFF0000);
-
-      final badHix = _doc([
-        {
-          'ind': 1,
-          'hix': {'note': 'non-int'},
-          'ty': 4,
-          'ip': 0,
-          'op': 60,
-          'ks': _ks(),
-          'shapes': [
-            _rectShape(8, 8, [1, 0, 0]),
-          ],
-        },
-      ]);
-      expect(
-        () => LottieScene.compile(badHix, const FastLottieOptions()),
-        throwsA(isA<UnsupportedLottieException>()),
-      );
-    });
+        final badHix = _doc([
+          {
+            'ind': 1,
+            'hix': {'note': 'non-int'},
+            'ty': 4,
+            'ip': 0,
+            'op': 60,
+            'ks': _ks(),
+            'shapes': [
+              _rectShape(8, 8, [1, 0, 0]),
+            ],
+          },
+        ]);
+        expect(
+          () => LottieScene.compile(badHix, const FastLottieOptions()),
+          throwsA(isA<UnsupportedLottieException>()),
+        );
+      },
+    );
 
     test(
       'treats rz with static-zero rx/ry/or as 2D rotation and rejects real 3D',
@@ -901,87 +913,90 @@ void main() {
       },
     );
 
-    test('ignores disabled unknown effects (en: 0) and passive AE control rigs, while rejecting active visual ty: 5 effects', () {
-      final doc = _doc([
-        {
-          'ind': 1,
-          'ty': 4,
-          'ip': 0,
-          'op': 60,
-          'ks': _ks(p: [32, 32]),
-          'ef': [
-            {
-              'ty': 5,
-              'nm': 'Starglow',
-              'mn': 'tc Starglow',
-              'en': 0,
-              'ef': [
-                {
-                  'ty': 0,
-                  'v': {'a': 0, 'k': 1, 'x': 'ignoredDisabledExpr()'},
-                },
-              ],
-            },
-            {
-              'ty': 5,
-              'nm': 'Controller',
-              'mn': 'Pseudo/DUIK controller',
-              'en': 1,
-              'ef': [],
-            },
-            {
-              'ty': 5,
-              'nm': 'Slider',
-              'mn': 'ADBE Slider Control',
-              'en': 1,
-              'ef': [
-                {
-                  'ty': 0,
-                  'mn': 'ADBE Slider Control-0001',
-                  'v': {'a': 0, 'k': 42},
-                },
-              ],
-            },
-          ],
-          'shapes': [
-            _rectShape(16, 16, [0, 1, 0]),
-          ],
-        },
-      ]);
-      expect(_render(doc)[32 * 64 + 32], 0xFF00FF00);
+    test(
+      'ignores disabled unknown effects (en: 0) and passive AE control rigs, while rejecting active visual ty: 5 effects',
+      () {
+        final doc = _doc([
+          {
+            'ind': 1,
+            'ty': 4,
+            'ip': 0,
+            'op': 60,
+            'ks': _ks(p: [32, 32]),
+            'ef': [
+              {
+                'ty': 5,
+                'nm': 'Starglow',
+                'mn': 'tc Starglow',
+                'en': 0,
+                'ef': [
+                  {
+                    'ty': 0,
+                    'v': {'a': 0, 'k': 1, 'x': 'ignoredDisabledExpr()'},
+                  },
+                ],
+              },
+              {
+                'ty': 5,
+                'nm': 'Controller',
+                'mn': 'Pseudo/DUIK controller',
+                'en': 1,
+                'ef': [],
+              },
+              {
+                'ty': 5,
+                'nm': 'Slider',
+                'mn': 'ADBE Slider Control',
+                'en': 1,
+                'ef': [
+                  {
+                    'ty': 0,
+                    'mn': 'ADBE Slider Control-0001',
+                    'v': {'a': 0, 'k': 42},
+                  },
+                ],
+              },
+            ],
+            'shapes': [
+              _rectShape(16, 16, [0, 1, 0]),
+            ],
+          },
+        ]);
+        expect(_render(doc)[32 * 64 + 32], 0xFF00FF00);
 
-      // Active visual custom effect (e.g. ADBE 4ColorGradient) stays rejected in strict mode.
-      final activeVisual = _doc([
-        {
-          'ind': 1,
-          'ty': 4,
-          'ip': 0,
-          'op': 60,
-          'ks': _ks(p: [32, 32]),
-          'ef': [
-            {
-              'ty': 5,
-              'nm': '4-Color Gradient',
-              'mn': 'ADBE 4ColorGradient',
-              'en': 1,
-              'ef': [],
-            },
-          ],
-          'shapes': [
-            _rectShape(16, 16, [0, 1, 0]),
-          ],
-        },
-      ]);
-      expect(
-        () => LottieScene.compile(activeVisual, const FastLottieOptions()),
-        throwsA(
-          isA<UnsupportedLottieException>().having(
-            (e) => e.message,
-            'message',
-            contains('Unsupported visual effect'),
+        // Active visual custom effect (e.g. ADBE 4ColorGradient) stays rejected in strict mode.
+        final activeVisual = _doc([
+          {
+            'ind': 1,
+            'ty': 4,
+            'ip': 0,
+            'op': 60,
+            'ks': _ks(p: [32, 32]),
+            'ef': [
+              {
+                'ty': 5,
+                'nm': '4-Color Gradient',
+                'mn': 'ADBE 4ColorGradient',
+                'en': 1,
+                'ef': [],
+              },
+            ],
+            'shapes': [
+              _rectShape(16, 16, [0, 1, 0]),
+            ],
+          },
+        ]);
+        expect(
+          () => LottieScene.compile(activeVisual, const FastLottieOptions()),
+          throwsA(
+            isA<UnsupportedLottieException>().having(
+              (e) => e.message,
+              'message',
+              contains('Unsupported visual effect'),
+            ),
           ),
-        ),
-      );
-    });
+        );
+      },
+    );
   });
 }

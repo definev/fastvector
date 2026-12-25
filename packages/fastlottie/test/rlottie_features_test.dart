@@ -264,10 +264,12 @@ void main() {
           if (mae >= (composite ? 1.2 : .65) || ratio >= .006) {
             failures.add('${entry.key} frame $n MAE=$mae bad=$ratio');
             if (Platform.environment['RLOTTIE_DIFF_IMAGES'] == '1' && n == 15) {
-              File('/tmp/rlottie_actual_${entry.key}.rgba')
-                  .writeAsBytesSync(actual);
-              File('/tmp/rlottie_expected_${entry.key}.rgba')
-                  .writeAsBytesSync(expected);
+              File(
+                '/tmp/rlottie_actual_${entry.key}.rgba',
+              ).writeAsBytesSync(actual);
+              File(
+                '/tmp/rlottie_expected_${entry.key}.rgba',
+              ).writeAsBytesSync(expected);
             }
           }
         }

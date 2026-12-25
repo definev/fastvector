@@ -48,34 +48,31 @@ void main() {
       },
     );
 
-    test(
-      'getBounds computes exact analytic extrema for quad and cubic curves',
-      () {
-        // Quadratic curve from (0,0) -> control (50,100) -> (100,0):
-        // peak y occurs at t = 0.5 => y = 50 (not 100!).
-        final quad = DartVectorPath()
-          ..moveTo(0, 0)
-          ..quadraticTo(50, 100, 100, 0);
-        final qb = quad.getBounds();
-        expect(qb.left, closeTo(0, 1e-9));
-        expect(qb.right, closeTo(100, 1e-9));
-        expect(qb.top, closeTo(0, 1e-9));
-        expect(qb.bottom, closeTo(50, 1e-9));
+    test('getBounds computes exact analytic extrema for quad and cubic curves', () {
+      // Quadratic curve from (0,0) -> control (50,100) -> (100,0):
+      // peak y occurs at t = 0.5 => y = 50 (not 100!).
+      final quad = DartVectorPath()
+        ..moveTo(0, 0)
+        ..quadraticTo(50, 100, 100, 0);
+      final qb = quad.getBounds();
+      expect(qb.left, closeTo(0, 1e-9));
+      expect(qb.right, closeTo(100, 1e-9));
+      expect(qb.top, closeTo(0, 1e-9));
+      expect(qb.bottom, closeTo(50, 1e-9));
 
-        // Cubic S-curve from (0,0) with controls (0,100) and (100,-100) to (100,0):
-        // B_y(t) = 3*(1-t)^2*t*100 - 3*(1-t)*t^2*100 = 300*t*(1-t)*(1-2t)
-        // Derivative zero at t = (3 +/- sqrt(3))/6 => |y_max| = 100 / (2*sqrt(3)) ≈ 28.867513.
-        final cubic = DartVectorPath()
-          ..moveTo(0, 0)
-          ..cubicTo(0, 100, 100, -100, 100, 0);
-        final cb = cubic.getBounds();
-        final expectedPeak = 100.0 / (2.0 * math.sqrt(3.0));
-        expect(cb.left, closeTo(0, 1e-9));
-        expect(cb.right, closeTo(100, 1e-9));
-        expect(cb.top, closeTo(-expectedPeak, 1e-6));
-        expect(cb.bottom, closeTo(expectedPeak, 1e-6));
-      },
-    );
+      // Cubic S-curve from (0,0) with controls (0,100) and (100,-100) to (100,0):
+      // B_y(t) = 3*(1-t)^2*t*100 - 3*(1-t)*t^2*100 = 300*t*(1-t)*(1-2t)
+      // Derivative zero at t = (3 +/- sqrt(3))/6 => |y_max| = 100 / (2*sqrt(3)) ≈ 28.867513.
+      final cubic = DartVectorPath()
+        ..moveTo(0, 0)
+        ..cubicTo(0, 100, 100, -100, 100, 0);
+      final cb = cubic.getBounds();
+      final expectedPeak = 100.0 / (2.0 * math.sqrt(3.0));
+      expect(cb.left, closeTo(0, 1e-9));
+      expect(cb.right, closeTo(100, 1e-9));
+      expect(cb.top, closeTo(-expectedPeak, 1e-6));
+      expect(cb.bottom, closeTo(expectedPeak, 1e-6));
+    });
 
     test(
       'arcToSvg handles rotated ellipse, scaling, degenerate radii, and flags',
@@ -255,33 +252,36 @@ void main() {
       });
     }
 
-    test('radial gradient focalRadius (fr) paints inner solid core and smooth ring', () {
-      final gradient = VectorGradient.radial(
-        const Offset2D(20, 20),
-        16,
-        const [Color32(0xFFFF0000), Color32(0xFF0000FF)],
-        const [0.0, 1.0],
-        focal: const Offset2D(20, 20),
-        focalRadius: 6,
-      );
-      final sampler = SoftwareGradientSampler(gradient);
-      expect(sampler.supportsSpans, isFalse);
+    test(
+      'radial gradient focalRadius (fr) paints inner solid core and smooth ring',
+      () {
+        final gradient = VectorGradient.radial(
+          const Offset2D(20, 20),
+          16,
+          const [Color32(0xFFFF0000), Color32(0xFF0000FF)],
+          const [0.0, 1.0],
+          focal: const Offset2D(20, 20),
+          focalRadius: 6,
+        );
+        final sampler = SoftwareGradientSampler(gradient);
+        expect(sampler.supportsSpans, isFalse);
 
-      // Inside r0 = 6 => clamped to stop 0 (red).
-      final inside = sampler.sample(20, 20);
-      expect((inside >>> 16) & 255, 255);
-      expect(inside & 255, 0);
+        // Inside r0 = 6 => clamped to stop 0 (red).
+        final inside = sampler.sample(20, 20);
+        expect((inside >>> 16) & 255, 255);
+        expect(inside & 255, 0);
 
-      // Halfway between r0=6 and r1=16 (at r=11) => t = 0.5 (~purple).
-      final mid = sampler.sample(31, 20);
-      expect((mid >>> 16) & 255, inInclusiveRange(125, 130));
-      expect(mid & 255, inInclusiveRange(125, 130));
+        // Halfway between r0=6 and r1=16 (at r=11) => t = 0.5 (~purple).
+        final mid = sampler.sample(31, 20);
+        expect((mid >>> 16) & 255, inInclusiveRange(125, 130));
+        expect(mid & 255, inInclusiveRange(125, 130));
 
-      // Outside r1 = 16 => clamped to stop 1 (blue).
-      final outside = sampler.sample(38, 20);
-      expect((outside >>> 16) & 255, 0);
-      expect(outside & 255, 255);
-    });
+        // Outside r1 = 16 => clamped to stop 1 (blue).
+        final outside = sampler.sample(38, 20);
+        expect((outside >>> 16) & 255, 0);
+        expect(outside & 255, 255);
+      },
+    );
   });
 
   group('SVG dash zero-length dots', () {

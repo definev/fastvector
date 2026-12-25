@@ -84,105 +84,114 @@ void main() {
       expect(_signedArea(out, 1), closeTo(6400, 1e-3));
     });
 
-    test('nested hole and island normalize winding consistently (outer CW, hole CCW)', () {
-      final scratch = PolygonBooleanScratch();
-      final outer = _rectPoly(20, 20, 220, 220);
-      final hole = _rectPoly(60, 60, 180, 180);
-      final island = _rectPoly(90, 90, 150, 150, ccw: true);
-      final donut = PolyPath();
-      final out = PolyPath();
+    test(
+      'nested hole and island normalize winding consistently (outer CW, hole CCW)',
+      () {
+        final scratch = PolygonBooleanScratch();
+        final outer = _rectPoly(20, 20, 220, 220);
+        final hole = _rectPoly(60, 60, 180, 180);
+        final island = _rectPoly(90, 90, 150, 150, ccw: true);
+        final donut = PolyPath();
+        final out = PolyPath();
 
-      expect(booleanPolyPaths(outer, hole, 3, donut, scratch), isTrue);
-      expect(donut.contourCount, 2);
-      final a0 = _signedArea(donut, 0);
-      final a1 = _signedArea(donut, 1);
-      // Outer positive area in Y-down, hole negative area -> sum == donut ring area.
-      expect(a0 + a1, closeTo(200 * 200 - 120 * 120, 1e-3));
-      expect(a0 * a1, lessThan(0));
+        expect(booleanPolyPaths(outer, hole, 3, donut, scratch), isTrue);
+        expect(donut.contourCount, 2);
+        final a0 = _signedArea(donut, 0);
+        final a1 = _signedArea(donut, 1);
+        // Outer positive area in Y-down, hole negative area -> sum == donut ring area.
+        expect(a0 + a1, closeTo(200 * 200 - 120 * 120, 1e-3));
+        expect(a0 * a1, lessThan(0));
 
-      expect(booleanPolyPaths(donut, island, 2, out, scratch), isTrue);
-      expect(out.contourCount, 3);
-      var totalArea = 0.0;
-      for (var i = 0; i < out.contourCount; i++) {
-        totalArea += _signedArea(out, i);
-      }
-      expect(totalArea, closeTo(200 * 200 - 120 * 120 + 60 * 60, 1e-3));
-    });
+        expect(booleanPolyPaths(donut, island, 2, out, scratch), isTrue);
+        expect(out.contourCount, 3);
+        var totalArea = 0.0;
+        for (var i = 0; i < out.contourCount; i++) {
+          totalArea += _signedArea(out, i);
+        }
+        expect(totalArea, closeTo(200 * 200 - 120 * 120 + 60 * 60, 1e-3));
+      },
+    );
 
-    test('self-intersecting bowtie resolves cleanly and huge input respects budget cap', () {
-      final scratch = PolygonBooleanScratch();
-      final bowtie = PolyPath()
-        ..beginContour(true)
-        ..addVertex(20, 20)
-        ..addVertex(120, 120)
-        ..addVertex(120, 20)
-        ..addVertex(20, 120)
-        ..endContour();
-      final out = PolyPath();
-      expect(booleanPolyPaths(bowtie, PolyPath(), 2, out, scratch), isTrue);
-      expect(out.contourCount, 2);
-
-      // Exceed maxInputSegments -> safe false return without crashing.
-      final huge = PolyPath()..beginContour(true);
-      for (var i = 0; i < PolygonBooleanScratch.maxInputSegments + 10; i++) {
-        huge.addVertex(i * 0.1, i.isEven ? 10 : 50);
-      }
-      huge.endContour();
-      expect(booleanPolyPaths(huge, PolyPath(), 2, out, scratch), isFalse);
-
-      // Exceed maxSubSegments intersection budget on dense orthogonal grid -> safe false return.
-      final gridA = PolyPath();
-      final gridB = PolyPath();
-      for (var i = 0; i < 200; i++) {
-        final y0 = 10.0 + i * 2.0;
-        gridA
+    test(
+      'self-intersecting bowtie resolves cleanly and huge input respects budget cap',
+      () {
+        final scratch = PolygonBooleanScratch();
+        final bowtie = PolyPath()
           ..beginContour(true)
-          ..addVertex(10, y0)
-          ..addVertex(410, y0)
-          ..addVertex(410, y0 + 1.0)
-          ..addVertex(10, y0 + 1.0)
+          ..addVertex(20, 20)
+          ..addVertex(120, 120)
+          ..addVertex(120, 20)
+          ..addVertex(20, 120)
           ..endContour();
-        final x0 = 10.0 + i * 2.0;
-        gridB
-          ..beginContour(true)
-          ..addVertex(x0, 10)
-          ..addVertex(x0 + 1.0, 10)
-          ..addVertex(x0 + 1.0, 410)
-          ..addVertex(x0, 410)
-          ..endContour();
-      }
-      expect(booleanPolyPaths(gridA, gridB, 4, out, scratch), isFalse);
-      scratch.trimIfOversized(aggressive: true);
-    });
+        final out = PolyPath();
+        expect(booleanPolyPaths(bowtie, PolyPath(), 2, out, scratch), isTrue);
+        expect(out.contourCount, 2);
 
-    test('asymmetric Subtract and sequential 3-operand Intersect lock operand order', () {
-      final scratch = PolygonBooleanScratch();
-      final a = _rectPoly(20, 20, 120, 120); // area = 10000, [20..120]
-      final b = _rectPoly(60, 20, 160, 120); // overlaps [60..120]
-      final c = _rectPoly(80, 40, 140, 100); // strictly inside b
+        // Exceed maxInputSegments -> safe false return without crashing.
+        final huge = PolyPath()..beginContour(true);
+        for (var i = 0; i < PolygonBooleanScratch.maxInputSegments + 10; i++) {
+          huge.addVertex(i * 0.1, i.isEven ? 10 : 50);
+        }
+        huge.endContour();
+        expect(booleanPolyPaths(huge, PolyPath(), 2, out, scratch), isFalse);
 
-      // Left-associative ((a \ b) \ c) != a \ (b \ c):
-      final tmp = PolyPath();
-      final leftAssoc = PolyPath();
-      expect(booleanPolyPaths(a, b, 3, tmp, scratch), isTrue);
-      expect(booleanPolyPaths(tmp, c, 3, leftAssoc, scratch), isTrue);
-      expect(_signedArea(leftAssoc, 0), closeTo(40 * 100, 1e-3));
+        // Exceed maxSubSegments intersection budget on dense orthogonal grid -> safe false return.
+        final gridA = PolyPath();
+        final gridB = PolyPath();
+        for (var i = 0; i < 200; i++) {
+          final y0 = 10.0 + i * 2.0;
+          gridA
+            ..beginContour(true)
+            ..addVertex(10, y0)
+            ..addVertex(410, y0)
+            ..addVertex(410, y0 + 1.0)
+            ..addVertex(10, y0 + 1.0)
+            ..endContour();
+          final x0 = 10.0 + i * 2.0;
+          gridB
+            ..beginContour(true)
+            ..addVertex(x0, 10)
+            ..addVertex(x0 + 1.0, 10)
+            ..addVertex(x0 + 1.0, 410)
+            ..addVertex(x0, 410)
+            ..endContour();
+        }
+        expect(booleanPolyPaths(gridA, gridB, 4, out, scratch), isFalse);
+        scratch.trimIfOversized(aggressive: true);
+      },
+    );
 
-      // Reversed order b \ a != a \ b:
-      final bMinusA = PolyPath();
-      expect(booleanPolyPaths(b, a, 3, bMinusA, scratch), isTrue);
-      expect(_signedArea(bMinusA, 0), closeTo(40 * 100, 1e-3));
-      expect(bMinusA.vx[0], closeTo(120, 1e-3)); // [120..160] vs [20..60]
-      expect(leftAssoc.vx[0], closeTo(20, 1e-3));
+    test(
+      'asymmetric Subtract and sequential 3-operand Intersect lock operand order',
+      () {
+        final scratch = PolygonBooleanScratch();
+        final a = _rectPoly(20, 20, 120, 120); // area = 10000, [20..120]
+        final b = _rectPoly(60, 20, 160, 120); // overlaps [60..120]
+        final c = _rectPoly(80, 40, 140, 100); // strictly inside b
 
-      // Disjoint d, e with f inside e under left-associative (d ∩ e) ∩ f -> empty:
-      final d = _rectPoly(10, 10, 50, 50);
-      final e = _rectPoly(100, 10, 180, 90);
-      final f = _rectPoly(120, 30, 160, 70);
-      expect(booleanPolyPaths(d, e, 4, tmp, scratch), isTrue);
-      expect(booleanPolyPaths(tmp, f, 4, leftAssoc, scratch), isTrue);
-      expect(leftAssoc.contourCount, 0);
-    });
+        // Left-associative ((a \ b) \ c) != a \ (b \ c):
+        final tmp = PolyPath();
+        final leftAssoc = PolyPath();
+        expect(booleanPolyPaths(a, b, 3, tmp, scratch), isTrue);
+        expect(booleanPolyPaths(tmp, c, 3, leftAssoc, scratch), isTrue);
+        expect(_signedArea(leftAssoc, 0), closeTo(40 * 100, 1e-3));
+
+        // Reversed order b \ a != a \ b:
+        final bMinusA = PolyPath();
+        expect(booleanPolyPaths(b, a, 3, bMinusA, scratch), isTrue);
+        expect(_signedArea(bMinusA, 0), closeTo(40 * 100, 1e-3));
+        expect(bMinusA.vx[0], closeTo(120, 1e-3)); // [120..160] vs [20..60]
+        expect(leftAssoc.vx[0], closeTo(20, 1e-3));
+
+        // Disjoint d, e with f inside e under left-associative (d ∩ e) ∩ f -> empty:
+        final d = _rectPoly(10, 10, 50, 50);
+        final e = _rectPoly(100, 10, 180, 90);
+        final f = _rectPoly(120, 30, 160, 70);
+        expect(booleanPolyPaths(d, e, 4, tmp, scratch), isTrue);
+        expect(booleanPolyPaths(tmp, f, 4, leftAssoc, scratch), isTrue);
+        expect(leftAssoc.contourCount, 0);
+      },
+    );
 
     test('edge buffer growth past 256 preserves all _order indices', () {
       final scratch = PolygonBooleanScratch();
@@ -215,54 +224,48 @@ void main() {
       expect(unionArea + interArea, closeTo(2 * math.pi * 60 * 60, 40.0));
     });
 
-    test(
-      'nearly vertical edges (both upward & downward) classify accurately',
-      () {
-        final scratch = PolygonBooleanScratch();
-        // Nearly-vertical parallelogram slanted slightly right-upward (dx=1e-4, dy=-80 => signYe = -1)
-        // and slanted slightly right-downward (dx=1e-4, dy=+80) crossed by a wide horizontal bar.
-        final nearVert = PolyPath()
-          ..beginContour(true)
-          ..addVertex(100.0, 20.0)
-          ..addVertex(100.0001, 120.0)
-          ..addVertex(140.0001, 120.0)
-          ..addVertex(140.0, 20.0)
-          ..endContour();
-        final crossBar = PolyPath()
-          ..beginContour(true)
-          ..addVertex(60.0, 50.0)
-          ..addVertex(180.0, 50.0)
-          ..addVertex(180.0, 90.0)
-          ..addVertex(60.0, 90.0)
-          ..endContour();
-        final out = PolyPath();
+    test('nearly vertical edges (both upward & downward) classify accurately', () {
+      final scratch = PolygonBooleanScratch();
+      // Nearly-vertical parallelogram slanted slightly right-upward (dx=1e-4, dy=-80 => signYe = -1)
+      // and slanted slightly right-downward (dx=1e-4, dy=+80) crossed by a wide horizontal bar.
+      final nearVert = PolyPath()
+        ..beginContour(true)
+        ..addVertex(100.0, 20.0)
+        ..addVertex(100.0001, 120.0)
+        ..addVertex(140.0001, 120.0)
+        ..addVertex(140.0, 20.0)
+        ..endContour();
+      final crossBar = PolyPath()
+        ..beginContour(true)
+        ..addVertex(60.0, 50.0)
+        ..addVertex(180.0, 50.0)
+        ..addVertex(180.0, 90.0)
+        ..addVertex(60.0, 90.0)
+        ..endContour();
+      final out = PolyPath();
 
-        // Intersect -> exact [100..140] x [50..90] box (area 1600).
-        expect(booleanPolyPaths(nearVert, crossBar, 4, out, scratch), isTrue);
-        expect(out.contourCount, 1);
-        expect(_signedArea(out, 0), closeTo(40 * 40, 1e-1));
+      // Intersect -> exact [100..140] x [50..90] box (area 1600).
+      expect(booleanPolyPaths(nearVert, crossBar, 4, out, scratch), isTrue);
+      expect(out.contourCount, 1);
+      expect(_signedArea(out, 0), closeTo(40 * 40, 1e-1));
 
-        // Subtract vertical from horizontal -> 2 clean left/right bars (each area 40*40 = 1600).
-        expect(booleanPolyPaths(crossBar, nearVert, 3, out, scratch), isTrue);
-        expect(out.contourCount, 2);
-        expect(_signedArea(out, 0) + _signedArea(out, 1), closeTo(3200, 1e-1));
+      // Subtract vertical from horizontal -> 2 clean left/right bars (each area 40*40 = 1600).
+      expect(booleanPolyPaths(crossBar, nearVert, 3, out, scratch), isTrue);
+      expect(out.contourCount, 2);
+      expect(_signedArea(out, 0) + _signedArea(out, 1), closeTo(3200, 1e-1));
 
-        // Slanted upward vertical edge (bottom-left (100, 120) -> top-right (100.0002, 20)).
-        final ccwNearVert = PolyPath()
-          ..beginContour(true)
-          ..addVertex(100.0, 120.0)
-          ..addVertex(100.0002, 20.0)
-          ..addVertex(140.0002, 20.0)
-          ..addVertex(140.0, 120.0)
-          ..endContour();
-        expect(
-          booleanPolyPaths(ccwNearVert, crossBar, 2, out, scratch),
-          isTrue,
-        );
-        expect(out.contourCount, 1);
-        expect(_signedArea(out, 0), closeTo(40 * 100 + 80 * 40, 1e-1));
-      },
-    );
+      // Slanted upward vertical edge (bottom-left (100, 120) -> top-right (100.0002, 20)).
+      final ccwNearVert = PolyPath()
+        ..beginContour(true)
+        ..addVertex(100.0, 120.0)
+        ..addVertex(100.0002, 20.0)
+        ..addVertex(140.0002, 20.0)
+        ..addVertex(140.0, 120.0)
+        ..endContour();
+      expect(booleanPolyPaths(ccwNearVert, crossBar, 2, out, scratch), isTrue);
+      expect(out.contourCount, 1);
+      expect(_signedArea(out, 0), closeTo(40 * 100 + 80 * 40, 1e-1));
+    });
 
     test('shallow X-crossing between nearly parallel edges splits cleanly', () {
       final scratch = PolygonBooleanScratch();

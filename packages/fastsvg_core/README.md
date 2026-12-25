@@ -22,7 +22,7 @@ on [`fastvector`](https://pub.dev/packages/fastvector).
 
 ## Installation
 
-Requires **Dart `^3.14.0`**.
+Requires **Dart `^3.11.0`**.
 
 ```sh
 dart pub add fastsvg_core fastvector

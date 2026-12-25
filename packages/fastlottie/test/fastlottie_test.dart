@@ -488,36 +488,41 @@ void main() {
     controller.dispose();
   });
 
-  test('FastLottieCache.unbounded retains more than default 120 frames without eviction', () async {
-    // Extend the rotation and layer too. A longer composition alone adds
-    // 120 identical blank frames that legitimately share one picture.
-    final json = fixture('icon')..['op'] = 180;
-    final layer = json['layers'][0]..['op'] = 180;
-    layer['shapes'][0]['it'].last['r']['k'].last['t'] = 180;
-    final comp = FastLottieComposition.fromJson(json);
-    final player = FastLottiePlayer(
-      comp,
-      mode: const FastLottieRenderMode.vector(cache: FastLottieCache.unbounded),
-    );
-    addTearDown(player.dispose);
+  test(
+    'FastLottieCache.unbounded retains more than default 120 frames without eviction',
+    () async {
+      // Extend the rotation and layer too. A longer composition alone adds
+      // 120 identical blank frames that legitimately share one picture.
+      final json = fixture('icon')..['op'] = 180;
+      final layer = json['layers'][0]..['op'] = 180;
+      layer['shapes'][0]['it'].last['r']['k'].last['t'] = 180;
+      final comp = FastLottieComposition.fromJson(json);
+      final player = FastLottiePlayer(
+        comp,
+        mode: const FastLottieRenderMode.vector(
+          cache: FastLottieCache.unbounded,
+        ),
+      );
+      addTearDown(player.dispose);
 
-    final total = comp.frameCount;
-    expect(total, 180);
-    for (var i = 0; i < total; i++) {
+      final total = comp.frameCount;
+      expect(total, 180);
+      for (var i = 0; i < total; i++) {
+        await render(
+          (c) => player.draw(c, const Rect.fromLTWH(0, 0, 64, 64), i / total),
+          size: 64,
+        );
+      }
+      expect(player.cachedFrames, total);
+      expect(player.cacheMisses, total);
+      // Replaying frames hits retained display lists without re-recording.
       await render(
-        (c) => player.draw(c, const Rect.fromLTWH(0, 0, 64, 64), i / total),
+        (c) => player.draw(c, const Rect.fromLTWH(0, 0, 64, 64), 0),
         size: 64,
       );
-    }
-    expect(player.cachedFrames, total);
-    expect(player.cacheMisses, total);
-    // Replaying frames hits retained display lists without re-recording.
-    await render(
-      (c) => player.draw(c, const Rect.fromLTWH(0, 0, 64, 64), 0),
-      size: 64,
-    );
-    expect(player.cacheHits, 1);
-  });
+      expect(player.cacheHits, 1);
+    },
+  );
 
   testWidgets(
     'FastLottie preserves and cleanly detaches repaint listeners across config and controller swaps',

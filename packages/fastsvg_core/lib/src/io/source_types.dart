@@ -118,8 +118,9 @@ final class FastSvgFileStat {
 
 /// Custom byte loader hook for [FastSvgDocument.loadNetwork] and
 /// `FastSvg.network` (e.g., to inject `package:http`, `dio`, or auth clients).
-typedef FastSvgNetworkByteLoader = Future<Uint8List> Function(
-  Uri uri, {
-  Map<String, String>? headers,
-  FastSvgCancelToken? cancelToken,
-});
+typedef FastSvgNetworkByteLoader =
+    Future<Uint8List> Function(
+      Uri uri, {
+      Map<String, String>? headers,
+      FastSvgCancelToken? cancelToken,
+    });

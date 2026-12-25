@@ -1,3 +1,9 @@
+## 2.2.1
+
+- Lowered Dart SDK constraint from `^3.14.0` to `^3.11.0`, relaxed `meta` to `^1.16.0` and `test` dev_dependency to `^1.25.15`, and updated `fastvector` dependency to `^0.2.3`.
+- Replaced Dart 3.12 private named parameter syntax in `BitstreamStore` and Dart 3.14 `Int32x4.zero()` / `.anyTrue` in `cache_codec_stub.dart` with Dart 3.11-compatible equivalents.
+- Formatted sources to match Dart 3.11 `dart_style`.
+
 ## 2.2.0
 
 ### New Features

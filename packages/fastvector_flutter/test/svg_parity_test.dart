@@ -200,47 +200,50 @@ void main() {
     },
   );
 
-  test('DartVectorPath and _FlutterPath match on getBounds, contains, and tangent', () {
-    final recorder = ui.PictureRecorder();
-    final fltCanvas = FlutterVectorCanvas(ui.Canvas(recorder));
-    final dartPath = DartVectorPath();
-    final fltPath = fltCanvas.paths.create();
+  test(
+    'DartVectorPath and _FlutterPath match on getBounds, contains, and tangent',
+    () {
+      final recorder = ui.PictureRecorder();
+      final fltCanvas = FlutterVectorCanvas(ui.Canvas(recorder));
+      final dartPath = DartVectorPath();
+      final fltPath = fltCanvas.paths.create();
 
-    for (final p in <VectorPath>[dartPath, fltPath]) {
-      p
-        ..moveTo(10, 20)
-        ..quadraticTo(40, 0, 70, 20)
-        ..cubicTo(90, 40, 50, 80, 10, 60)
-        ..close();
-    }
+      for (final p in <VectorPath>[dartPath, fltPath]) {
+        p
+          ..moveTo(10, 20)
+          ..quadraticTo(40, 0, 70, 20)
+          ..cubicTo(90, 40, 50, 80, 10, 60)
+          ..close();
+      }
 
-    final db = dartPath.getBounds();
-    final fb = fltPath.getBounds();
-    // DartVectorPath.getBounds computes exact tight curve extrema (y_min = 10.0
-    // on quadraticTo(40, 0, 70, 20)), while Flutter's ui.Path.getBounds returns
-    // the control-point hull (y_min = 0.0). Tight bounds must sit within hull.
-    expect(db.top, closeTo(10.0, 0.1));
-    expect(db.left, greaterThanOrEqualTo(fb.left - 0.1));
-    expect(db.top, greaterThanOrEqualTo(fb.top - 0.1));
-    expect(db.right, lessThanOrEqualTo(fb.right + 0.1));
-    expect(db.bottom, lessThanOrEqualTo(fb.bottom + 0.1));
+      final db = dartPath.getBounds();
+      final fb = fltPath.getBounds();
+      // DartVectorPath.getBounds computes exact tight curve extrema (y_min = 10.0
+      // on quadraticTo(40, 0, 70, 20)), while Flutter's ui.Path.getBounds returns
+      // the control-point hull (y_min = 0.0). Tight bounds must sit within hull.
+      expect(db.top, closeTo(10.0, 0.1));
+      expect(db.left, greaterThanOrEqualTo(fb.left - 0.1));
+      expect(db.top, greaterThanOrEqualTo(fb.top - 0.1));
+      expect(db.right, lessThanOrEqualTo(fb.right + 0.1));
+      expect(db.bottom, lessThanOrEqualTo(fb.bottom + 0.1));
 
-    for (final pt in const [
-      Offset2D(40, 35),
-      Offset2D(2, 2),
-      Offset2D(85, 75),
-    ]) {
-      expect(dartPath.contains(pt), fltPath.contains(pt));
-    }
+      for (final pt in const [
+        Offset2D(40, 35),
+        Offset2D(2, 2),
+        Offset2D(85, 75),
+      ]) {
+        expect(dartPath.contains(pt), fltPath.contains(pt));
+      }
 
-    final dt = dartPath.computeMetrics().single.getTangentForOffset(30)!;
-    final ft = fltPath.computeMetrics().single.getTangentForOffset(30)!;
-    expect(dt.position.dx, closeTo(ft.position.dx, 0.5));
-    expect(dt.position.dy, closeTo(ft.position.dy, 0.5));
-    expect(dt.vector.dx, closeTo(ft.vector.dx, 0.05));
-    expect(dt.vector.dy, closeTo(ft.vector.dy, 0.05));
+      final dt = dartPath.computeMetrics().single.getTangentForOffset(30)!;
+      final ft = fltPath.computeMetrics().single.getTangentForOffset(30)!;
+      expect(dt.position.dx, closeTo(ft.position.dx, 0.5));
+      expect(dt.position.dy, closeTo(ft.position.dy, 0.5));
+      expect(dt.vector.dx, closeTo(ft.vector.dx, 0.05));
+      expect(dt.vector.dy, closeTo(ft.vector.dy, 0.05));
 
-    fltCanvas.dispose();
-    recorder.endRecording().dispose();
-  });
+      fltCanvas.dispose();
+      recorder.endRecording().dispose();
+    },
+  );
 }

@@ -232,36 +232,39 @@ void main() {
     },
   );
 
-  test('vector picture cache never stores incomplete picture while GPU upload is pending', () async {
-    FlutterVectorImageCache.instance.clear();
-    final bytes = _sampleImageLottieBytes();
-    final flComp = FastLottieComposition.fromBytes(bytes);
-    final player = FastLottiePlayer(
-      flComp,
-      mode: const FastLottieRenderMode.vector(),
-    );
-    addTearDown(player.dispose);
+  test(
+    'vector picture cache never stores incomplete picture while GPU upload is pending',
+    () async {
+      FlutterVectorImageCache.instance.clear();
+      final bytes = _sampleImageLottieBytes();
+      final flComp = FastLottieComposition.fromBytes(bytes);
+      final player = FastLottiePlayer(
+        flComp,
+        mode: const FastLottieRenderMode.vector(),
+      );
+      addTearDown(player.dispose);
 
-    var notifications = 0;
-    player.addListener(() => notifications++);
+      var notifications = 0;
+      player.addListener(() => notifications++);
 
-    // First draw before prepareImages triggers async GPU upload; picture must NOT be cached.
-    final rec1 = ui.PictureRecorder();
-    player.draw(Canvas(rec1), const Rect.fromLTWH(0, 0, 128, 128), 0.0);
-    rec1.endRecording().dispose();
-    expect(player.cachedFrames, 0);
+      // First draw before prepareImages triggers async GPU upload; picture must NOT be cached.
+      final rec1 = ui.PictureRecorder();
+      player.draw(Canvas(rec1), const Rect.fromLTWH(0, 0, 128, 128), 0.0);
+      rec1.endRecording().dispose();
+      expect(player.cachedFrames, 0);
 
-    // Wait for upload completion notification.
-    await flComp.prepareImages();
-    await Future<void>.delayed(Duration.zero);
-    expect(notifications, greaterThan(0));
+      // Wait for upload completion notification.
+      await flComp.prepareImages();
+      await Future<void>.delayed(Duration.zero);
+      expect(notifications, greaterThan(0));
 
-    // Subsequent draw hits GPU cache and caches the complete picture.
-    final rec2 = ui.PictureRecorder();
-    player.draw(Canvas(rec2), const Rect.fromLTWH(0, 0, 128, 128), 0.0);
-    rec2.endRecording().dispose();
-    expect(player.cachedFrames, 1);
-  });
+      // Subsequent draw hits GPU cache and caches the complete picture.
+      final rec2 = ui.PictureRecorder();
+      player.draw(Canvas(rec2), const Rect.fromLTWH(0, 0, 128, 128), 0.0);
+      rec2.endRecording().dispose();
+      expect(player.cachedFrames, 1);
+    },
+  );
 
   test('prepareRaster preloads images before baking frames', () async {
     FlutterVectorImageCache.instance.clear();

@@ -248,88 +248,93 @@ void main() {
       },
     );
 
-    test('caches only validated SVGs on disk, recovers corruption, and evicts LRU', () async {
-      final tmpDir = await Directory.systemTemp.createTemp('fastsvg_net_test_');
-      addTearDown(() async {
-        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
-      });
+    test(
+      'caches only validated SVGs on disk, recovers corruption, and evicts LRU',
+      () async {
+        final tmpDir = await Directory.systemTemp.createTemp(
+          'fastsvg_net_test_',
+        );
+        addTearDown(() async {
+          if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+        });
 
-      var hits = 0;
-      var serveInvalid = false;
-      server.listen((req) async {
-        hits++;
-        req.response.statusCode = HttpStatus.ok;
-        if (serveInvalid) {
-          req.response.write('<html>not svg</html>');
-        } else if (req.uri.path == '/a.svg') {
-          req.response.write(_redSquareSvg);
-        } else {
-          req.response.write(_blueSquareSvg);
-        }
-        await req.response.close();
-      });
+        var hits = 0;
+        var serveInvalid = false;
+        server.listen((req) async {
+          hits++;
+          req.response.statusCode = HttpStatus.ok;
+          if (serveInvalid) {
+            req.response.write('<html>not svg</html>');
+          } else if (req.uri.path == '/a.svg') {
+            req.response.write(_redSquareSvg);
+          } else {
+            req.response.write(_blueSquareSvg);
+          }
+          await req.response.close();
+        });
 
-      // Invalid XML must fail and NOT be written to disk cache.
-      serveInvalid = true;
-      await expectLater(
-        FastSvgDocument.loadNetwork(
+        // Invalid XML must fail and NOT be written to disk cache.
+        serveInvalid = true;
+        await expectLater(
+          FastSvgDocument.loadNetwork(
+            baseUri.resolve('/a.svg'),
+            sourceCacheDirectory: tmpDir.path,
+          ),
+          throwsA(isA<SvgParseException>()),
+        );
+        expect(tmpDir.listSync(), isEmpty);
+
+        // Valid SVG is fetched once, cached, and reused on second load without HTTP.
+        serveInvalid = false;
+        hits = 0;
+        final first = await FastSvgDocument.loadNetwork(
           baseUri.resolve('/a.svg'),
           sourceCacheDirectory: tmpDir.path,
-        ),
-        throwsA(isA<SvgParseException>()),
-      );
-      expect(tmpDir.listSync(), isEmpty);
+        );
+        expect(hits, 1);
+        expect(first.width, 16);
 
-      // Valid SVG is fetched once, cached, and reused on second load without HTTP.
-      serveInvalid = false;
-      hits = 0;
-      final first = await FastSvgDocument.loadNetwork(
-        baseUri.resolve('/a.svg'),
-        sourceCacheDirectory: tmpDir.path,
-      );
-      expect(hits, 1);
-      expect(first.width, 16);
+        final second = await FastSvgDocument.loadNetwork(
+          baseUri.resolve('/a.svg'),
+          sourceCacheDirectory: tmpDir.path,
+        );
+        expect(hits, 1); // Served from disk cache.
+        expect(second.width, 16);
 
-      final second = await FastSvgDocument.loadNetwork(
-        baseUri.resolve('/a.svg'),
-        sourceCacheDirectory: tmpDir.path,
-      );
-      expect(hits, 1); // Served from disk cache.
-      expect(second.width, 16);
+        // Corrupt the cached file on disk; loader must evict & recover from network.
+        final cacheFiles = tmpDir.listSync().whereType<File>().toList();
+        expect(cacheFiles.length, 1);
+        await cacheFiles.first.writeAsString('<broken');
 
-      // Corrupt the cached file on disk; loader must evict & recover from network.
-      final cacheFiles = tmpDir.listSync().whereType<File>().toList();
-      expect(cacheFiles.length, 1);
-      await cacheFiles.first.writeAsString('<broken');
+        final recovered = await FastSvgDocument.loadNetwork(
+          baseUri.resolve('/a.svg'),
+          sourceCacheDirectory: tmpDir.path,
+        );
+        expect(hits, 2);
+        expect(recovered.width, 16);
 
-      final recovered = await FastSvgDocument.loadNetwork(
-        baseUri.resolve('/a.svg'),
-        sourceCacheDirectory: tmpDir.path,
-      );
-      expect(hits, 2);
-      expect(recovered.width, 16);
+        // Budget tight enough for only 1 SVG triggers LRU eviction of older file.
+        await FastSvgDocument.loadNetwork(
+          baseUri.resolve('/b.svg'),
+          sourceCacheDirectory: tmpDir.path,
+          maximumSourceCacheBytes: _blueSquareSvg.length + 16,
+        );
+        final remaining = tmpDir
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.fsvgcache'))
+            .toList();
+        expect(remaining.length, 1);
 
-      // Budget tight enough for only 1 SVG triggers LRU eviction of older file.
-      await FastSvgDocument.loadNetwork(
-        baseUri.resolve('/b.svg'),
-        sourceCacheDirectory: tmpDir.path,
-        maximumSourceCacheBytes: _blueSquareSvg.length + 16,
-      );
-      final remaining = tmpDir
-          .listSync()
-          .whereType<File>()
-          .where((f) => f.path.endsWith('.fsvgcache'))
-          .toList();
-      expect(remaining.length, 1);
-
-      await FastSvgDocument.clearNetworkDiskCache(tmpDir.path);
-      final afterClear = tmpDir
-          .listSync()
-          .whereType<File>()
-          .where((f) => f.path.endsWith('.fsvgcache'))
-          .toList();
-      expect(afterClear, isEmpty);
-    });
+        await FastSvgDocument.clearNetworkDiskCache(tmpDir.path);
+        final afterClear = tmpDir
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.fsvgcache'))
+            .toList();
+        expect(afterClear, isEmpty);
+      },
+    );
 
     test('supports custom network byte loader hook', () async {
       var calls = 0;

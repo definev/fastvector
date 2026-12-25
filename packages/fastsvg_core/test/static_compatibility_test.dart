@@ -43,8 +43,9 @@ g > rect:first-child ~ rect:last-child[data-tag*="cd"][class~="ok"]{fill:lime}
     expect(branch(null), 'other');
     expect(branch('fr'), 'other');
     expect(
-      scene('<switch><g display="none"/><rect width="2" height="3"/></switch>')
-          .hitTest(const Offset2D(1, 1)),
+      scene(
+        '<switch><g display="none"/><rect width="2" height="3"/></switch>',
+      ).hitTest(const Offset2D(1, 1)),
       isNull,
     );
   });
@@ -142,21 +143,24 @@ g > rect:first-child ~ rect:last-child[data-tag*="cd"][class~="ok"]{fill:lime}
     expect(_pixel(px, 16, 8, 8), 0xFFFF0000);
   });
 
-  test('feOffset percentage dx/dy under primitiveUnits=objectBoundingBox is not double-scaled', () {
-    final px = _render(
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
-      '<defs><filter id="f" x="0" y="0" width="2" height="2" primitiveUnits="objectBoundingBox">'
-      '<feOffset dx="50%" dy="0"/>'
-      '</filter></defs>'
-      '<rect x="10" y="10" width="40" height="40" fill="#FF0000" filter="url(#f)"/>'
-      '</svg>',
-      100,
-      100,
-    );
-    // Original rect is x=10..50; +50% of 40 = +20 -> shifted to x=30..70.
-    expect(_pixel(px, 100, 15, 30), 0);
-    expect(_pixel(px, 100, 60, 30), 0xFFFF0000);
-  });
+  test(
+    'feOffset percentage dx/dy under primitiveUnits=objectBoundingBox is not double-scaled',
+    () {
+      final px = _render(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+        '<defs><filter id="f" x="0" y="0" width="2" height="2" primitiveUnits="objectBoundingBox">'
+        '<feOffset dx="50%" dy="0"/>'
+        '</filter></defs>'
+        '<rect x="10" y="10" width="40" height="40" fill="#FF0000" filter="url(#f)"/>'
+        '</svg>',
+        100,
+        100,
+      );
+      // Original rect is x=10..50; +50% of 40 = +20 -> shifted to x=30..70.
+      expect(_pixel(px, 100, 15, 30), 0);
+      expect(_pixel(px, 100, 60, 30), 0xFFFF0000);
+    },
+  );
 
   test('hitTest ignores transparent FastSvgNodeOverride fill', () {
     final scene = FastSvgDocument.parse(

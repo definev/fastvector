@@ -159,77 +159,80 @@ void main() {
     },
   );
 
-  test('multiple precomposition layers sharing an asset ID render with independent timing', () async {
-    final base = fixture('static');
-    final nested = base['layers'];
-    final precomp1 = {
-      'ddd': 0,
-      'ind': 1,
-      'ty': 0,
-      'nm': 'P1',
-      'sr': 1,
-      'st': 0,
-      'ip': 0,
-      'op': 60,
-      'ks': {
-        'a': constant([0, 0]),
-        'p': constant([0, 0]),
-        's': constant([50, 50]),
-        'r': constant(0),
-        'o': constant(100),
-      },
-      'refId': 'shared_comp',
-      'w': 256,
-      'h': 256,
-    };
-    final precomp2 = {
-      'ddd': 0,
-      'ind': 2,
-      'ty': 0,
-      'nm': 'P2',
-      'sr': 1,
-      'st': 10,
-      'ip': 10,
-      'op': 60,
-      'ks': {
-        'a': constant([0, 0]),
-        'p': constant([128, 128]),
-        's': constant([50, 50]),
-        'r': constant(45),
-        'o': constant(80),
-      },
-      'refId': 'shared_comp',
-      'w': 256,
-      'h': 256,
-    };
-    final doc = {
-      'v': '5.5.7',
-      'fr': 60,
-      'ip': 0,
-      'op': 60,
-      'w': 256,
-      'h': 256,
-      'nm': 'SharedPrecomps',
-      'assets': [
-        {'id': 'shared_comp', 'layers': nested},
-      ],
-      'layers': [precomp1, precomp2],
-    };
-    final comp = FastLottieComposition.fromJson(doc);
-    final player = FastLottiePlayer(
-      comp,
-      mode: const FastLottieRenderMode.vector(cache: FastLottieCache.none),
-    );
-    addTearDown(player.dispose);
-    final frame0 = await render(
-      (c) => player.draw(c, const ui.Rect.fromLTWH(0, 0, 256, 256), 0),
-    );
-    final frame15 = await render(
-      (c) => player.draw(c, const ui.Rect.fromLTWH(0, 0, 256, 256), 15 / 60),
-    );
-    expect(frame0.any((b) => b > 0), isTrue);
-    expect(frame15.any((b) => b > 0), isTrue);
-  });
+  test(
+    'multiple precomposition layers sharing an asset ID render with independent timing',
+    () async {
+      final base = fixture('static');
+      final nested = base['layers'];
+      final precomp1 = {
+        'ddd': 0,
+        'ind': 1,
+        'ty': 0,
+        'nm': 'P1',
+        'sr': 1,
+        'st': 0,
+        'ip': 0,
+        'op': 60,
+        'ks': {
+          'a': constant([0, 0]),
+          'p': constant([0, 0]),
+          's': constant([50, 50]),
+          'r': constant(0),
+          'o': constant(100),
+        },
+        'refId': 'shared_comp',
+        'w': 256,
+        'h': 256,
+      };
+      final precomp2 = {
+        'ddd': 0,
+        'ind': 2,
+        'ty': 0,
+        'nm': 'P2',
+        'sr': 1,
+        'st': 10,
+        'ip': 10,
+        'op': 60,
+        'ks': {
+          'a': constant([0, 0]),
+          'p': constant([128, 128]),
+          's': constant([50, 50]),
+          'r': constant(45),
+          'o': constant(80),
+        },
+        'refId': 'shared_comp',
+        'w': 256,
+        'h': 256,
+      };
+      final doc = {
+        'v': '5.5.7',
+        'fr': 60,
+        'ip': 0,
+        'op': 60,
+        'w': 256,
+        'h': 256,
+        'nm': 'SharedPrecomps',
+        'assets': [
+          {'id': 'shared_comp', 'layers': nested},
+        ],
+        'layers': [precomp1, precomp2],
+      };
+      final comp = FastLottieComposition.fromJson(doc);
+      final player = FastLottiePlayer(
+        comp,
+        mode: const FastLottieRenderMode.vector(cache: FastLottieCache.none),
+      );
+      addTearDown(player.dispose);
+      final frame0 = await render(
+        (c) => player.draw(c, const ui.Rect.fromLTWH(0, 0, 256, 256), 0),
+      );
+      final frame15 = await render(
+        (c) => player.draw(c, const ui.Rect.fromLTWH(0, 0, 256, 256), 15 / 60),
+      );
+      expect(frame0.any((b) => b > 0), isTrue);
+      expect(frame15.any((b) => b > 0), isTrue);
+    },
+  );
 
   test(
     'luma mattes preserve matte opacity and premultiplied RGB weights',
@@ -265,28 +268,31 @@ void main() {
     },
   );
 
-  test('modifier and matte models transfer from workers and fork independent state', () async {
-    final json = matteScene(1);
-    json['layers'][1]['shapes'].add(
-      trim(constant(0), animated(10, 90), constant(0)),
-    );
-    final comp = await FastLottieComposition.fromBytesAsync(bytes(json));
-    final a = FastLottiePlayer(
-      comp,
-      mode: const FastLottieRenderMode.vector(cache: FastLottieCache.none),
-    );
-    final b = FastLottiePlayer(
-      comp,
-      mode: const FastLottieRenderMode.vector(cache: FastLottieCache.none),
-    );
-    Future<List<int>> draw(FastLottiePlayer p, double t) =>
-        render((c) => p.draw(c, const ui.Rect.fromLTWH(0, 0, 256, 256), t));
-    final expected = await draw(a, .1);
-    await draw(b, .9);
-    expect(await draw(a, .1), expected);
-    a.dispose();
-    b.dispose();
-  });
+  test(
+    'modifier and matte models transfer from workers and fork independent state',
+    () async {
+      final json = matteScene(1);
+      json['layers'][1]['shapes'].add(
+        trim(constant(0), animated(10, 90), constant(0)),
+      );
+      final comp = await FastLottieComposition.fromBytesAsync(bytes(json));
+      final a = FastLottiePlayer(
+        comp,
+        mode: const FastLottieRenderMode.vector(cache: FastLottieCache.none),
+      );
+      final b = FastLottiePlayer(
+        comp,
+        mode: const FastLottieRenderMode.vector(cache: FastLottieCache.none),
+      );
+      Future<List<int>> draw(FastLottiePlayer p, double t) =>
+          render((c) => p.draw(c, const ui.Rect.fromLTWH(0, 0, 256, 256), t));
+      final expected = await draw(a, .1);
+      await draw(b, .9);
+      expect(await draw(a, .1), expected);
+      a.dispose();
+      b.dispose();
+    },
+  );
 
   test('reverse rectangles retain direction for holes and strokes', () async {
     for (final radius in [0, 20]) {

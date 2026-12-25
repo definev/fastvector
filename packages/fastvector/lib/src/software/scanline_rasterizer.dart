@@ -1766,7 +1766,9 @@ final class FtScanlineRasterizer {
     int startY,
     int endY,
   ) {
-    final v4 = dst4 != null ? Int32x4.splat(srcPremul) : null;
+    final v4 = dst4 != null
+        ? Int32x4(srcPremul, srcPremul, srcPremul, srcPremul)
+        : null;
     for (var cy = startY; cy <= endY; cy++) {
       final j = cy - y0;
       final rowWordOff = j * words;

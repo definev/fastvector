@@ -196,43 +196,46 @@ void main() {
     },
   );
 
-  test('loadNetwork honours cancellation during cached compilation and header snapshot', () async {
-    final directory = Directory.systemTemp.createTempSync(
-      'fastlottie_cancel_cached_',
-    );
-    addTearDown(() => directory.deleteSync(recursive: true));
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    addTearDown(() => server.close(force: true));
-    String? seenHeader;
-    server.listen((request) async {
-      seenHeader = request.headers.value('x-token');
-      request.response.add(bytes(fixture('many_shapes')));
-      await request.response.close();
-    });
-    final uri = Uri.parse('http://127.0.0.1:${server.port}/');
-    final headers = {'X-Token': 'initial'};
-    final fetchFuture = loader.fetchNetworkBytes(
-      uri,
-      headers: headers,
-      sourceCacheDirectory: directory.path,
-    );
-    headers['X-Token'] = 'mutated';
-    await fetchFuture;
-    expect(seenHeader, 'initial');
+  test(
+    'loadNetwork honours cancellation during cached compilation and header snapshot',
+    () async {
+      final directory = Directory.systemTemp.createTempSync(
+        'fastlottie_cancel_cached_',
+      );
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      String? seenHeader;
+      server.listen((request) async {
+        seenHeader = request.headers.value('x-token');
+        request.response.add(bytes(fixture('many_shapes')));
+        await request.response.close();
+      });
+      final uri = Uri.parse('http://127.0.0.1:${server.port}/');
+      final headers = {'X-Token': 'initial'};
+      final fetchFuture = loader.fetchNetworkBytes(
+        uri,
+        headers: headers,
+        sourceCacheDirectory: directory.path,
+      );
+      headers['X-Token'] = 'mutated';
+      await fetchFuture;
+      expect(seenHeader, 'initial');
 
-    final token = FastLottieCancelToken();
-    final loadFuture = loader.loadNetwork(
-      uri,
-      headers: const {'X-Token': 'initial'},
-      sourceCacheDirectory: directory.path,
-      cancelToken: token,
-    );
-    unawaited(Future<void>.microtask(token.cancel));
-    await expectLater(
-      loadFuture,
-      throwsA(isA<FastLottieNetworkCancelledException>()),
-    );
-  });
+      final token = FastLottieCancelToken();
+      final loadFuture = loader.loadNetwork(
+        uri,
+        headers: const {'X-Token': 'initial'},
+        sourceCacheDirectory: directory.path,
+        cancelToken: token,
+      );
+      unawaited(Future<void>.microtask(token.cancel));
+      await expectLater(
+        loadFuture,
+        throwsA(isA<FastLottieNetworkCancelledException>()),
+      );
+    },
+  );
 
   test(
     'fragment redirect loops and disallowed redirect schemes are rejected',
@@ -286,108 +289,111 @@ void main() {
     },
   );
 
-  test('LottieNetworkLoader.loadNetwork fetches TGS, caches raw payload on disk, and cancels sockets cleanly', () async {
-    final previous = HttpOverrides.current;
-    HttpOverrides.global = _PassthroughHttpOverrides();
-    addTearDown(() => HttpOverrides.global = previous);
+  test(
+    'LottieNetworkLoader.loadNetwork fetches TGS, caches raw payload on disk, and cancels sockets cleanly',
+    () async {
+      final previous = HttpOverrides.current;
+      HttpOverrides.global = _PassthroughHttpOverrides();
+      addTearDown(() => HttpOverrides.global = previous);
 
-    final tgsBytes = const GZipEncoder().encode(bytes(fixture('icon')));
+      final tgsBytes = const GZipEncoder().encode(bytes(fixture('icon')));
 
-    var httpHits = 0;
-    Completer<void>? releaseSlowRequest;
-    var serverSawSlowHit = Completer<void>();
+      var httpHits = 0;
+      Completer<void>? releaseSlowRequest;
+      var serverSawSlowHit = Completer<void>();
 
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    addTearDown(() => server.close(force: true));
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
 
-    server.listen((request) async {
-      httpHits++;
-      if (request.uri.path == '/sticker.tgs') {
-        request.response.headers.contentType = ContentType(
-          'application',
-          'x-tgsticker',
-        );
-        request.response.contentLength = tgsBytes.length;
-        request.response.add(tgsBytes);
-        await request.response.close();
-      } else if (request.uri.path == '/slow.tgs') {
-        if (!serverSawSlowHit.isCompleted) serverSawSlowHit.complete();
-        final gate = releaseSlowRequest;
-        if (gate != null) {
-          await gate.future.timeout(
-            const Duration(seconds: 2),
-            onTimeout: () {},
+      server.listen((request) async {
+        httpHits++;
+        if (request.uri.path == '/sticker.tgs') {
+          request.response.headers.contentType = ContentType(
+            'application',
+            'x-tgsticker',
           );
-        }
-        try {
+          request.response.contentLength = tgsBytes.length;
           request.response.add(tgsBytes);
           await request.response.close();
-        } catch (_) {
-          // Expected when client aborts socket early.
+        } else if (request.uri.path == '/slow.tgs') {
+          if (!serverSawSlowHit.isCompleted) serverSawSlowHit.complete();
+          final gate = releaseSlowRequest;
+          if (gate != null) {
+            await gate.future.timeout(
+              const Duration(seconds: 2),
+              onTimeout: () {},
+            );
+          }
+          try {
+            request.response.add(tgsBytes);
+            await request.response.close();
+          } catch (_) {
+            // Expected when client aborts socket early.
+          }
+        } else {
+          request.response.statusCode = HttpStatus.notFound;
+          await request.response.close();
         }
-      } else {
-        request.response.statusCode = HttpStatus.notFound;
-        await request.response.close();
-      }
-    });
+      });
 
-    final tempDir = Directory.systemTemp.createTempSync('fastlottie_net_');
-    addTearDown(() => tempDir.deleteSync(recursive: true));
+      final tempDir = Directory.systemTemp.createTempSync('fastlottie_net_');
+      addTearDown(() => tempDir.deleteSync(recursive: true));
 
-    final uri = Uri.parse(
-      'http://${server.address.address}:${server.port}/sticker.tgs',
-    );
-    final comp = await loader.loadNetwork(
-      uri,
-      sourceCacheDirectory: tempDir.path,
-    );
-    expect(comp.isStatic, isFalse);
-    expect(comp.end - comp.start, greaterThan(0));
-    expect(httpHits, 1);
+      final uri = Uri.parse(
+        'http://${server.address.address}:${server.port}/sticker.tgs',
+      );
+      final comp = await loader.loadNetwork(
+        uri,
+        sourceCacheDirectory: tempDir.path,
+      );
+      expect(comp.isStatic, isFalse);
+      expect(comp.end - comp.start, greaterThan(0));
+      expect(httpHits, 1);
 
-    // Second load hits raw URL disk cache without touching HTTP server.
-    final cachedComp = await loader.loadNetwork(
-      uri,
-      sourceCacheDirectory: tempDir.path,
-    );
-    expect(cachedComp.contentKey, comp.contentKey);
-    expect(httpHits, 1);
+      // Second load hits raw URL disk cache without touching HTTP server.
+      final cachedComp = await loader.loadNetwork(
+        uri,
+        sourceCacheDirectory: tempDir.path,
+      );
+      expect(cachedComp.contentKey, comp.contentKey);
+      expect(httpHits, 1);
 
-    // Clearing URL disk cache forces a fresh HTTP download next time.
-    await loader.clearNetworkDiskCache(tempDir.path);
-    await loader.loadNetwork(uri, sourceCacheDirectory: tempDir.path);
-    expect(httpHits, 2);
+      // Clearing URL disk cache forces a fresh HTTP download next time.
+      await loader.clearNetworkDiskCache(tempDir.path);
+      await loader.loadNetwork(uri, sourceCacheDirectory: tempDir.path);
+      expect(httpHits, 2);
 
-    // HTTP 404 propagates descriptive FastLottieNetworkException.
-    final missingUri = Uri.parse(
-      'http://${server.address.address}:${server.port}/missing.tgs',
-    );
-    await expectLater(
-      loader.loadNetwork(missingUri),
-      throwsA(
-        isA<FastLottieNetworkException>().having(
-          (e) => e.statusCode,
-          'statusCode',
-          HttpStatus.notFound,
+      // HTTP 404 propagates descriptive FastLottieNetworkException.
+      final missingUri = Uri.parse(
+        'http://${server.address.address}:${server.port}/missing.tgs',
+      );
+      await expectLater(
+        loader.loadNetwork(missingUri),
+        throwsA(
+          isA<FastLottieNetworkException>().having(
+            (e) => e.statusCode,
+            'statusCode',
+            HttpStatus.notFound,
+          ),
         ),
-      ),
-    );
+      );
 
-    // In-flight cancelToken aborts active HTTP socket cleanly.
-    releaseSlowRequest = Completer<void>();
-    final token = FastLottieCancelToken();
-    final slowUri = Uri.parse(
-      'http://${server.address.address}:${server.port}/slow.tgs',
-    );
-    final slowFuture = loader.loadNetwork(slowUri, cancelToken: token);
-    await serverSawSlowHit.future;
-    token.cancel();
-    await expectLater(
-      slowFuture,
-      throwsA(isA<FastLottieNetworkCancelledException>()),
-    );
-    releaseSlowRequest.complete();
-  });
+      // In-flight cancelToken aborts active HTTP socket cleanly.
+      releaseSlowRequest = Completer<void>();
+      final token = FastLottieCancelToken();
+      final slowUri = Uri.parse(
+        'http://${server.address.address}:${server.port}/slow.tgs',
+      );
+      final slowFuture = loader.loadNetwork(slowUri, cancelToken: token);
+      await serverSawSlowHit.future;
+      token.cancel();
+      await expectLater(
+        slowFuture,
+        throwsA(isA<FastLottieNetworkCancelledException>()),
+      );
+      releaseSlowRequest.complete();
+    },
+  );
 
   test(
     'cancelling after the first response chunk completes the fetch',
@@ -432,70 +438,73 @@ void main() {
     },
   );
 
-  test('async source cache recreates deleted cache dir and ignores oversized entries', () async {
-    final previous = HttpOverrides.current;
-    HttpOverrides.global = _PassthroughHttpOverrides();
-    addTearDown(() => HttpOverrides.global = previous);
+  test(
+    'async source cache recreates deleted cache dir and ignores oversized entries',
+    () async {
+      final previous = HttpOverrides.current;
+      HttpOverrides.global = _PassthroughHttpOverrides();
+      addTearDown(() => HttpOverrides.global = previous);
 
-    final tgsBytes = const GZipEncoder().encode(bytes(fixture('icon')));
-    var httpHits = 0;
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    addTearDown(() => server.close(force: true));
-    server.listen((request) async {
-      httpHits++;
-      request.response.contentLength = tgsBytes.length;
-      request.response.add(tgsBytes);
-      await request.response.close();
-    });
+      final tgsBytes = const GZipEncoder().encode(bytes(fixture('icon')));
+      var httpHits = 0;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        httpHits++;
+        request.response.contentLength = tgsBytes.length;
+        request.response.add(tgsBytes);
+        await request.response.close();
+      });
 
-    final tempDir = Directory.systemTemp.createTempSync('fastlottie_net_io_');
-    addTearDown(() {
-      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
-    });
-    final cachePath = '${tempDir.path}/nested_cache';
-    final uri = Uri.parse(
-      'http://${server.address.address}:${server.port}/recreate.tgs',
-    );
+      final tempDir = Directory.systemTemp.createTempSync('fastlottie_net_io_');
+      addTearDown(() {
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+      final cachePath = '${tempDir.path}/nested_cache';
+      final uri = Uri.parse(
+        'http://${server.address.address}:${server.port}/recreate.tgs',
+      );
 
-    final first = await loader.fetchNetworkBytes(
-      uri,
-      sourceCacheDirectory: cachePath,
-    );
-    expect(first.fromDiskCache, isFalse);
-    expect(httpHits, 1);
-
-    final second = await loader.fetchNetworkBytes(
-      uri,
-      sourceCacheDirectory: cachePath,
-    );
-    expect(second.fromDiskCache, isTrue);
-    expect(second.bytes, tgsBytes);
-    expect(httpHits, 1);
-
-    // Externally deleting the cache directory must not break subsequent writes.
-    Directory(cachePath).deleteSync(recursive: true);
-    final third = await loader.fetchNetworkBytes(
-      uri,
-      sourceCacheDirectory: cachePath,
-    );
-    expect(third.fromDiskCache, isFalse);
-    expect(httpHits, 2);
-    expect(
-      (await loader.fetchNetworkBytes(
+      final first = await loader.fetchNetworkBytes(
         uri,
         sourceCacheDirectory: cachePath,
-      )).fromDiskCache,
-      isTrue,
-    );
+      );
+      expect(first.fromDiskCache, isFalse);
+      expect(httpHits, 1);
 
-    // An oversized cached file falls back to network and fails maximumBytes check.
-    await expectLater(
-      loader.fetchNetworkBytes(
+      final second = await loader.fetchNetworkBytes(
         uri,
         sourceCacheDirectory: cachePath,
-        maximumBytes: tgsBytes.length - 1,
-      ),
-      throwsA(isA<FastLottieNetworkException>()),
-    );
-  });
+      );
+      expect(second.fromDiskCache, isTrue);
+      expect(second.bytes, tgsBytes);
+      expect(httpHits, 1);
+
+      // Externally deleting the cache directory must not break subsequent writes.
+      Directory(cachePath).deleteSync(recursive: true);
+      final third = await loader.fetchNetworkBytes(
+        uri,
+        sourceCacheDirectory: cachePath,
+      );
+      expect(third.fromDiskCache, isFalse);
+      expect(httpHits, 2);
+      expect(
+        (await loader.fetchNetworkBytes(
+          uri,
+          sourceCacheDirectory: cachePath,
+        )).fromDiskCache,
+        isTrue,
+      );
+
+      // An oversized cached file falls back to network and fails maximumBytes check.
+      await expectLater(
+        loader.fetchNetworkBytes(
+          uri,
+          sourceCacheDirectory: cachePath,
+          maximumBytes: tgsBytes.length - 1,
+        ),
+        throwsA(isA<FastLottieNetworkException>()),
+      );
+    },
+  );
 }

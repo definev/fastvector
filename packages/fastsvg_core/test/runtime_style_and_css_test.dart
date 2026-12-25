@@ -50,8 +50,10 @@ void main() {
       },
     );
 
-    test('CSS var(--token) works in fills, gradient stops, and filter floods with O(1) runtime override', () {
-      const svg = '''
+    test(
+      'CSS var(--token) works in fills, gradient stops, and filter floods with O(1) runtime override',
+      () {
+        const svg = '''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 20" width="60" height="20">
   <defs>
     <style>
@@ -73,147 +75,156 @@ void main() {
   <rect x="20" y="0" width="20" height="20" fill="url(#g)"/>
   <rect x="40" y="0" width="20" height="20" filter="url(#f)"/>
 </svg>''';
-      final scene = FastSvgDocument.parse(svg);
-      expect(scene.defaultTokens['--brand'], const Color32(0xFFFF0000));
-      expect(scene.defaultTokens['--stop-a'], const Color32(0xFF00FF00));
+        final scene = FastSvgDocument.parse(svg);
+        expect(scene.defaultTokens['--brand'], const Color32(0xFFFF0000));
+        expect(scene.defaultTokens['--stop-a'], const Color32(0xFF00FF00));
 
-      final backend = SoftwareVectorBackend(preferNative: false);
-      try {
-        // Default tokens
-        final defSurf = scene.renderToSurface(backend, 60, 20);
-        expect(_pixelAt(defSurf, 10, 10), 0xFFFF0000);
-        expect(_pixelAt(defSurf, 30, 10), 0xFF00FF00);
-        expect(_pixelAt(defSurf, 50, 10), 0xFF0000FF);
-        defSurf.dispose();
+        final backend = SoftwareVectorBackend(preferNative: false);
+        try {
+          // Default tokens
+          final defSurf = scene.renderToSurface(backend, 60, 20);
+          expect(_pixelAt(defSurf, 10, 10), 0xFFFF0000);
+          expect(_pixelAt(defSurf, 30, 10), 0xFF00FF00);
+          expect(_pixelAt(defSurf, 50, 10), 0xFF0000FF);
+          defSurf.dispose();
 
-        // Runtime token override — zero reparse
-        final ovSurf = scene.renderToSurface(
-          backend,
-          60,
-          20,
-          context: const FastSvgDrawContext(
-            tokens: {
-              '--brand': Color32(0xFF00FFFF),
-              '--stop-a': Color32(0xFFFF00FF),
-              '--flood-c': Color32(0xFFFFFF00),
-            },
-          ),
-        );
-        expect(_pixelAt(ovSurf, 10, 10), 0xFF00FFFF);
-        expect(_pixelAt(ovSurf, 30, 10), 0xFFFF00FF);
-        expect(_pixelAt(ovSurf, 50, 10), 0xFFFFFF00);
-        ovSurf.dispose();
-      } finally {
-        backend.dispose();
-      }
-    });
+          // Runtime token override — zero reparse
+          final ovSurf = scene.renderToSurface(
+            backend,
+            60,
+            20,
+            context: const FastSvgDrawContext(
+              tokens: {
+                '--brand': Color32(0xFF00FFFF),
+                '--stop-a': Color32(0xFFFF00FF),
+                '--flood-c': Color32(0xFFFFFF00),
+              },
+            ),
+          );
+          expect(_pixelAt(ovSurf, 10, 10), 0xFF00FFFF);
+          expect(_pixelAt(ovSurf, 30, 10), 0xFFFF00FF);
+          expect(_pixelAt(ovSurf, 50, 10), 0xFFFFFF00);
+          ovSurf.dispose();
+        } finally {
+          backend.dispose();
+        }
+      },
+    );
   });
 
   group('Runtime node overrides & SF-Symbols palettes', () {
-    test('idOverrides and classOverrides update fill, visibility, opacity, and transform', () {
-      const svg = '''
+    test(
+      'idOverrides and classOverrides update fill, visibility, opacity, and transform',
+      () {
+        const svg = '''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 20" width="60" height="20">
   <rect id="a" class="item" x="0" y="0" width="20" height="20" fill="#FF0000"/>
   <rect id="b" class="item" x="20" y="0" width="20" height="20" fill="#00FF00"/>
   <rect id="c" x="40" y="0" width="20" height="20" fill="#0000FF"/>
 </svg>''';
-      final scene = FastSvgDocument.parse(svg);
-      final backend = SoftwareVectorBackend(preferNative: false);
-      final surf = scene.renderToSurface(
-        backend,
-        60,
-        20,
-        context: FastSvgDrawContext(
-          classOverrides: const {
-            'item': FastSvgNodeOverride(fill: Color32(0xFFFFFF00)),
-          },
-          idOverrides: {
-            // #id overrides .class
-            'a': const FastSvgNodeOverride(fill: Color32(0xFF00FFFF)),
-            // Hide #b
-            'b': const FastSvgNodeOverride(visible: false),
-            // Shift #c left into x=20..40
-            'c': const FastSvgNodeOverride(
-              transform: Affine2D(1, 0, 0, 1, -20, 0),
-            ),
-          },
-        ),
-      );
-      try {
-        expect(_pixelAt(surf, 10, 10), 0xFF00FFFF);
-        expect(_pixelAt(surf, 30, 10), 0xFF0000FF);
-        expect(_pixelAt(surf, 50, 10), 0x00000000);
-      } finally {
-        surf.dispose();
-        backend.dispose();
-      }
-    });
+        final scene = FastSvgDocument.parse(svg);
+        final backend = SoftwareVectorBackend(preferNative: false);
+        final surf = scene.renderToSurface(
+          backend,
+          60,
+          20,
+          context: FastSvgDrawContext(
+            classOverrides: const {
+              'item': FastSvgNodeOverride(fill: Color32(0xFFFFFF00)),
+            },
+            idOverrides: {
+              // #id overrides .class
+              'a': const FastSvgNodeOverride(fill: Color32(0xFF00FFFF)),
+              // Hide #b
+              'b': const FastSvgNodeOverride(visible: false),
+              // Shift #c left into x=20..40
+              'c': const FastSvgNodeOverride(
+                transform: Affine2D(1, 0, 0, 1, -20, 0),
+              ),
+            },
+          ),
+        );
+        try {
+          expect(_pixelAt(surf, 10, 10), 0xFF00FFFF);
+          expect(_pixelAt(surf, 30, 10), 0xFF0000FF);
+          expect(_pixelAt(surf, 50, 10), 0x00000000);
+        } finally {
+          surf.dispose();
+          backend.dispose();
+        }
+      },
+    );
 
-    test('FastSvgPalette supports monochrome, hierarchical, and 3-color palette modes', () {
-      const svg = '''
+    test(
+      'FastSvgPalette supports monochrome, hierarchical, and 3-color palette modes',
+      () {
+        const svg = '''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 20" width="60" height="20">
   <rect data-role="primary" x="0" y="0" width="20" height="20" fill="#111111"/>
   <rect data-role="secondary" x="20" y="0" width="20" height="20" fill="#222222"/>
   <rect class="tertiary" x="40" y="0" width="20" height="20" fill="#333333"/>
 </svg>''';
-      final scene = FastSvgDocument.parse(svg);
-      final backend = SoftwareVectorBackend(preferNative: false);
-      try {
-        final mono = scene.renderToSurface(
-          backend,
-          60,
-          20,
-          context: const FastSvgDrawContext(
-            palette: FastSvgPalette.monochrome(Color32(0xFFFF0000)),
-          ),
-        );
-        expect(_pixelAt(mono, 10, 10), 0xFFFF0000);
-        expect(_pixelAt(mono, 30, 10), 0xFFFF0000);
-        expect(_pixelAt(mono, 50, 10), 0xFFFF0000);
-        mono.dispose();
-
-        final hier = scene.renderToSurface(
-          backend,
-          60,
-          20,
-          context: const FastSvgDrawContext(
-            palette: FastSvgPalette.hierarchical(
-              Color32(0xFF0000FF),
-              secondaryOpacity: 0.5,
-              tertiaryOpacity: 0.25,
+        final scene = FastSvgDocument.parse(svg);
+        final backend = SoftwareVectorBackend(preferNative: false);
+        try {
+          final mono = scene.renderToSurface(
+            backend,
+            60,
+            20,
+            context: const FastSvgDrawContext(
+              palette: FastSvgPalette.monochrome(Color32(0xFFFF0000)),
             ),
-          ),
-        );
-        expect(_pixelAt(hier, 10, 10) >>> 24, 255);
-        expect(_pixelAt(hier, 30, 10) >>> 24, inInclusiveRange(126, 129));
-        expect(_pixelAt(hier, 50, 10) >>> 24, inInclusiveRange(62, 65));
-        hier.dispose();
+          );
+          expect(_pixelAt(mono, 10, 10), 0xFFFF0000);
+          expect(_pixelAt(mono, 30, 10), 0xFFFF0000);
+          expect(_pixelAt(mono, 50, 10), 0xFFFF0000);
+          mono.dispose();
 
-        final pal = scene.renderToSurface(
-          backend,
-          60,
-          20,
-          context: const FastSvgDrawContext(
-            palette: FastSvgPalette.palette(
-              primary: Color32(0xFFFF0000),
-              secondary: Color32(0xFF00FF00),
-              tertiary: Color32(0xFF0000FF),
+          final hier = scene.renderToSurface(
+            backend,
+            60,
+            20,
+            context: const FastSvgDrawContext(
+              palette: FastSvgPalette.hierarchical(
+                Color32(0xFF0000FF),
+                secondaryOpacity: 0.5,
+                tertiaryOpacity: 0.25,
+              ),
             ),
-          ),
-        );
-        expect(_pixelAt(pal, 10, 10), 0xFFFF0000);
-        expect(_pixelAt(pal, 30, 10), 0xFF00FF00);
-        expect(_pixelAt(pal, 50, 10), 0xFF0000FF);
-        pal.dispose();
-      } finally {
-        backend.dispose();
-      }
-    });
+          );
+          expect(_pixelAt(hier, 10, 10) >>> 24, 255);
+          expect(_pixelAt(hier, 30, 10) >>> 24, inInclusiveRange(126, 129));
+          expect(_pixelAt(hier, 50, 10) >>> 24, inInclusiveRange(62, 65));
+          hier.dispose();
+
+          final pal = scene.renderToSurface(
+            backend,
+            60,
+            20,
+            context: const FastSvgDrawContext(
+              palette: FastSvgPalette.palette(
+                primary: Color32(0xFFFF0000),
+                secondary: Color32(0xFF00FF00),
+                tertiary: Color32(0xFF0000FF),
+              ),
+            ),
+          );
+          expect(_pixelAt(pal, 10, 10), 0xFFFF0000);
+          expect(_pixelAt(pal, 30, 10), 0xFF00FF00);
+          expect(_pixelAt(pal, 50, 10), 0xFF0000FF);
+          pal.dispose();
+        } finally {
+          backend.dispose();
+        }
+      },
+    );
   });
 
   group('Vector hit-testing', () {
-    test('honors reverse paint order, transforms, clips, evenOdd holes, strokes, and overrides', () {
-      const svg = '''
+    test(
+      'honors reverse paint order, transforms, clips, evenOdd holes, strokes, and overrides',
+      () {
+        const svg = '''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
   <defs>
     <clipPath id="half"><rect x="0" y="0" width="50" height="100"/></clipPath>
@@ -226,42 +237,45 @@ void main() {
   <rect id="clipped" x="40" y="10" width="40" height="20" clip-path="url(#half)" fill="#00FF00"/>
   <path id="wire" d="M10 95 H90" fill="none" stroke="#0000FF" stroke-width="6"/>
 </svg>''';
-      final scene = FastSvgDocument.parse(svg);
+        final scene = FastSvgDocument.parse(svg);
 
-      // Inside clipped rect (x=45 <= 50) hits #clipped on top of #donut.
-      final h1 = scene.hitTest(const Offset2D(45, 20));
-      expect(h1?.nodeId, 'clipped');
+        // Inside clipped rect (x=45 <= 50) hits #clipped on top of #donut.
+        final h1 = scene.hitTest(const Offset2D(45, 20));
+        expect(h1?.nodeId, 'clipped');
 
-      // Outside clip (x=60 > 50) skips #clipped and hits #donut underneath.
-      final h2 = scene.hitTest(const Offset2D(60, 20));
-      expect(h2?.nodeId, 'donut');
-      expect(h2?.ancestorIds, ['country-vn']);
+        // Outside clip (x=60 > 50) skips #clipped and hits #donut underneath.
+        final h2 = scene.hitTest(const Offset2D(60, 20));
+        expect(h2?.nodeId, 'donut');
+        expect(h2?.ancestorIds, ['country-vn']);
 
-      // Inside evenOdd hole of #donut (50, 50) falls through to #bg!
-      final h3 = scene.hitTest(const Offset2D(50, 50));
-      expect(h3?.nodeId, 'bg');
-      expect(h3?.nearestId, 'bg');
+        // Inside evenOdd hole of #donut (50, 50) falls through to #bg!
+        final h3 = scene.hitTest(const Offset2D(50, 50));
+        expect(h3?.nodeId, 'bg');
+        expect(h3?.nearestId, 'bg');
 
-      // Stroke-only path hit test at (50, 95) hits #wire.
-      final h4 = scene.hitTest(const Offset2D(50, 95));
-      expect(h4?.nodeId, 'wire');
+        // Stroke-only path hit test at (50, 95) hits #wire.
+        final h4 = scene.hitTest(const Offset2D(50, 95));
+        expect(h4?.nodeId, 'wire');
 
-      // Hiding #clipped via runtime override falls through to #donut at (45, 20).
-      final h5 = scene.hitTest(
-        const Offset2D(45, 20),
-        context: const FastSvgDrawContext(
-          idOverrides: {'clipped': FastSvgNodeOverride(visible: false)},
-        ),
-      );
-      expect(h5?.nodeId, 'donut');
+        // Hiding #clipped via runtime override falls through to #donut at (45, 20).
+        final h5 = scene.hitTest(
+          const Offset2D(45, 20),
+          context: const FastSvgDrawContext(
+            idOverrides: {'clipped': FastSvgNodeOverride(visible: false)},
+          ),
+        );
+        expect(h5?.nodeId, 'donut');
 
-      // hitTestAll returns stack in reverse paint order at (45, 20).
-      final all = scene.hitTestAll(const Offset2D(45, 20));
-      expect(all.map((e) => e.nodeId).toList(), ['clipped', 'donut', 'bg']);
-    });
+        // hitTestAll returns stack in reverse paint order at (45, 20).
+        final all = scene.hitTestAll(const Offset2D(45, 20));
+        expect(all.map((e) => e.nodeId).toList(), ['clipped', 'donut', 'bg']);
+      },
+    );
 
-    test('currentColor stroke inside rotated+scaled group stays visible with _FlatDrawPlan', () {
-      const svg = '''
+    test(
+      'currentColor stroke inside rotated+scaled group stays visible with _FlatDrawPlan',
+      () {
+        const svg = '''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40">
   <g transform="translate(20 20) rotate(45) scale(2)">
     <path d="M-5 -4 H5" fill="none" stroke="currentColor" stroke-width="2"/>
@@ -270,26 +284,29 @@ void main() {
     <path d="M-5 5 H5" fill="none" stroke="currentColor" stroke-width="2"/>
   </g>
 </svg>''';
-      final scene = FastSvgDocument.parse(svg);
-      final backend = SoftwareVectorBackend(preferNative: false);
-      final surf = PixelBufferSurface(40, 40);
-      final rec = _OffscreenCapableCanvas(backend, backend.openCanvas(surf));
-      addTearDown(() {
-        rec.dispose();
-        surf.dispose();
-        backend.dispose();
-      });
-      // Force GPU path (_FlatDrawPlan) via non-SoftwareVectorCanvas wrapper.
-      scene.draw(
-        rec,
-        context: const FastSvgDrawContext(currentColor: Color32(0xFF123456)),
-      );
-      expect(rec.drawnStrokeColors, isNotEmpty);
-      expect(rec.drawnStrokeColors.every((c) => c == 0xFF123456), isTrue);
-    });
+        final scene = FastSvgDocument.parse(svg);
+        final backend = SoftwareVectorBackend(preferNative: false);
+        final surf = PixelBufferSurface(40, 40);
+        final rec = _OffscreenCapableCanvas(backend, backend.openCanvas(surf));
+        addTearDown(() {
+          rec.dispose();
+          surf.dispose();
+          backend.dispose();
+        });
+        // Force GPU path (_FlatDrawPlan) via non-SoftwareVectorCanvas wrapper.
+        scene.draw(
+          rec,
+          context: const FastSvgDrawContext(currentColor: Color32(0xFF123456)),
+        );
+        expect(rec.drawnStrokeColors, isNotEmpty);
+        expect(rec.drawnStrokeColors.every((c) => c == 0xFF123456), isTrue);
+      },
+    );
 
-    test('<clipPath><use href="#group"/></clipPath> and feFlood/feDropShadow CSS vars work', () {
-      const svg = '''
+    test(
+      '<clipPath><use href="#group"/></clipPath> and feFlood/feDropShadow CSS vars work',
+      () {
+        const svg = '''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 20" width="60" height="20">
   <defs>
     <style>
@@ -310,23 +327,29 @@ void main() {
   <rect x="20" y="0" width="20" height="20" filter="url(#fl)"/>
   <rect x="40" y="0" width="20" height="20" filter="url(#ds)" fill="#0000FF"/>
 </svg>''';
-      final scene = FastSvgDocument.parse(svg);
-      final backend = SoftwareVectorBackend(preferNative: false);
-      final surf = scene.renderToSurface(backend, 60, 20);
-      addTearDown(() {
-        surf.dispose();
-        backend.dispose();
-      });
-      expect(_pixelAt(surf, 5, 10), 0xFF00FF00);
-      expect(_pixelAt(surf, 15, 10), 0);
-      expect((_pixelAt(surf, 30, 10) >>> 24), inInclusiveRange(126, 129));
-      expect((_pixelAt(surf, 30, 10) >> 16) & 0xFF, inInclusiveRange(126, 129));
-      expect(_pixelAt(surf, 50, 10), 0xFF0000FF);
-    });
+        final scene = FastSvgDocument.parse(svg);
+        final backend = SoftwareVectorBackend(preferNative: false);
+        final surf = scene.renderToSurface(backend, 60, 20);
+        addTearDown(() {
+          surf.dispose();
+          backend.dispose();
+        });
+        expect(_pixelAt(surf, 5, 10), 0xFF00FF00);
+        expect(_pixelAt(surf, 15, 10), 0);
+        expect((_pixelAt(surf, 30, 10) >>> 24), inInclusiveRange(126, 129));
+        expect(
+          (_pixelAt(surf, 30, 10) >> 16) & 0xFF,
+          inInclusiveRange(126, 129),
+        );
+        expect(_pixelAt(surf, 50, 10), 0xFF0000FF);
+      },
+    );
 
-    test('_FilterExecutor memoizes diamond DAGs instead of dropping branches above 64 evals', () {
-      // 8 chained feMerge nodes reusing previous result twice -> 2^8 = 256 evals without memo.
-      const svg = '''
+    test(
+      '_FilterExecutor memoizes diamond DAGs instead of dropping branches above 64 evals',
+      () {
+        // 8 chained feMerge nodes reusing previous result twice -> 2^8 = 256 evals without memo.
+        const svg = '''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20">
   <defs>
     <filter id="dag" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
@@ -343,21 +366,22 @@ void main() {
   </defs>
   <rect x="0" y="0" width="20" height="20" filter="url(#dag)"/>
 </svg>''';
-      final scene = FastSvgDocument.parse(svg);
-      final backend = SoftwareVectorBackend(preferNative: false);
-      final surf = PixelBufferSurface(20, 20);
-      final offCanvas = _OffscreenCapableCanvas(
-        backend,
-        backend.openCanvas(surf),
-      );
-      addTearDown(() {
-        offCanvas.dispose();
-        surf.dispose();
-        backend.dispose();
-      });
-      scene.draw(offCanvas);
-      expect(_pixelAt(surf, 10, 10), 0xFFFF0000);
-    });
+        final scene = FastSvgDocument.parse(svg);
+        final backend = SoftwareVectorBackend(preferNative: false);
+        final surf = PixelBufferSurface(20, 20);
+        final offCanvas = _OffscreenCapableCanvas(
+          backend,
+          backend.openCanvas(surf),
+        );
+        addTearDown(() {
+          offCanvas.dispose();
+          surf.dispose();
+          backend.dispose();
+        });
+        scene.draw(offCanvas);
+        expect(_pixelAt(surf, 10, 10), 0xFFFF0000);
+      },
+    );
   });
 }
 

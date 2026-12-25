@@ -8,7 +8,7 @@ Use `fastlottie_core` when you need headless Lottie rendering in CLI tools, back
 
 ## Installation
 
-Requires **Dart `^3.14.0`**.
+Requires **Dart `^3.11.0`**.
 
 ```sh
 dart pub add fastlottie_core

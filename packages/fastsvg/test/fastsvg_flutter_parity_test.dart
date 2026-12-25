@@ -269,88 +269,98 @@ void main() {
     expect(pixels[4 * 16 + 7] >>> 24, closeTo(128, 1));
   });
 
-  test('Phase 2A/4 dual-backend parity: all 29 P0+P1+P2 fixtures (incl. logo, <image>, <pattern>) match between CPU and Flutter', () async {
-    final root = _repoRoot;
-    final manifest = jsonDecode(
-      File('${root.path}/benchmark/fastsvg/manifest.json').readAsStringSync(),
-    ) as Map<String, dynamic>;
-    final fixtures = (manifest['fixtures'] as List)
-        .cast<Map<String, dynamic>>();
+  test(
+    'Phase 2A/4 dual-backend parity: all 29 P0+P1+P2 fixtures (incl. logo, <image>, <pattern>) match between CPU and Flutter',
+    () async {
+      final root = _repoRoot;
+      final manifest =
+          jsonDecode(
+                File(
+                  '${root.path}/benchmark/fastsvg/manifest.json',
+                ).readAsStringSync(),
+              )
+              as Map<String, dynamic>;
+      final fixtures = (manifest['fixtures'] as List)
+          .cast<Map<String, dynamic>>();
 
-    final cpuBackend = SoftwareVectorBackend(preferNative: true);
-    try {
-      var checked = 0;
-      for (final entry in fixtures) {
-        if (entry['expected'] != 'pass') continue;
-        final id = entry['id'] as String;
-        final w = entry['width'] as int;
-        final h = entry['height'] as int;
-        final svgFile = File('${root.path}/${entry['path']}');
+      final cpuBackend = SoftwareVectorBackend(preferNative: true);
+      try {
+        var checked = 0;
+        for (final entry in fixtures) {
+          if (entry['expected'] != 'pass') continue;
+          final id = entry['id'] as String;
+          final w = entry['width'] as int;
+          final h = entry['height'] as int;
+          final svgFile = File('${root.path}/${entry['path']}');
 
-        final scene = FastSvgDocument.parseBytes(
-          svgFile.readAsBytesSync(),
-          options: const SvgCompileOptions(mode: SvgDiagnosticMode.strict),
-        );
+          final scene = FastSvgDocument.parseBytes(
+            svgFile.readAsBytesSync(),
+            options: const SvgCompileOptions(mode: SvgDiagnosticMode.strict),
+          );
 
-        final cpuSurface = scene.renderToSurface(cpuBackend, w, h);
-        final cpuPixels = Uint32List.fromList(cpuSurface.buffer.typedList);
-        cpuSurface.dispose();
+          final cpuSurface = scene.renderToSurface(cpuBackend, w, h);
+          final cpuPixels = Uint32List.fromList(cpuSurface.buffer.typedList);
+          cpuSurface.dispose();
 
-        final fltPixels = await _renderFlutter(scene, w, h);
-        final meanDiff = _meanChannelDiff(cpuPixels, fltPixels);
-        expect(
-          meanDiff,
-          lessThan(2.0),
-          reason:
-              'CPU vs Flutter parity exceeded threshold for $id (mean=$meanDiff)',
-        );
-        checked++;
+          final fltPixels = await _renderFlutter(scene, w, h);
+          final meanDiff = _meanChannelDiff(cpuPixels, fltPixels);
+          expect(
+            meanDiff,
+            lessThan(2.0),
+            reason:
+                'CPU vs Flutter parity exceeded threshold for $id (mean=$meanDiff)',
+          );
+          checked++;
+        }
+        expect(checked, 29);
+      } finally {
+        cpuBackend.dispose();
       }
-      expect(checked, 29);
-    } finally {
-      cpuBackend.dispose();
-    }
-  });
+    },
+  );
 
-  test('PR 10 gate: 1,000 currentColor redraws on Flutter reuse cached ui.Path (0 rebuilds)', () {
-    final file = File(
-      '${_repoRoot.path}/benchmark/fastsvg/fixtures/paint/15_current_color_icon.svg',
-    );
-    final scene = FastSvgDocument.parse(file.readAsStringSync());
-
-    final probeRecorder = ui.PictureRecorder();
-    final baseCanvas = FlutterVectorCanvas(ui.Canvas(probeRecorder));
-    final countingFactory = _CountingPathFactory(baseCanvas.paths);
-    baseCanvas.dispose();
-    probeRecorder.endRecording().dispose();
-
-    // First draw warms the per-geometry Expando<VectorPath> cache.
-    {
-      final rec = ui.PictureRecorder();
-      final c = _CountingCanvas(ui.Canvas(rec), countingFactory);
-      scene.draw(c, viewport: const Rect2D.fromLTWH(0, 0, 64, 64));
-      c.dispose();
-      rec.endRecording().dispose();
-    }
-    final createsAfterFirst = countingFactory.createCount;
-    expect(createsAfterFirst, greaterThan(0));
-
-    // 1,000 subsequent draws across 3 sizes & changing currentColor: 0 new paths!
-    for (var i = 0; i < 1000; i++) {
-      final size = (i % 3 == 0) ? 24.0 : (i % 3 == 1 ? 48.0 : 96.0);
-      final color = Color32(0xFF000000 | ((i * 0x12345) & 0xFFFFFF));
-      final rec = ui.PictureRecorder();
-      final c = _CountingCanvas(ui.Canvas(rec), countingFactory);
-      scene.draw(
-        c,
-        viewport: Rect2D.fromLTWH(0, 0, size, size),
-        context: FastSvgDrawContext(currentColor: color),
+  test(
+    'PR 10 gate: 1,000 currentColor redraws on Flutter reuse cached ui.Path (0 rebuilds)',
+    () {
+      final file = File(
+        '${_repoRoot.path}/benchmark/fastsvg/fixtures/paint/15_current_color_icon.svg',
       );
-      c.dispose();
-      rec.endRecording().dispose();
-    }
-    expect(countingFactory.createCount, createsAfterFirst);
-  });
+      final scene = FastSvgDocument.parse(file.readAsStringSync());
+
+      final probeRecorder = ui.PictureRecorder();
+      final baseCanvas = FlutterVectorCanvas(ui.Canvas(probeRecorder));
+      final countingFactory = _CountingPathFactory(baseCanvas.paths);
+      baseCanvas.dispose();
+      probeRecorder.endRecording().dispose();
+
+      // First draw warms the per-geometry Expando<VectorPath> cache.
+      {
+        final rec = ui.PictureRecorder();
+        final c = _CountingCanvas(ui.Canvas(rec), countingFactory);
+        scene.draw(c, viewport: const Rect2D.fromLTWH(0, 0, 64, 64));
+        c.dispose();
+        rec.endRecording().dispose();
+      }
+      final createsAfterFirst = countingFactory.createCount;
+      expect(createsAfterFirst, greaterThan(0));
+
+      // 1,000 subsequent draws across 3 sizes & changing currentColor: 0 new paths!
+      for (var i = 0; i < 1000; i++) {
+        final size = (i % 3 == 0) ? 24.0 : (i % 3 == 1 ? 48.0 : 96.0);
+        final color = Color32(0xFF000000 | ((i * 0x12345) & 0xFFFFFF));
+        final rec = ui.PictureRecorder();
+        final c = _CountingCanvas(ui.Canvas(rec), countingFactory);
+        scene.draw(
+          c,
+          viewport: Rect2D.fromLTWH(0, 0, size, size),
+          context: FastSvgDrawContext(currentColor: color),
+        );
+        c.dispose();
+        rec.endRecording().dispose();
+      }
+      expect(countingFactory.createCount, createsAfterFirst);
+    },
+  );
 
   testWidgets(
     'FastSvg widget renders in vector and raster modes with semantics',

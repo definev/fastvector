@@ -37,13 +37,14 @@ final class _JsonPath {
 }
 
 // The first sample determines the width; subsequent samples write in place.
-typedef _TrackDecoder = Float32List Function(
-  dynamic raw,
-  _JsonPath path,
-  Float32List? output,
-  int offset,
-  int width,
-);
+typedef _TrackDecoder =
+    Float32List Function(
+      dynamic raw,
+      _JsonPath path,
+      Float32List? output,
+      int offset,
+      int width,
+    );
 
 enum _LayerEffect { fill, setMatte, control, passiveControl, blur, dropShadow }
 

@@ -1,3 +1,9 @@
+## 0.2.1
+
+- Lowered Dart SDK constraint from `^3.14.0` to `^3.11.0`, relaxed `test` dev_dependency to `^1.25.15`, and updated `fastvector` dependency to `^0.2.3`.
+- Replaced Dart 3.12 private named parameters in `FastSvgMorphPlan._` and `_DrawScratch` with standard named parameters + initializer lists.
+- Formatted sources to match Dart 3.11 `dart_style`.
+
 ## 0.2.0
 
 - Added contour sampling, path matching, and SVG scene morphing with `FastSvgMorphPlan`, reusable scratch buffers and snapshots for retargeting.

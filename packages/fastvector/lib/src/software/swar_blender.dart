@@ -339,7 +339,7 @@ abstract final class SwarBlender {
     }
     var q = p >>> 2;
     final qEnd = end >>> 2;
-    final v4 = Int32x4.splat(effSrc);
+    final v4 = Int32x4(effSrc, effSrc, effSrc, effSrc);
     final qEnd4 = qEnd - 3;
     while (q < qEnd4) {
       dst4[q] = v4;

@@ -81,81 +81,84 @@ void main() {
       );
     });
 
-    test('coalesces concurrent callers and supports partial and full cancel', () async {
-      final coalescer = NetworkRequestCoalescer<String>();
-      var starts = 0;
-      late Completer<String> gate;
-      late FastLottieCancelToken observedSharedToken;
+    test(
+      'coalesces concurrent callers and supports partial and full cancel',
+      () async {
+        final coalescer = NetworkRequestCoalescer<String>();
+        var starts = 0;
+        late Completer<String> gate;
+        late FastLottieCancelToken observedSharedToken;
 
-      Future<String> launch(String key, FastLottieCancelToken token) =>
-          coalescer.run(
-            key,
-            cancelToken: token,
-            start: (sharedToken) {
-              starts++;
-              observedSharedToken = sharedToken;
-              gate = Completer<String>();
-              return gate.future;
-            },
-          );
+        Future<String> launch(String key, FastLottieCancelToken token) =>
+            coalescer.run(
+              key,
+              cancelToken: token,
+              start: (sharedToken) {
+                starts++;
+                observedSharedToken = sharedToken;
+                gate = Completer<String>();
+                return gate.future;
+              },
+            );
 
-      // 1. Partial cancel: cancelling t1 rejects only f1 while f2 succeeds.
-      final t1 = FastLottieCancelToken();
-      final t2 = FastLottieCancelToken();
-      final f1 = launch('k1', t1);
-      final f2 = launch('k1', t2);
-      expect(starts, 1);
-      expect(coalescer.inFlightCount, 1);
+        // 1. Partial cancel: cancelling t1 rejects only f1 while f2 succeeds.
+        final t1 = FastLottieCancelToken();
+        final t2 = FastLottieCancelToken();
+        final f1 = launch('k1', t1);
+        final f2 = launch('k1', t2);
+        expect(starts, 1);
+        expect(coalescer.inFlightCount, 1);
 
-      t1.cancel();
-      await expectLater(
-        f1,
-        throwsA(isA<FastLottieNetworkCancelledException>()),
-      );
-      expect(observedSharedToken.isCancelled, isFalse);
+        t1.cancel();
+        await expectLater(
+          f1,
+          throwsA(isA<FastLottieNetworkCancelledException>()),
+        );
+        expect(observedSharedToken.isCancelled, isFalse);
 
-      gate.complete('ok');
-      expect(await f2, 'ok');
-      expect(coalescer.inFlightCount, 0);
+        gate.complete('ok');
+        expect(await f2, 'ok');
+        expect(coalescer.inFlightCount, 0);
 
-      // 2. Full cancel: cancelling all waiters aborts sharedToken immediately.
-      final t3 = FastLottieCancelToken();
-      final t4 = FastLottieCancelToken();
-      final f3 = launch('k2', t3);
-      final f4 = launch('k2', t4);
-      expect(starts, 2);
-      final shared2 = observedSharedToken;
+        // 2. Full cancel: cancelling all waiters aborts sharedToken immediately.
+        final t3 = FastLottieCancelToken();
+        final t4 = FastLottieCancelToken();
+        final f3 = launch('k2', t3);
+        final f4 = launch('k2', t4);
+        expect(starts, 2);
+        final shared2 = observedSharedToken;
 
-      t3.cancel();
-      expect(shared2.isCancelled, isFalse);
-      t4.cancel();
-      expect(shared2.isCancelled, isTrue);
-      expect(coalescer.inFlightCount, 0);
-      await expectLater(
-        f3,
-        throwsA(isA<FastLottieNetworkCancelledException>()),
-      );
-      await expectLater(
-        f4,
-        throwsA(isA<FastLottieNetworkCancelledException>()),
-      );
-      // Settling the aborted underlying future must not leak unhandled errors.
-      gate.completeError(const FastLottieNetworkCancelledException());
-      await Future<void>.delayed(Duration.zero);
+        t3.cancel();
+        expect(shared2.isCancelled, isFalse);
+        t4.cancel();
+        expect(shared2.isCancelled, isTrue);
+        expect(coalescer.inFlightCount, 0);
+        await expectLater(
+          f3,
+          throwsA(isA<FastLottieNetworkCancelledException>()),
+        );
+        await expectLater(
+          f4,
+          throwsA(isA<FastLottieNetworkCancelledException>()),
+        );
+        // Settling the aborted underlying future must not leak unhandled errors.
+        gate.completeError(const FastLottieNetworkCancelledException());
+        await Future<void>.delayed(Duration.zero);
 
-      // 3. Error clears registry so an immediate retry starts fresh.
-      final t5 = FastLottieCancelToken();
-      final f5 = launch('k3', t5);
-      gate.completeError(StateError('boom'));
-      await expectLater(f5, throwsStateError);
-      expect(coalescer.inFlightCount, 0);
+        // 3. Error clears registry so an immediate retry starts fresh.
+        final t5 = FastLottieCancelToken();
+        final f5 = launch('k3', t5);
+        gate.completeError(StateError('boom'));
+        await expectLater(f5, throwsStateError);
+        expect(coalescer.inFlightCount, 0);
 
-      final t6 = FastLottieCancelToken();
-      final f6 = launch('k3', t6);
-      gate.complete('recovered');
-      expect(await f6, 'recovered');
-      expect(starts, 4);
-    });
+        final t6 = FastLottieCancelToken();
+        final f6 = launch('k3', t6);
+        gate.complete('recovered');
+        expect(await f6, 'recovered');
+        expect(starts, 4);
+      },
+    );
   });
 
   group('HTTP coalescing & bounded .flbin disk LRU', () {
@@ -238,240 +241,246 @@ void main() {
       },
     );
 
-    test('raw .flbin disk cache enforces maximumSourceCacheBytes with LRU eviction', () async {
-      final payloadA = Uint8List.fromList(
-        const GZipEncoder().encode(bytes(fixture('static')..['w'] = 100)),
-      );
-      final payloadB = Uint8List.fromList(
-        const GZipEncoder().encode(bytes(fixture('static')..['w'] = 200)),
-      );
-      final payloadC = Uint8List.fromList(
-        const GZipEncoder().encode(bytes(fixture('static')..['w'] = 300)),
-      );
-      final maxEntrySize = [
-        payloadA.length,
-        payloadB.length,
-        payloadC.length,
-      ].reduce((a, b) => a > b ? a : b);
-      // Fits 2 files cleanly, forces eviction on 3rd file.
-      final cap = maxEntrySize * 2 + 8;
-
-      final hits = <String, int>{};
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      addTearDown(() => server.close(force: true));
-      server.listen((request) async {
-        final path = request.uri.path;
-        hits[path] = (hits[path] ?? 0) + 1;
-        final data = switch (path) {
-          '/a.tgs' => payloadA,
-          '/b.tgs' => payloadB,
-          '/c.tgs' => payloadC,
-          _ => payloadA,
-        };
-        request.response.contentLength = data.length;
-        request.response.add(data);
-        await request.response.close();
-      });
-
-      final tempDir = Directory.systemTemp.createTempSync('fastlottie_lru_');
-      addTearDown(() {
-        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
-      });
-      Uri u(String path) => Uri.parse('http://127.0.0.1:${server.port}$path');
-
-      // Write A then B -> both fit inside cap.
-      final rA1 = await FastLottieComposition.fetchNetworkBytes(
-        u('/a.tgs'),
-        sourceCacheDirectory: tempDir.path,
-        maximumSourceCacheBytes: cap,
-      );
-      expect(rA1.fromDiskCache, isFalse);
-      final rB1 = await FastLottieComposition.fetchNetworkBytes(
-        u('/b.tgs'),
-        sourceCacheDirectory: tempDir.path,
-        maximumSourceCacheBytes: cap,
-      );
-      expect(rB1.fromDiskCache, isFalse);
-
-      // Touch A via disk hit -> promotes A to MRU so B becomes oldest LRU victim.
-      final rA2 = await FastLottieComposition.fetchNetworkBytes(
-        u('/a.tgs'),
-        sourceCacheDirectory: tempDir.path,
-        maximumSourceCacheBytes: cap,
-      );
-      expect(rA2.fromDiskCache, isTrue);
-      expect(hits['/a.tgs'], 1);
-
-      // Fetch C -> exceeds cap -> evicts B, retaining A and C.
-      final rC1 = await FastLottieComposition.fetchNetworkBytes(
-        u('/c.tgs'),
-        sourceCacheDirectory: tempDir.path,
-        maximumSourceCacheBytes: cap,
-      );
-      expect(rC1.fromDiskCache, isFalse);
-
-      final flbinFiles = tempDir
-          .listSync()
-          .whereType<File>()
-          .where((f) => f.path.endsWith('.flbin'))
-          .toList();
-      expect(flbinFiles, hasLength(2));
-
-      // A is still warm on disk; B was evicted and must re-fetch over HTTP.
-      final rA3 = await FastLottieComposition.fetchNetworkBytes(
-        u('/a.tgs'),
-        sourceCacheDirectory: tempDir.path,
-        maximumSourceCacheBytes: cap,
-      );
-      expect(rA3.fromDiskCache, isTrue);
-      expect(hits['/a.tgs'], 1);
-
-      final rB2 = await FastLottieComposition.fetchNetworkBytes(
-        u('/b.tgs'),
-        sourceCacheDirectory: tempDir.path,
-        maximumSourceCacheBytes: cap,
-      );
-      expect(rB2.fromDiskCache, isFalse);
-      expect(hits['/b.tgs'], 2);
-
-      // maximumSourceCacheBytes: 0 disables raw disk writes completely.
-      final zeroDir = Directory.systemTemp.createTempSync('fastlottie_zero_');
-      addTearDown(() {
-        if (zeroDir.existsSync()) zeroDir.deleteSync(recursive: true);
-      });
-      await FastLottieComposition.fetchNetworkBytes(
-        u('/a.tgs'),
-        sourceCacheDirectory: zeroDir.path,
-        maximumSourceCacheBytes: 0,
-      );
-      expect(zeroDir.listSync(), isEmpty);
-
-      // Single payload larger than cap still downloads cleanly without caching.
-      final tinyDir = Directory.systemTemp.createTempSync('fastlottie_tiny_');
-      addTearDown(() {
-        if (tinyDir.existsSync()) tinyDir.deleteSync(recursive: true);
-      });
-      final rTiny = await FastLottieComposition.fetchNetworkBytes(
-        u('/a.tgs'),
-        sourceCacheDirectory: tinyDir.path,
-        maximumSourceCacheBytes: payloadA.length - 1,
-      );
-      expect(rTiny.bytes, payloadA);
-      expect(tinyDir.listSync(), isEmpty);
-
-      // Negative disk cap rejected cleanly (and fetchNetworkBytes rejects asynchronously).
-      expect(
-        () => FastLottieComposition.defaultMaximumNetworkDiskBytes = -1,
-        throwsRangeError,
-      );
-      var syncThrew = false;
-      Future<FastLottieNetworkFetchResult>? negFuture;
-      try {
-        negFuture = FastLottieComposition.fetchNetworkBytes(
-          u('/a.tgs'),
-          maximumSourceCacheBytes: -1,
+    test(
+      'raw .flbin disk cache enforces maximumSourceCacheBytes with LRU eviction',
+      () async {
+        final payloadA = Uint8List.fromList(
+          const GZipEncoder().encode(bytes(fixture('static')..['w'] = 100)),
         );
-      } catch (_) {
-        syncThrew = true;
-      }
-      expect(syncThrew, isFalse);
-      await expectLater(negFuture, throwsRangeError);
+        final payloadB = Uint8List.fromList(
+          const GZipEncoder().encode(bytes(fixture('static')..['w'] = 200)),
+        );
+        final payloadC = Uint8List.fromList(
+          const GZipEncoder().encode(bytes(fixture('static')..['w'] = 300)),
+        );
+        final maxEntrySize = [
+          payloadA.length,
+          payloadB.length,
+          payloadC.length,
+        ].reduce((a, b) => a > b ? a : b);
+        // Fits 2 files cleanly, forces eviction on 3rd file.
+        final cap = maxEntrySize * 2 + 8;
 
-      // Concurrent dual-write race: cap fits 1 file (~1.5x payload), 2 concurrent fetches
-      // must serialize eviction cleanly so 1 file survives (never mutual-evicted to 0).
-      final raceDir = Directory.systemTemp.createTempSync('fastlottie_race_');
-      addTearDown(() {
-        if (raceDir.existsSync()) raceDir.deleteSync(recursive: true);
-      });
-      final raceCap = payloadA.length + (payloadA.length ~/ 2);
-      await Future.wait([
-        FastLottieComposition.fetchNetworkBytes(
+        final hits = <String, int>{};
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        server.listen((request) async {
+          final path = request.uri.path;
+          hits[path] = (hits[path] ?? 0) + 1;
+          final data = switch (path) {
+            '/a.tgs' => payloadA,
+            '/b.tgs' => payloadB,
+            '/c.tgs' => payloadC,
+            _ => payloadA,
+          };
+          request.response.contentLength = data.length;
+          request.response.add(data);
+          await request.response.close();
+        });
+
+        final tempDir = Directory.systemTemp.createTempSync('fastlottie_lru_');
+        addTearDown(() {
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+        });
+        Uri u(String path) => Uri.parse('http://127.0.0.1:${server.port}$path');
+
+        // Write A then B -> both fit inside cap.
+        final rA1 = await FastLottieComposition.fetchNetworkBytes(
           u('/a.tgs'),
-          sourceCacheDirectory: raceDir.path,
-          maximumSourceCacheBytes: raceCap,
-        ),
-        FastLottieComposition.fetchNetworkBytes(
+          sourceCacheDirectory: tempDir.path,
+          maximumSourceCacheBytes: cap,
+        );
+        expect(rA1.fromDiskCache, isFalse);
+        final rB1 = await FastLottieComposition.fetchNetworkBytes(
           u('/b.tgs'),
-          sourceCacheDirectory: raceDir.path,
-          maximumSourceCacheBytes: raceCap,
-        ),
-      ]);
-      final survivors = raceDir
-          .listSync()
-          .whereType<File>()
-          .where((f) => f.path.endsWith('.flbin'))
-          .toList();
-      expect(survivors, hasLength(1));
+          sourceCacheDirectory: tempDir.path,
+          maximumSourceCacheBytes: cap,
+        );
+        expect(rB1.fromDiskCache, isFalse);
 
-      // clearNetworkDiskCache inside a path whose parent contains '.tmp.' must NOT wipe
-      // unrelated files or sibling libraries' '.tmp.' files.
-      final parentTmpRoot = Directory.systemTemp.createTempSync(
-        'fastlottie.tmp.parent_',
-      );
-      addTearDown(() {
-        if (parentTmpRoot.existsSync()) {
-          parentTmpRoot.deleteSync(recursive: true);
+        // Touch A via disk hit -> promotes A to MRU so B becomes oldest LRU victim.
+        final rA2 = await FastLottieComposition.fetchNetworkBytes(
+          u('/a.tgs'),
+          sourceCacheDirectory: tempDir.path,
+          maximumSourceCacheBytes: cap,
+        );
+        expect(rA2.fromDiskCache, isTrue);
+        expect(hits['/a.tgs'], 1);
+
+        // Fetch C -> exceeds cap -> evicts B, retaining A and C.
+        final rC1 = await FastLottieComposition.fetchNetworkBytes(
+          u('/c.tgs'),
+          sourceCacheDirectory: tempDir.path,
+          maximumSourceCacheBytes: cap,
+        );
+        expect(rC1.fromDiskCache, isFalse);
+
+        final flbinFiles = tempDir
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.flbin'))
+            .toList();
+        expect(flbinFiles, hasLength(2));
+
+        // A is still warm on disk; B was evicted and must re-fetch over HTTP.
+        final rA3 = await FastLottieComposition.fetchNetworkBytes(
+          u('/a.tgs'),
+          sourceCacheDirectory: tempDir.path,
+          maximumSourceCacheBytes: cap,
+        );
+        expect(rA3.fromDiskCache, isTrue);
+        expect(hits['/a.tgs'], 1);
+
+        final rB2 = await FastLottieComposition.fetchNetworkBytes(
+          u('/b.tgs'),
+          sourceCacheDirectory: tempDir.path,
+          maximumSourceCacheBytes: cap,
+        );
+        expect(rB2.fromDiskCache, isFalse);
+        expect(hits['/b.tgs'], 2);
+
+        // maximumSourceCacheBytes: 0 disables raw disk writes completely.
+        final zeroDir = Directory.systemTemp.createTempSync('fastlottie_zero_');
+        addTearDown(() {
+          if (zeroDir.existsSync()) zeroDir.deleteSync(recursive: true);
+        });
+        await FastLottieComposition.fetchNetworkBytes(
+          u('/a.tgs'),
+          sourceCacheDirectory: zeroDir.path,
+          maximumSourceCacheBytes: 0,
+        );
+        expect(zeroDir.listSync(), isEmpty);
+
+        // Single payload larger than cap still downloads cleanly without caching.
+        final tinyDir = Directory.systemTemp.createTempSync('fastlottie_tiny_');
+        addTearDown(() {
+          if (tinyDir.existsSync()) tinyDir.deleteSync(recursive: true);
+        });
+        final rTiny = await FastLottieComposition.fetchNetworkBytes(
+          u('/a.tgs'),
+          sourceCacheDirectory: tinyDir.path,
+          maximumSourceCacheBytes: payloadA.length - 1,
+        );
+        expect(rTiny.bytes, payloadA);
+        expect(tinyDir.listSync(), isEmpty);
+
+        // Negative disk cap rejected cleanly (and fetchNetworkBytes rejects asynchronously).
+        expect(
+          () => FastLottieComposition.defaultMaximumNetworkDiskBytes = -1,
+          throwsRangeError,
+        );
+        var syncThrew = false;
+        Future<FastLottieNetworkFetchResult>? negFuture;
+        try {
+          negFuture = FastLottieComposition.fetchNetworkBytes(
+            u('/a.tgs'),
+            maximumSourceCacheBytes: -1,
+          );
+        } catch (_) {
+          syncThrew = true;
         }
-      });
-      final cacheSubdir = Directory('${parentTmpRoot.path}/cache')
-        ..createSync(recursive: true);
-      final keepDb = File('${cacheSubdir.path}/unrelated.db')
-        ..writeAsStringSync('keep-me');
-      final keepSiblingTmp = File('${cacheSubdir.path}/other.tmp.lock')
-        ..writeAsStringSync('keep-lock');
-      final fastlottieTmp = File('${cacheSubdir.path}/abc.flbin.tmp.1.1')
-        ..writeAsStringSync('stale-temp');
-      await FastLottieComposition.fetchNetworkBytes(
-        u('/a.tgs'),
-        sourceCacheDirectory: cacheSubdir.path,
-        maximumSourceCacheBytes: cap,
-      );
-      await FastLottieComposition.clearNetworkDiskCache(cacheSubdir.path);
-      expect(keepDb.existsSync(), isTrue);
-      expect(keepSiblingTmp.existsSync(), isTrue);
-      expect(fastlottieTmp.existsSync(), isFalse);
-      expect(
-        cacheSubdir.listSync().where((e) => e.path.endsWith('.flbin')),
-        isEmpty,
-      );
-    });
+        expect(syncThrew, isFalse);
+        await expectLater(negFuture, throwsRangeError);
+
+        // Concurrent dual-write race: cap fits 1 file (~1.5x payload), 2 concurrent fetches
+        // must serialize eviction cleanly so 1 file survives (never mutual-evicted to 0).
+        final raceDir = Directory.systemTemp.createTempSync('fastlottie_race_');
+        addTearDown(() {
+          if (raceDir.existsSync()) raceDir.deleteSync(recursive: true);
+        });
+        final raceCap = payloadA.length + (payloadA.length ~/ 2);
+        await Future.wait([
+          FastLottieComposition.fetchNetworkBytes(
+            u('/a.tgs'),
+            sourceCacheDirectory: raceDir.path,
+            maximumSourceCacheBytes: raceCap,
+          ),
+          FastLottieComposition.fetchNetworkBytes(
+            u('/b.tgs'),
+            sourceCacheDirectory: raceDir.path,
+            maximumSourceCacheBytes: raceCap,
+          ),
+        ]);
+        final survivors = raceDir
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.flbin'))
+            .toList();
+        expect(survivors, hasLength(1));
+
+        // clearNetworkDiskCache inside a path whose parent contains '.tmp.' must NOT wipe
+        // unrelated files or sibling libraries' '.tmp.' files.
+        final parentTmpRoot = Directory.systemTemp.createTempSync(
+          'fastlottie.tmp.parent_',
+        );
+        addTearDown(() {
+          if (parentTmpRoot.existsSync()) {
+            parentTmpRoot.deleteSync(recursive: true);
+          }
+        });
+        final cacheSubdir = Directory('${parentTmpRoot.path}/cache')
+          ..createSync(recursive: true);
+        final keepDb = File('${cacheSubdir.path}/unrelated.db')
+          ..writeAsStringSync('keep-me');
+        final keepSiblingTmp = File('${cacheSubdir.path}/other.tmp.lock')
+          ..writeAsStringSync('keep-lock');
+        final fastlottieTmp = File('${cacheSubdir.path}/abc.flbin.tmp.1.1')
+          ..writeAsStringSync('stale-temp');
+        await FastLottieComposition.fetchNetworkBytes(
+          u('/a.tgs'),
+          sourceCacheDirectory: cacheSubdir.path,
+          maximumSourceCacheBytes: cap,
+        );
+        await FastLottieComposition.clearNetworkDiskCache(cacheSubdir.path);
+        expect(keepDb.existsSync(), isTrue);
+        expect(keepSiblingTmp.existsSync(), isTrue);
+        expect(fastlottieTmp.existsSync(), isFalse);
+        expect(
+          cacheSubdir.listSync().where((e) => e.path.endsWith('.flbin')),
+          isEmpty,
+        );
+      },
+    );
   });
 
   group('Internal testing.dart entrypoint', () {
-    test('exports debug snapshot, software session, and hostless URI guard cleanly', () {
-      expect(
-        isCrossOriginWorkerUri(
-          Uri.parse('https://app.example.com/index.html'),
-          Uri.parse('http:worker.js'),
-        ),
-        isFalse,
-      );
-      expect(
-        isCrossOriginWorkerUri(
-          Uri.parse('https:///index.html'),
-          Uri.parse('https://cdn.example.com/worker.js'),
-        ),
-        isFalse,
-      );
-      final comp = FastLottieComposition.fromJson(fixture('static'));
-      expect(debugForkRasterScene(comp).contentKey, comp.contentKey);
-      final session = FastLottieSoftwareSession(
-        comp,
-        pixelWidth: 16,
-        pixelHeight: 16,
-      );
-      try {
-        expect(session.renderFrame(0).length, 16 * 16);
-      } finally {
-        session.dispose();
-      }
-      final bgra = debugRenderSoftwareFrame(
-        comp,
-        0,
-        pixelWidth: 16,
-        pixelHeight: 16,
-      );
-      expect(bgra.length, 16 * 16 * 4);
-    });
+    test(
+      'exports debug snapshot, software session, and hostless URI guard cleanly',
+      () {
+        expect(
+          isCrossOriginWorkerUri(
+            Uri.parse('https://app.example.com/index.html'),
+            Uri.parse('http:worker.js'),
+          ),
+          isFalse,
+        );
+        expect(
+          isCrossOriginWorkerUri(
+            Uri.parse('https:///index.html'),
+            Uri.parse('https://cdn.example.com/worker.js'),
+          ),
+          isFalse,
+        );
+        final comp = FastLottieComposition.fromJson(fixture('static'));
+        expect(debugForkRasterScene(comp).contentKey, comp.contentKey);
+        final session = FastLottieSoftwareSession(
+          comp,
+          pixelWidth: 16,
+          pixelHeight: 16,
+        );
+        try {
+          expect(session.renderFrame(0).length, 16 * 16);
+        } finally {
+          session.dispose();
+        }
+        final bgra = debugRenderSoftwareFrame(
+          comp,
+          0,
+          pixelWidth: 16,
+          pixelHeight: 16,
+        );
+        expect(bgra.length, 16 * 16 * 4);
+      },
+    );
   });
 }

@@ -17,7 +17,7 @@ Pure-Dart 2D vector geometry and CPU software rasterization with optional native
 
 ## Installation
 
-Requires **Dart `^3.14.0`**.
+Requires **Dart `^3.11.0`**.
 
 ```sh
 dart pub add fastvector
