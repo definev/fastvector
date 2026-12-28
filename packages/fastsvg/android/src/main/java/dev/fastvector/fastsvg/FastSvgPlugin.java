@@ -21,14 +21,19 @@ public final class FastSvgPlugin implements FlutterPlugin {
             }
             try {
                 switch (call.method) {
-                    case "start":
-                        close();
-                        PerformanceHintManager manager = binding.getApplicationContext()
-                                .getSystemService(PerformanceHintManager.class);
-                        if (manager != null) {
-                            session = Session.open(manager, ((Number) call.arguments).longValue());
+                    case "start": {
+                        long targetNs = ((Number) call.arguments).longValue();
+                        if (session != null) {
+                            session.updateTarget(targetNs);
+                        } else {
+                            PerformanceHintManager manager = binding.getApplicationContext()
+                                    .getSystemService(PerformanceHintManager.class);
+                            if (manager != null) {
+                                session = Session.open(manager, targetNs);
+                            }
                         }
                         break;
+                    }
                     case "paint":
                         if (session != null) session.report(((Number) call.arguments).longValue());
                         break;
@@ -70,6 +75,10 @@ public final class FastSvgPlugin implements FlutterPlugin {
             PerformanceHintManager.Session handle =
                     manager.createHintSession(new int[]{Process.myTid()}, targetNs);
             return handle == null ? null : new Session(handle);
+        }
+
+        void updateTarget(long targetNs) {
+            handle.updateTargetWorkDuration(targetNs);
         }
 
         void report(long nanos) {

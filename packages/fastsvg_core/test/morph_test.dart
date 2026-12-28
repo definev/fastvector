@@ -673,6 +673,210 @@ void main() {
         }
       },
     );
+
+    test(
+      'compactForDraw losslessly compacts closed polygons and polylines',
+      () {
+        final triangle = DartVectorPath()
+          ..moveTo(12, 2)
+          ..lineTo(22, 20)
+          ..lineTo(2, 20)
+          ..close();
+        final square = _rectPath(4, 4, 16, 16);
+        final plan = MorphPathPlan.fromPaths(triangle, square, pointCount: 64);
+        final compact = plan.compactForDraw();
+        expect(compact.items.single.source.length ~/ 2, lessThanOrEqualTo(10));
+        expect(plan.items.single.source.length ~/ 2, 64);
+
+        final pFull = DartVectorPath();
+        final pCompact = DartVectorPath();
+        for (final t in const [0.0, 0.25, 0.5, 0.75, 1.0]) {
+          plan.writeToPath(t, pFull, collinearTolerance: 0.03);
+          compact.writeToPath(t, pCompact, collinearTolerance: 0.03);
+          expect(
+            pCompact.getBounds().left,
+            closeTo(pFull.getBounds().left, 1e-4),
+          );
+          expect(
+            pCompact.getBounds().top,
+            closeTo(pFull.getBounds().top, 1e-4),
+          );
+          expect(
+            pCompact.getBounds().right,
+            closeTo(pFull.getBounds().right, 1e-4),
+          );
+          expect(
+            pCompact.getBounds().bottom,
+            closeTo(pFull.getBounds().bottom, 1e-4),
+          );
+        }
+      },
+    );
+
+    test('open-to-closed morph curls smoothly without an abrupt t=0.85 jump', () {
+      const lineSvg =
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
+          'fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round">'
+          '<line x1="4" y1="12" x2="20" y2="12"/>'
+          '</svg>';
+      const circleSvg =
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
+          'fill="none" stroke="#ffffff" stroke-width="2">'
+          '<circle cx="12" cy="12" r="7"/>'
+          '</svg>';
+      final plan = FastSvgMorphPlan.fromStrings(lineSvg, circleSvg);
+      final before = _countNonZeroPixels(_renderMorphPixels(plan, 0.84));
+      final after = _countNonZeroPixels(_renderMorphPixels(plan, 0.86));
+      // Smooth continuous curling should not suddenly draw a long closing chord.
+      expect((after - before).abs(), lessThan(before * 0.1));
+    });
+
+    test(
+      'disjoint CW and CCW islands in one nonZero path do not invert mid-morph',
+      () {
+        const mixedSvg =
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            '<path fill="#ffffff" d="M2 6 H10 V18 H2 Z M14 6 V18 H22 V6 Z"/>'
+            '</svg>';
+        const uniformSvg =
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            '<path fill="#ffffff" d="M2 6 H10 V18 H2 Z M14 6 H22 V18 H14 Z"/>'
+            '</svg>';
+        final plan = FastSvgMorphPlan.fromStrings(mixedSvg, uniformSvg);
+        final p0 = _countNonZeroPixels(_renderMorphPixels(plan, 0.0));
+        final pMid = _countNonZeroPixels(_renderMorphPixels(plan, 0.5));
+        // Both islands stay full area instead of twisting through a bowtie.
+        expect(pMid, greaterThan((p0 * 0.9).round()));
+      },
+    );
+
+    test('scene-level rigid alignment keeps rotating multi-layer arrow locked', () {
+      const arrowRight =
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
+          'fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round">'
+          '<line id="shaft" x1="5" y1="12" x2="19" y2="12"/>'
+          '<path id="head" d="M13 6 L19 12 L13 18"/>'
+          '</svg>';
+      const arrowDown =
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
+          'fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round">'
+          '<line id="shaft" x1="12" y1="5" x2="12" y2="19"/>'
+          '<path id="head" d="M18 13 L12 19 L6 13"/>'
+          '</svg>';
+      final plan = FastSvgMorphPlan.fromStrings(arrowRight, arrowDown);
+      // At t = 0.5 (45 deg rotation), the arrow tip orbits at radius 7 around
+      // (12, 12) -> (12 + 7*cos(45°), 12 + 7*sin(45°)) = (16.95, 16.95).
+      final pixels = _renderMorphPixels(plan, 0.5, width: 96, height: 96);
+      // Sample around pixel (16.95/24*96, 16.95/24*96) = (68, 68).
+      var hits = 0;
+      for (var y = 66; y <= 70; y++) {
+        for (var x = 66; x <= 70; x++) {
+          if (pixels[(y * 96 + x) * 4 + 3] > 128) hits++;
+        }
+      }
+      expect(hits, greaterThan(5));
+    });
+
+    test(
+      'interpolates linear gradients smoothly instead of flattening to solid',
+      () {
+        const gradA =
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+            '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="0">'
+            '<stop offset="0" stop-color="#ff0000"/>'
+            '<stop offset="1" stop-color="#0000ff"/>'
+            '</linearGradient></defs>'
+            '<rect x="4" y="4" width="56" height="56" fill="url(#g)"/>'
+            '</svg>';
+        const gradB =
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+            '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="0">'
+            '<stop offset="0" stop-color="#ffff00"/>'
+            '<stop offset="1" stop-color="#00ffff"/>'
+            '</linearGradient></defs>'
+            '<rect x="4" y="4" width="56" height="56" fill="url(#g)"/>'
+            '</svg>';
+        final plan = FastSvgMorphPlan.fromStrings(gradA, gradB);
+        final px = _renderMorphPixels(plan, 0.5, width: 64, height: 64);
+        final leftOffset = (32 * 64 + 10) * 4;
+        final rightOffset = (32 * 64 + 54) * 4;
+        // Left side should be reddish/yellowish (high R, low B); right side
+        // should be bluish/cyanish (high B, low R).
+        expect(px[leftOffset + 2], greaterThan(180)); // R
+        expect(px[leftOffset], lessThan(80)); // B
+        expect(px[rightOffset], greaterThan(180)); // B
+        expect(px[rightOffset + 2], lessThan(80)); // R
+      },
+    );
+
+    test(
+      'applies palette, idOverrides, group id inheritance, and round dots mid-morph',
+      () {
+        const svgA =
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            '<g id="badge"><rect x="2" y="2" width="20" height="20" fill="#ff0000"/></g>'
+            '</svg>';
+        const svgB =
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            '<g id="badge"><circle cx="12" cy="12" r="10" fill="#0000ff"/></g>'
+            '</svg>';
+        final plan = FastSvgMorphPlan.fromStrings(svgA, svgB);
+
+        // Monochrome green palette overrides both endpoints at t = 0.5.
+        final palPx = _renderMorphPixels(
+          plan,
+          0.5,
+          context: const FastSvgDrawContext(
+            palette: FastSvgPalette.monochrome(Color32(0xFF00FF00)),
+          ),
+        );
+        final center = (32 * 64 + 32) * 4;
+        expect(palPx[center + 1], greaterThan(230)); // G
+        expect(palPx[center + 2], lessThan(20)); // R
+        expect(palPx[center], lessThan(20)); // B
+
+        // idOverrides matches the inherited <g id="badge">.
+        final ovPx = _renderMorphPixels(
+          plan,
+          0.5,
+          context: const FastSvgDrawContext(
+            idOverrides: {
+              'badge': FastSvgNodeOverride(fill: Color32(0xFF0000FF)),
+            },
+          ),
+        );
+        expect(ovPx[center], greaterThan(230)); // B
+        expect(ovPx[center + 2], lessThan(20)); // R
+
+        // Zero-length round-cap dot stays visible at t = 0.5.
+        const dotSvg =
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
+            'fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round">'
+            '<path d="M12 12 L12 12"/>'
+            '</svg>';
+        final dotPlan = FastSvgMorphPlan.fromStrings(dotSvg, dotSvg);
+        expect(
+          _countNonZeroPixels(_renderMorphPixels(dotPlan, 0.5)),
+          greaterThan(10),
+        );
+      },
+    );
+
+    test(
+      'directional velocity projection reverses sign when retargeting back to source',
+      () {
+        final sceneA = FastSvgDocument.parse(playSvg);
+        final sceneB = FastSvgDocument.parse(stopSvg);
+        final planAB = FastSvgMorphPlan(from: sceneA, to: sceneB);
+
+        final snap = planAB.snapshot(0.5, velocity: 4.0);
+        final reversePlan = FastSvgMorphPlan.fromSnapshot(snap, sceneA);
+        final continuePlan = FastSvgMorphPlan.fromSnapshot(snap, sceneB);
+
+        expect(reversePlan.projectedVelocity, lessThan(-2.0));
+        expect(continuePlan.projectedVelocity, greaterThan(2.0));
+      },
+    );
   });
 }
 

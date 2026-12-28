@@ -16,7 +16,8 @@ final class FastSvgMorphFrames {
     List<double> progress, {
     this.context = const FastSvgDrawContext(),
   }) : progress = List.unmodifiable(progress),
-       _scratch = plan.createScratch() {
+       _scratch = plan.createScratch(),
+       _pictures = List<ui.Picture?>.filled(progress.length, null) {
     if (!size.isFinite || size.isEmpty) throw ArgumentError.value(size, 'size');
     if (progress.isEmpty || !progress.every((t) => t.isFinite)) {
       throw ArgumentError.value(progress, 'progress');
@@ -28,12 +29,33 @@ final class FastSvgMorphFrames {
   final List<double> progress;
   final FastSvgDrawContext context;
   final FastSvgMorphScratch _scratch;
-  final _pictures = <int, ui.Picture>{};
+  final List<ui.Picture?> _pictures;
+  int _recordedCount = 0;
   bool _disposed = false;
 
-  int get recordedCount => _pictures.length;
-  int get approximateBytes =>
-      _pictures.values.fold(0, (sum, p) => sum + p.approximateBytesUsed);
+  int get recordedCount => _recordedCount;
+  int get approximateBytes {
+    var sum = 0;
+    for (final p in _pictures) {
+      if (p != null) sum += p.approximateBytesUsed;
+    }
+    return sum;
+  }
+
+  /// Returns the index in [progress] whose sample is closest to [t].
+  int nearestIndex(double t) {
+    if (progress.length == 1) return 0;
+    var bestIndex = 0;
+    var bestDiff = (progress[0] - t).abs();
+    for (var i = 1; i < progress.length; i++) {
+      final diff = (progress[i] - t).abs();
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIndex = i;
+      }
+    }
+    return bestIndex;
+  }
 
   /// Records missing samples after paint, sharing one time and count budget
   /// across all supplied animations. Each picture is atomic, so the last
@@ -68,12 +90,15 @@ final class FastSvgMorphFrames {
           (checked == 0 || clock.elapsedMicroseconds < budget.inMicroseconds)) {
         checked++;
         final frames = active[cursor];
-        if (!frames._disposed && !frames._pictures.containsKey(sample)) {
+        if (!frames._disposed &&
+            sample < frames._pictures.length &&
+            frames._pictures[sample] == null) {
           frames._pictures[sample] = frames._record(sample);
+          frames._recordedCount++;
           recorded++;
         }
         if (frames._disposed ||
-            frames.recordedCount == frames.progress.length) {
+            frames._recordedCount == frames.progress.length) {
           active.removeAt(cursor);
         } else {
           cursor++;
@@ -112,19 +137,34 @@ final class FastSvgMorphFrames {
   /// Draws exactly the supplied progress sample at [index] without rounding.
   void draw(ui.Canvas canvas, int index, ui.Offset origin) {
     if (_disposed) throw StateError('Morph frames disposed');
-    final picture = _pictures[index] ??= _record(index);
+    var picture = _pictures[index];
+    if (picture == null) {
+      picture = _record(index);
+      _pictures[index] = picture;
+      _recordedCount++;
+    }
+    if (origin == ui.Offset.zero) {
+      canvas.drawPicture(picture);
+      return;
+    }
     canvas.save();
     canvas.translate(origin.dx, origin.dy);
     canvas.drawPicture(picture);
     canvas.restore();
   }
 
+  /// Draws the recorded sample nearest to continuous progress [t].
+  void drawAt(ui.Canvas canvas, double t, [ui.Offset origin = ui.Offset.zero]) {
+    draw(canvas, nearestIndex(t), origin);
+  }
+
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    for (final picture in _pictures.values) {
-      picture.dispose();
+    for (var i = 0; i < _pictures.length; i++) {
+      _pictures[i]?.dispose();
+      _pictures[i] = null;
     }
-    _pictures.clear();
+    _recordedCount = 0;
   }
 }

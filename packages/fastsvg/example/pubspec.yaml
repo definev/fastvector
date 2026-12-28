@@ -10,7 +10,7 @@ environment:
 resolution: workspace
 
 dependencies:
-  fastsvg: ^0.2.1
+  fastsvg: ^0.3.0
   fastvector: ^0.2.3
   fastvector_flutter: ^0.2.3
   flutter:

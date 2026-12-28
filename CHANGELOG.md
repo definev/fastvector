@@ -1,3 +1,15 @@
+## FastSVG 0.3.0 (`fastsvg_core 0.3.0`, `fastsvg 0.3.0`)
+
+### fastsvg_core 0.3.0
+- Added optimal circular seam alignment and inclusive `[0..1]` loop sampling for open ↔ closed contour morphs, independent `nonZero` root-tree winding canonicalization, and scene-level rigid-block alignment across multi-layer icons.
+- Added linear/radial gradient morphing (including gradient ↔ solid), LUT-accelerated premultiplied Oklab color interpolation, mid-morph `palette` / `idOverrides` / `classOverrides` / `<g id>` / `non-scaling-stroke` / `paint-order` / `mix-blend-mode` / `preserveAspectRatio` / zero-length round-dot support, and directional spring velocity projection (`snapshot(..., velocity: v)` → `projectedVelocity`).
+- Generalized lossless plan-time piecewise-linear vertex compaction (`MorphPathPlan.compactForDraw`), fused single-pass zero-allocation `writeToPath`, eliminated per-layer closures and `tint` paint allocations, and pruned faint ghost layers during continuous retargeting (`peak_layers` 29 → 17).
+
+### fastsvg 0.3.0
+- **Breaking:** Renamed `AnimatedFastSvgMorph` to `AnimatedFastSvg`.
+- Added `FastSvgSource` (`scene`, `string`, `memory`, `asset`, `file`, `filePath`, `network`), async auto-morphing constructors (`AnimatedFastSvg.asset`, `.file`, `.network`, `.memory`, `.source`), and controlled `FastSvgMorph.assets`, `.files`, `.networks`, `.sources`, and `.frames` backed by `FastSvgSceneCache`, `FastSvgCancelToken`, `placeholderBuilder`, and `errorBuilder` (with `retry`).
+- Added `palette`, `idOverrides`, and `classOverrides` support to `AnimatedFastSvg` and `FastSvgMorph`, C1-continuous directional spring velocity projection on interruption/reversal, fixed-list `FastSvgMorphFrames` with `nearestIndex`/`drawAt`, and `updateTargetWorkDuration` on Android `FastSvgPlugin`.
+
 ## 2.2.1 (Workspace Release: `fastvector 0.2.3`, `fastvector_flutter 0.2.3`, `fastlottie_core 2.2.1`, `fastlottie 2.2.1`, `fastsvg_core 0.2.1`, `fastsvg 0.2.1`)
 
 ### SDK & Dependency Compatibility
