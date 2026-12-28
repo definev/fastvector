@@ -1,3 +1,12 @@
+## 0.3.0
+
+- **Breaking:** Renamed `AnimatedFastSvgMorph` to `AnimatedFastSvg`.
+- Added `FastSvgSource` sealed union (`scene`, `string`, `memory`, `asset`, `file`, `filePath`, `network`) and async auto-morphing constructors `AnimatedFastSvg.asset`, `AnimatedFastSvg.file`, `AnimatedFastSvg.network`, `AnimatedFastSvg.memory`, and `AnimatedFastSvg.source` backed by `FastSvgSceneCache`, `FastSvgCancelToken`, `placeholderBuilder`, and `errorBuilder` (with `retry`).
+- Added `FastSvgMorph.assets`, `FastSvgMorph.files`, `FastSvgMorph.networks`, `FastSvgMorph.sources`, and `FastSvgMorph.frames` for controlled transitions across all source types and discrete frame caches.
+- Added `palette`, `idOverrides`, and `classOverrides` runtime styling support to `AnimatedFastSvg` and `FastSvgMorph` so overrides no longer pop at `t = 0` or `t = 1`.
+- Enabled C1-continuous directional spring velocity projection across mid-flight interruptions and direction reversals in `AnimatedFastSvg`.
+- Optimized `FastSvgMorphFrames` with fixed-length `List<ui.Picture?>` storage, zero-offset fast path, and `nearestIndex` / `drawAt` helpers; updated Android `FastSvgPlugin` to call `updateTargetWorkDuration` instead of recreating active ADPF hint sessions.
+
 ## 0.2.1
 
 - Lowered Dart SDK constraint from `^3.14.0` to `^3.11.0` and Flutter constraint from `>=3.50.0` to `>=3.47.0`.

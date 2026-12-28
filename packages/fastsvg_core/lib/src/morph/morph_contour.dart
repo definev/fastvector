@@ -21,6 +21,8 @@ final class MorphCubicContour {
     }
   }
 
+  MorphCubicContour._owned(this.points, {required this.isClosed});
+
   /// Packed coordinates in `[p0, c1, c2, p1, ...]` order.
   final Float64List points;
 
@@ -115,17 +117,26 @@ final class MorphContourBuilder {
     if (closed) {
       final startX = _points[0];
       final startY = _points[1];
-      if (_x != startX || _y != startY) {
+      final dx = _x - startX;
+      final dy = _y - startY;
+      final distSq = dx * dx + dy * dy;
+      if (distSq > 1e-24) {
         lineTo(startX, startY);
+      } else if (distSq > 0) {
+        _points[_points.length - 2] = startX;
+        _points[_points.length - 1] = startY;
       }
     }
+    final packed = Float64List(_points.length);
     for (var i = 0; i < _points.length; i++) {
-      if (!_points[i].isFinite) {
+      final v = _points[i];
+      if (!v.isFinite) {
         throw const FormatException('Non-finite cubic contour');
       }
+      packed[i] = v;
     }
     _finished = true;
-    return MorphCubicContour(Float64List.fromList(_points), isClosed: closed);
+    return MorphCubicContour._owned(packed, isClosed: closed);
   }
 
   void _requireActive() {
@@ -302,10 +313,7 @@ final class MorphShape {
   }) : contours = List<MorphSampledContour>.unmodifiable(contours),
        exactContours = exactContours == null
            ? null
-           : List<MorphCubicContour>.unmodifiable(<MorphCubicContour>[
-               for (final contour in exactContours)
-                 MorphCubicContour(contour.points, isClosed: contour.isClosed),
-             ]);
+           : List<MorphCubicContour>.unmodifiable(exactContours);
 
   /// Contours in deterministic topology order.
   final List<MorphSampledContour> contours;

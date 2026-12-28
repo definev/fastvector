@@ -362,7 +362,7 @@ class _MorphDemoState extends State<MorphDemo> {
                         340.0,
                       );
                       return spring
-                          ? AnimatedFastSvgMorph.scene(
+                          ? AnimatedFastSvg.scene(
                               scenes[_selected],
                               width: dim,
                               height: dim,

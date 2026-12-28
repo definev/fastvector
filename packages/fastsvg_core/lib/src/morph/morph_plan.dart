@@ -253,8 +253,10 @@ final class MorphPathPlan {
   }
 
   /// Writes the interpolated geometry at [t] directly into [target], resetting
-  /// [target] first. Pass reusable [scratch] from [allocateOutput] to avoid
-  /// per-frame allocations.
+  /// [target] first.
+  ///
+  /// Interpolation and simplification are fused in a single pass with zero
+  /// per-frame allocations (even when [scratch] is omitted).
   ///
   /// Returns `true` if at least one non-empty contour was emitted.
   ///
@@ -269,6 +271,9 @@ final class MorphPathPlan {
   /// With positive [collinearTolerance], [strokeTolerance] optionally removes
   /// isolated shallow joins within that extra distance in output coordinates.
   /// Intended for round strokes without a fill.
+  /// When [preserveDegeneratePoints] is `true`, non-collapsed zero-length
+  /// contours (such as round-cap SVG dots) emit a degenerate zero-length
+  /// segment so round/square line caps remain visible throughout the morph.
   bool writeToPath(
     double t,
     VectorPath target, {
@@ -280,23 +285,67 @@ final class MorphPathPlan {
     double strokeTolerance = 0.0,
     double minTotalLength = 0.0,
     bool skipCollapsedDegenerate = false,
+    bool preserveDegeneratePoints = false,
   }) {
-    final buffers = scratch ?? allocateOutput();
-    interpolate(t, buffers, transform: transform);
+    if (!t.isFinite) {
+      throw ArgumentError.value(t, 't', 'Must be finite');
+    }
+    final boundedT = t.clamp(-0.25, 1.25).toDouble();
     target
       ..reset()
       ..fillType = fillRule ?? this.fillRule;
 
     final minSegSq = minSegmentLength * minSegmentLength;
+    final colTolSq = collinearTolerance * collinearTolerance;
+    final strokeTolSq = strokeTolerance * strokeTolerance;
+    final hasShear = transform.b != 0 || transform.c != 0;
+    final xfA = transform.a, xfB = transform.b;
+    final xfC = transform.c, xfD = transform.d;
+    final xfTx = transform.tx, xfTy = transform.ty;
     var emittedAnyContour = false;
 
     for (var i = 0; i < items.length; i++) {
       final item = items[i];
-      final pts = buffers[i];
-      if (pts.length < 4) continue;
+      final src = item.sourceCentered;
+      final dst = item.targetInSourceFrame;
+      final len = src.length;
+      if (len < 4) continue;
 
-      final startX = pts[0];
-      final startY = pts[1];
+      final effectiveT = (item.sourceCollapsed || item.targetCollapsed)
+          ? boundedT.clamp(0.0, 1.0).toDouble()
+          : boundedT;
+      final scale = _scaleAt(item.logScale, effectiveT);
+      final angle = item.theta * effectiveT;
+      final cosine = math.cos(angle) * scale;
+      final sine = math.sin(angle) * scale;
+      final double centerX;
+      final double centerY;
+      if (item.blockOffset case final offset?) {
+        final drift = item.blockDrift!;
+        centerX =
+            item.sourceCentroid.$1 +
+            drift.$1 * effectiveT +
+            (offset.$1 * cosine - offset.$2 * sine - offset.$1);
+        centerY =
+            item.sourceCentroid.$2 +
+            drift.$2 * effectiveT +
+            (offset.$1 * sine + offset.$2 * cosine - offset.$2);
+      } else {
+        centerX =
+            item.sourceCentroid.$1 +
+            (item.targetCentroid.$1 - item.sourceCentroid.$1) * effectiveT;
+        centerY =
+            item.sourceCentroid.$2 +
+            (item.targetCentroid.$2 - item.sourceCentroid.$2) * effectiveT;
+      }
+
+      // Compute vertex 0 in destination coordinates.
+      final lx0 = src[0] + (dst[0] - src[0]) * effectiveT;
+      final ly0 = src[1] + (dst[1] - src[1]) * effectiveT;
+      final u0 = centerX + lx0 * cosine - ly0 * sine;
+      final v0 = centerY + lx0 * sine + ly0 * cosine;
+      final startX = hasShear ? xfA * u0 + xfC * v0 + xfTx : xfA * u0 + xfTx;
+      final startY = hasShear ? xfB * u0 + xfD * v0 + xfTy : xfD * v0 + xfTy;
 
       // Measure total contour length in output space so degenerate collapsed
       // strokes are never submitted to the rasterizer.
@@ -306,9 +355,13 @@ final class MorphPathPlan {
         var total = 0.0;
         var prevX = startX;
         var prevY = startY;
-        for (var k = 2; k < pts.length; k += 2) {
-          final x = pts[k];
-          final y = pts[k + 1];
+        for (var k = 2; k < len; k += 2) {
+          final lx = src[k] + (dst[k] - src[k]) * effectiveT;
+          final ly = src[k + 1] + (dst[k + 1] - src[k + 1]) * effectiveT;
+          final u = centerX + lx * cosine - ly * sine;
+          final v = centerY + lx * sine + ly * cosine;
+          final x = hasShear ? xfA * u + xfC * v + xfTx : xfA * u + xfTx;
+          final y = hasShear ? xfB * u + xfD * v + xfTy : xfD * v + xfTy;
           final dx = x - prevX;
           final dy = y - prevY;
           total += math.sqrt(dx * dx + dy * dy);
@@ -331,10 +384,14 @@ final class MorphPathPlan {
       var lastY = startY;
       var buffered = false;
 
-      for (var k = 2; k < pts.length; k += 2) {
-        final x = pts[k];
-        final y = pts[k + 1];
-        final isLast = k + 2 == pts.length;
+      for (var k = 2; k < len; k += 2) {
+        final lx = src[k] + (dst[k] - src[k]) * effectiveT;
+        final ly = src[k + 1] + (dst[k + 1] - src[k + 1]) * effectiveT;
+        final u = centerX + lx * cosine - ly * sine;
+        final v = centerY + lx * sine + ly * cosine;
+        final x = hasShear ? xfA * u + xfC * v + xfTx : xfA * u + xfTx;
+        final y = hasShear ? xfB * u + xfD * v + xfTy : xfD * v + xfTy;
+        final isLast = k + 2 == len;
 
         final refX = hasPending ? pendingX : anchorX;
         final refY = hasPending ? pendingY : anchorY;
@@ -378,8 +435,7 @@ final class MorphPathPlan {
         final isCollinear =
             chordLenSq > 1e-12 &&
             isMonotonic &&
-            (cross * cross) <=
-                collinearTolerance * collinearTolerance * chordLenSq;
+            (cross * cross) <= colTolSq * chordLenSq;
 
         if (!isCollinear) {
           if (!started) {
@@ -397,8 +453,7 @@ final class MorphPathPlan {
               final cx = ux + vx, cy = uy + vy;
               if (forward <= 0 ||
                   turn.abs() > 0.25 * forward ||
-                  turn * turn >
-                      strokeTolerance * strokeTolerance * (cx * cx + cy * cy)) {
+                  turn * turn > strokeTolSq * (cx * cx + cy * cy)) {
                 target.lineTo(anchorX, anchorY);
               }
               target.lineTo(pendingX, pendingY);
@@ -429,11 +484,22 @@ final class MorphPathPlan {
         }
       }
 
+      if (!started &&
+          preserveDegeneratePoints &&
+          !(skipCollapsedDegenerate &&
+              (item.sourceCollapsed || item.targetCollapsed))) {
+        target
+          ..moveTo(startX, startY)
+          ..lineTo(startX, startY);
+        started = true;
+      }
+
       if (started) {
-        // When morphing open -> closed, let the curve curl smoothly into a loop
-        // and seal the final segment only near the end instead of drawing a
-        // straight chord across an open line at frame 1.
-        final shouldClose = item.isClosed && (item.sourceClosed || t >= 0.85);
+        // Closed <-> closed contours stay closed throughout. Open <-> closed
+        // contours sample the closed endpoint as an inclusive 0..1 loop so the
+        // curve curls seamlessly into/out of a loop; seal the seam join once
+        // the endpoints meet at t >= 0.999.
+        final shouldClose = item.isClosed && (item.sourceClosed || t >= 0.999);
         if (shouldClose) {
           target.close();
         }
@@ -449,10 +515,30 @@ final class MorphPathPlan {
     interpolatedCopy(t),
     isClosed: <bool>[
       for (final item in items)
-        item.isClosed && (item.sourceClosed || t >= 0.85),
+        item.isClosed && (item.sourceClosed || t >= 0.999),
     ],
     fillRule: fillRule,
   );
+
+  /// Returns a draw-optimized copy of this plan with interior vertices that
+  /// remain strictly collinear at matching affine parameter across both
+  /// endpoints removed losslessly.
+  ///
+  /// The original plan should still be retained for [snapshot] so retargets
+  /// keep full sampling density.
+  MorphPathPlan compactForDraw() {
+    List<MorphPathPlanItem>? compacted;
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
+      final reduced = _compactItemLinearRuns(item);
+      if (!identical(reduced, item)) {
+        compacted ??= List<MorphPathPlanItem>.of(items);
+        compacted[i] = reduced;
+      }
+    }
+    if (compacted == null) return this;
+    return MorphPathPlan(compacted, fillRule: fillRule);
+  }
 }
 
 /// Builds a topology-aware [MorphPathPlan] between [source] and [target].
@@ -477,9 +563,6 @@ MorphPathPlan buildMorphPathPlan(MorphShape source, MorphShape target) {
     final targetClosed = targetCollapsed
         ? source.contours[sourceIndex!].isClosed
         : target.contours[targetIndex].isClosed;
-    // If either contour is closed and the other is open, treat alignment as
-    // open-traversal (so we don't spin an open stroke) while honoring target's
-    // closedness at rest.
     final alignAsClosed = sourceClosed && targetClosed;
     final emitClosed = targetClosed;
 
@@ -496,13 +579,22 @@ MorphPathPlan buildMorphPathPlan(MorphShape source, MorphShape target) {
           )
         : _pointsAtCardinality(target, targetIndex, pointCount);
 
-    final alignment = alignAsClosed
-        ? _alignClosedPair(
-            sourcePoints,
-            targetPoints,
-            allowTargetReversal: target.fillRule == FillRule2D.evenOdd,
-          )
-        : _alignOpenPair(sourcePoints, targetPoints);
+    final _Alignment alignment;
+    if (alignAsClosed) {
+      alignment = _alignClosedPair(
+        sourcePoints,
+        targetPoints,
+        allowTargetReversal: target.fillRule == FillRule2D.evenOdd,
+      );
+    } else if (sourceClosed != targetClosed) {
+      alignment = _alignOpenClosedPair(
+        sourcePoints,
+        targetPoints,
+        sourceIsClosed: sourceClosed,
+      );
+    } else {
+      alignment = _alignOpenPair(sourcePoints, targetPoints);
+    }
 
     items.add(
       _createItem(
@@ -516,7 +608,7 @@ MorphPathPlan buildMorphPathPlan(MorphShape source, MorphShape target) {
   }
   if (items.length > 1 &&
       items.every((item) => !item.sourceCollapsed && !item.targetCollapsed)) {
-    _applyGlobalAlignment(items);
+    applyMorphGlobalAlignment(items);
   }
   return MorphPathPlan(items, fillRule: target.fillRule);
 }
@@ -941,6 +1033,144 @@ _Alignment _alignOpenPair(Float64List source, Float64List target) {
   );
 }
 
+_Alignment _alignOpenClosedPair(
+  Float64List source,
+  Float64List target, {
+  required bool sourceIsClosed,
+}) {
+  final open = sourceIsClosed ? target : source;
+  final closed = sourceIsClosed ? source : target;
+  final openCentroid = _centroid(open);
+  final closedCentroid = _centroid(closed);
+  final openEnergy = _pointEnergy(open, openCentroid);
+  final closedEnergy = _pointEnergy(closed, closedCentroid);
+  if (openEnergy <= _energyEpsilon || closedEnergy <= _energyEpsilon) {
+    final opened = _openClosedLoop(closed);
+    return _Alignment(
+      source: sourceIsClosed ? opened : source,
+      target: sourceIsClosed ? Float64List.fromList(target) : opened,
+      sourceCentroid: sourceIsClosed ? _centroid(opened) : openCentroid,
+      targetCentroid: sourceIsClosed ? openCentroid : _centroid(opened),
+      similarity: const _Similarity(theta: 0, scale: 1, residual: 0),
+      isDegenerateEndpoint: true,
+    );
+  }
+
+  final pointCount = open.length ~/ 2;
+  var bestScore = double.infinity;
+  var bestOffset = 0;
+  var bestReversed = false;
+  final useFft =
+      pointCount >= _minimumFftAlignmentPointCount && _isPowerOfTwo(pointCount);
+
+  for (final reversed in const <bool>[false, true]) {
+    final shortlist = useFft
+        ? _alignmentShortlist(
+            _fftAlignmentScores(
+              open,
+              closed,
+              openCentroid,
+              closedCentroid,
+              openEnergy,
+              closedEnergy,
+              reversed: reversed,
+            ),
+          )
+        : null;
+    for (var offset = 0; offset < pointCount; offset++) {
+      if (shortlist != null && shortlist[offset] == 0) continue;
+      final similarity = _procrustesShifted(
+        open,
+        closed,
+        openCentroid,
+        closedCentroid,
+        reversed: reversed,
+        offset: offset,
+        precomputedSourceEnergy: openEnergy,
+        precomputedTargetEnergy: closedEnergy,
+      );
+      final score = _alignmentScore(similarity);
+      if (score < bestScore) {
+        bestScore = score;
+        bestOffset = offset;
+        bestReversed = reversed;
+      }
+    }
+  }
+
+  final rotatedClosed = _orientedPoints(
+    closed,
+    reversed: bestReversed,
+    offset: bestOffset,
+  );
+  final openedClosed = _openClosedLoop(rotatedClosed);
+  final effectiveSource = sourceIsClosed ? openedClosed : source;
+  final effectiveTarget = sourceIsClosed ? target : openedClosed;
+  final srcCentroid = _centroid(effectiveSource);
+  final dstCentroid = _centroid(effectiveTarget);
+  final similarity = _procrustesShifted(
+    effectiveSource,
+    effectiveTarget,
+    srcCentroid,
+    dstCentroid,
+    reversed: false,
+    offset: 0,
+  );
+  return _Alignment(
+    source: effectiveSource,
+    target: Float64List.fromList(effectiveTarget),
+    sourceCentroid: srcCentroid,
+    targetCentroid: dstCentroid,
+    similarity: similarity,
+  );
+}
+
+/// Converts a closed loop of `N` vertices into an open `N`-vertex polyline
+/// spanning the full perimeter `0..1` inclusive so `result[N-1] == result[0]`.
+Float64List _openClosedLoop(Float64List closed) {
+  final n = closed.length ~/ 2;
+  if (n < 2) return Float64List.fromList(closed);
+  final cumulative = Float64List(n + 1);
+  var total = 0.0;
+  for (var i = 0; i < n; i++) {
+    final next = i + 1 == n ? 0 : i + 1;
+    final dx = closed[2 * next] - closed[2 * i];
+    final dy = closed[2 * next + 1] - closed[2 * i + 1];
+    total += math.sqrt(dx * dx + dy * dy);
+    cumulative[i + 1] = total;
+  }
+  final output = Float64List(closed.length);
+  if (total <= _energyEpsilon) {
+    for (var i = 0; i < n; i++) {
+      output[2 * i] = closed[0];
+      output[2 * i + 1] = closed[1];
+    }
+    return output;
+  }
+  final divisor = n - 1;
+  var edge = 0;
+  output[0] = closed[0];
+  output[1] = closed[1];
+  for (var i = 1; i < divisor; i++) {
+    final dist = total * i / divisor;
+    while (edge + 1 < n && cumulative[edge + 1] < dist) {
+      edge++;
+    }
+    final edgeStart = cumulative[edge];
+    final edgeLen = cumulative[edge + 1] - edgeStart;
+    final localT = edgeLen > _energyEpsilon ? (dist - edgeStart) / edgeLen : 0;
+    final next = edge + 1 == n ? 0 : edge + 1;
+    output[2 * i] =
+        closed[2 * edge] + (closed[2 * next] - closed[2 * edge]) * localT;
+    output[2 * i + 1] =
+        closed[2 * edge + 1] +
+        (closed[2 * next + 1] - closed[2 * edge + 1]) * localT;
+  }
+  output[2 * divisor] = closed[0];
+  output[2 * divisor + 1] = closed[1];
+  return output;
+}
+
 _Alignment _alignClosedPair(
   Float64List source,
   Float64List target, {
@@ -990,6 +1220,8 @@ _Alignment _alignClosedPair(
       targetCentroid,
       reversed: reversed,
       offset: offset,
+      precomputedSourceEnergy: sourceEnergy,
+      precomputedTargetEnergy: targetEnergy,
     );
     final score = _alignmentScore(similarity);
     if (score < bestScore) {
@@ -1214,7 +1446,11 @@ MorphPathPlanItem _createItem(
   );
 }
 
-void _applyGlobalAlignment(List<MorphPathPlanItem> items) {
+/// Detects whether [items] undergo a coherent global rigid similarity
+/// transform (rotation + uniform scale + translation) and locks their
+/// trajectories together so multi-contour paths and multi-layer icons rotate
+/// without detaching along straight chords.
+void applyMorphGlobalAlignment(List<MorphPathPlanItem> items) {
   var sourceCenterX = 0.0;
   var sourceCenterY = 0.0;
   var targetCenterX = 0.0;
@@ -1379,32 +1615,56 @@ _Similarity _procrustesShifted(
   (double, double) targetCentroid, {
   required bool reversed,
   required int offset,
+  double? precomputedSourceEnergy,
+  double? precomputedTargetEnergy,
 }) {
   var xx = 0.0;
   var xy = 0.0;
   var yx = 0.0;
   var yy = 0.0;
-  var sourceEnergy = 0.0;
-  var targetEnergy = 0.0;
+  final hasEnergy =
+      precomputedSourceEnergy != null && precomputedTargetEnergy != null;
+  var sourceEnergy = precomputedSourceEnergy ?? 0.0;
+  var targetEnergy = precomputedTargetEnergy ?? 0.0;
   final pointCount = source.length ~/ 2;
   var targetPoint = reversed ? pointCount - 1 - offset : offset;
-  for (var sourcePoint = 0; sourcePoint < pointCount; sourcePoint++) {
-    final si = 2 * sourcePoint;
-    final ti = 2 * targetPoint;
-    final sx = source[si] - sourceCentroid.$1;
-    final sy = source[si + 1] - sourceCentroid.$2;
-    final tx = target[ti] - targetCentroid.$1;
-    final ty = target[ti + 1] - targetCentroid.$2;
-    xx += sx * tx;
-    xy += sx * ty;
-    yx += sy * tx;
-    yy += sy * ty;
-    sourceEnergy += sx * sx + sy * sy;
-    targetEnergy += tx * tx + ty * ty;
-    if (reversed) {
-      targetPoint = targetPoint == 0 ? pointCount - 1 : targetPoint - 1;
-    } else {
-      targetPoint = targetPoint + 1 == pointCount ? 0 : targetPoint + 1;
+  if (hasEnergy) {
+    for (var sourcePoint = 0; sourcePoint < pointCount; sourcePoint++) {
+      final si = 2 * sourcePoint;
+      final ti = 2 * targetPoint;
+      final sx = source[si] - sourceCentroid.$1;
+      final sy = source[si + 1] - sourceCentroid.$2;
+      final tx = target[ti] - targetCentroid.$1;
+      final ty = target[ti + 1] - targetCentroid.$2;
+      xx += sx * tx;
+      xy += sx * ty;
+      yx += sy * tx;
+      yy += sy * ty;
+      if (reversed) {
+        targetPoint = targetPoint == 0 ? pointCount - 1 : targetPoint - 1;
+      } else {
+        targetPoint = targetPoint + 1 == pointCount ? 0 : targetPoint + 1;
+      }
+    }
+  } else {
+    for (var sourcePoint = 0; sourcePoint < pointCount; sourcePoint++) {
+      final si = 2 * sourcePoint;
+      final ti = 2 * targetPoint;
+      final sx = source[si] - sourceCentroid.$1;
+      final sy = source[si + 1] - sourceCentroid.$2;
+      final tx = target[ti] - targetCentroid.$1;
+      final ty = target[ti + 1] - targetCentroid.$2;
+      xx += sx * tx;
+      xy += sx * ty;
+      yx += sy * tx;
+      yy += sy * ty;
+      sourceEnergy += sx * sx + sy * sy;
+      targetEnergy += tx * tx + ty * ty;
+      if (reversed) {
+        targetPoint = targetPoint == 0 ? pointCount - 1 : targetPoint - 1;
+      } else {
+        targetPoint = targetPoint + 1 == pointCount ? 0 : targetPoint + 1;
+      }
     }
   }
   return _similarityFromCorrelation(
@@ -1552,4 +1812,121 @@ final class _Similarity {
   final double theta;
   final double scale;
   final double residual;
+}
+
+const _compactionEpsilonSq = 1e-18;
+
+bool _collinearParamMatch(
+  Float64List a,
+  Float64List b,
+  int i0,
+  int i1,
+  int i2,
+) {
+  final ax0 = a[i0], ay0 = a[i0 + 1];
+  final adx = a[i2] - ax0, ady = a[i2 + 1] - ay0;
+  final alenSq = adx * adx + ady * ady;
+
+  final bx0 = b[i0], by0 = b[i0 + 1];
+  final bdx = b[i2] - bx0, bdy = b[i2 + 1] - by0;
+  final blenSq = bdx * bdx + bdy * bdy;
+
+  final double u;
+  if (alenSq > 1e-18) {
+    final apx = a[i1] - ax0, apy = a[i1 + 1] - ay0;
+    u = (apx * adx + apy * ady) / alenSq;
+    if (u < 0.0 || u > 1.0) return false;
+    final ex = a[i1] - (ax0 + u * adx);
+    final ey = a[i1 + 1] - (ay0 + u * ady);
+    if (ex * ex + ey * ey > _compactionEpsilonSq) return false;
+  } else {
+    final ex = a[i1] - ax0, ey = a[i1 + 1] - ay0;
+    if (ex * ex + ey * ey > _compactionEpsilonSq) return false;
+    if (blenSq > 1e-18) {
+      final bpx = b[i1] - bx0, bpy = b[i1 + 1] - by0;
+      u = (bpx * bdx + bpy * bdy) / blenSq;
+      if (u < 0.0 || u > 1.0) return false;
+    } else {
+      u = 0.5;
+    }
+  }
+
+  final bx = b[i1] - (bx0 + u * bdx);
+  final by = b[i1 + 1] - (by0 + u * bdy);
+  return bx * bx + by * by <= _compactionEpsilonSq;
+}
+
+MorphPathPlanItem _compactItemLinearRuns(MorphPathPlanItem item) {
+  final src = item.sourceCentered;
+  final dst = item.targetInSourceFrame;
+  final n = src.length ~/ 2;
+  final minKeep = (item.isClosed && item.sourceClosed) ? 3 : 2;
+  if (n <= minKeep) return item;
+
+  final kept = <int>[0];
+  var anchor = 0;
+  var cand = 1;
+  while (cand < n - 1) {
+    final next = cand + 1;
+    var ok = true;
+    for (var m = anchor + 1; m <= cand; m++) {
+      if (!_collinearParamMatch(src, dst, 2 * anchor, 2 * m, 2 * next)) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) {
+      kept.add(cand);
+      anchor = cand;
+    }
+    cand = next;
+  }
+
+  // For closed loops, also check if the trailing run anchor..n-1 lies
+  // collinearly on the closing edge anchor -> 0.
+  var keepLast = true;
+  if (item.isClosed && item.sourceClosed && kept.length >= 3) {
+    var closingCollinear = true;
+    for (var m = anchor + 1; m < n; m++) {
+      if (!_collinearParamMatch(src, dst, 2 * anchor, 2 * m, 0)) {
+        closingCollinear = false;
+        break;
+      }
+    }
+    if (closingCollinear) {
+      keepLast = false;
+    }
+  }
+  if (keepLast) {
+    kept.add(n - 1);
+  }
+  if (kept.length >= n || kept.length < minKeep) return item;
+
+  Float64List gather(Float64List full) {
+    final out = Float64List(kept.length * 2);
+    for (var i = 0; i < kept.length; i++) {
+      final k = kept[i] * 2;
+      out[2 * i] = full[k];
+      out[2 * i + 1] = full[k + 1];
+    }
+    return out;
+  }
+
+  return MorphPathPlanItem(
+      source: gather(item.source),
+      sourceCentered: gather(src),
+      targetInSourceFrame: gather(dst),
+      orientedTarget: gather(item.orientedTarget),
+      sourceCentroid: item.sourceCentroid,
+      targetCentroid: item.targetCentroid,
+      theta: item.theta,
+      logScale: item.logScale,
+      residual: item.residual,
+      isClosed: item.isClosed,
+      sourceClosed: item.sourceClosed,
+      sourceCollapsed: item.sourceCollapsed,
+      targetCollapsed: item.targetCollapsed,
+    )
+    ..blockOffset = item.blockOffset
+    ..blockDrift = item.blockDrift;
 }

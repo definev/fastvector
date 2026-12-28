@@ -248,7 +248,7 @@ void main() {
       await t.pumpWidget(const MaterialApp(home: MorphDemo()));
       await t.pumpAndSettle();
 
-      expect(find.byType(AnimatedFastSvgMorph), findsOneWidget);
+      expect(find.byType(AnimatedFastSvg), findsOneWidget);
 
       // Tap shapes rapidly to verify mid-flight spring interruption.
       await t.tap(find.text('Pause'));

@@ -128,6 +128,7 @@ int _sampleRuns(
     var segment = start;
     var lastSegment = -1;
     var linear = false;
+    var lastT = 0.0;
     var accumulated = 0.0;
     for (var interval = 1; interval < intervalCount; interval++) {
       final target = runLength * interval / intervalCount;
@@ -140,6 +141,7 @@ int _sampleRuns(
       if (wrappedSegment != lastSegment) {
         lastSegment = wrappedSegment;
         linear = _isElevatedLine(points, wrappedSegment);
+        lastT = 0.0;
       }
       final segmentLength = lengths[wrappedSegment];
       final distance = target - accumulated;
@@ -147,7 +149,14 @@ int _sampleRuns(
           ? 0.0
           : linear
           ? (distance / segmentLength).clamp(0.0, 1.0)
-          : _invertArcLength(points, wrappedSegment, distance, segmentLength);
+          : _invertArcLength(
+              points,
+              wrappedSegment,
+              distance,
+              segmentLength,
+              minT: lastT,
+            );
+      lastT = t;
       _writePoint(points, wrappedSegment, t, output, 2 * writeIndex);
       writeIndex++;
     }
@@ -343,12 +352,40 @@ MorphShape sampledMorphShapeFromBuffers(
     final areas = <double>[
       for (final pts in closedPoints) _signedPolygonArea(pts),
     ];
+    final minX = Float64List(closedCount);
+    final minY = Float64List(closedCount);
+    final maxX = Float64List(closedCount);
+    final maxY = Float64List(closedCount);
+    for (var i = 0; i < closedCount; i++) {
+      final pts = closedPoints[i];
+      var lx = double.infinity, ly = double.infinity;
+      var rx = double.negativeInfinity, ry = double.negativeInfinity;
+      for (var k = 0; k < pts.length; k += 2) {
+        final x = pts[k], y = pts[k + 1];
+        if (x < lx) lx = x;
+        if (x > rx) rx = x;
+        if (y < ly) ly = y;
+        if (y > ry) ry = y;
+      }
+      minX[i] = lx;
+      minY[i] = ly;
+      maxX[i] = rx;
+      maxY[i] = ry;
+    }
+
     final parents = List<int?>.filled(closedCount, null);
     for (var child = 0; child < closedCount; child++) {
       int? parent;
       for (var candidate = 0; candidate < closedCount; candidate++) {
         if (candidate == child ||
             areas[candidate].abs() <= areas[child].abs()) {
+          continue;
+        }
+        // Reject disjoint bounding boxes in O(1) before ray-casting.
+        if (maxX[candidate] < minX[child] ||
+            minX[candidate] > maxX[child] ||
+            maxY[candidate] < minY[child] ||
+            minY[candidate] > maxY[child]) {
           continue;
         }
         if (!_polygonContainsAnyVertex(
@@ -411,13 +448,57 @@ MorphShape sampledMorphShapeFromBuffers(
 
     late final List<bool> reversed;
     if (fillRule == FillRule2D.nonZero) {
-      var reference = 0;
-      for (var i = 1; i < closedCount; i++) {
-        if (parents[i] == null && areas[i].abs() > areas[reference].abs()) {
-          reference = i;
+      // Canonicalize each spatially disjoint root tree independently so
+      // unrelated CW/CCW islands in one nonZero path never morph inside-out
+      // while overlapping root subpaths still preserve their relative winding.
+      final rootOf = List<int>.filled(closedCount, 0);
+      for (var i = 0; i < closedCount; i++) {
+        var r = i;
+        while (parents[r] != null) {
+          r = parents[r]!;
+        }
+        rootOf[i] = r;
+      }
+      final roots = <int>[
+        for (var i = 0; i < closedCount; i++)
+          if (parents[i] == null) i,
+      ];
+      final rootReverse = List<bool>.filled(closedCount, false);
+      final visited = List<bool>.filled(roots.length, false);
+      for (var rIdx = 0; rIdx < roots.length; rIdx++) {
+        if (visited[rIdx]) continue;
+        visited[rIdx] = true;
+        final component = <int>[rIdx];
+        for (var head = 0; head < component.length; head++) {
+          final a = roots[component[head]];
+          for (var other = 0; other < roots.length; other++) {
+            if (visited[other]) continue;
+            final b = roots[other];
+            if (maxX[a] >= minX[b] &&
+                minX[a] <= maxX[b] &&
+                maxY[a] >= minY[b] &&
+                minY[a] <= maxY[b]) {
+              visited[other] = true;
+              component.add(other);
+            }
+          }
+        }
+        var reference = roots[component.first];
+        for (var k = 1; k < component.length; k++) {
+          final candidate = roots[component[k]];
+          if (areas[candidate].abs() > areas[reference].abs()) {
+            reference = candidate;
+          }
+        }
+        final flip = areas[reference] < 0;
+        for (final member in component) {
+          rootReverse[roots[member]] = flip;
         }
       }
-      reversed = List<bool>.filled(closedCount, areas[reference] < 0);
+      reversed = List<bool>.generate(
+        closedCount,
+        (index) => rootReverse[rootOf[index]],
+      );
     } else {
       reversed = List<bool>.generate(closedCount, (index) {
         final area = areas[index];
@@ -728,28 +809,33 @@ List<int> _apportionIntervals(List<double> lengths, int intervalCount) {
 }
 
 // Only cubics elevated from lines have these uniformly spaced controls.
-// Collinearity alone does not imply constant speed.
+// Collinearity alone does not imply constant speed. Allow a tiny relative
+// tolerance so reversing a line contour does not fall off this fast path due
+// to 1-ULP floating-point rounding.
 bool _isElevatedLine(Float64List points, int segment) {
   final i = 6 * segment;
   final x = points[i], y = points[i + 1];
   final dx = points[i + 6] - x, dy = points[i + 7] - y;
-  return points[i + 2] == x + dx / 3 &&
-      points[i + 3] == y + dy / 3 &&
-      points[i + 4] == x + 2 * dx / 3 &&
-      points[i + 5] == y + 2 * dy / 3;
+  final tol = 1e-9 * (dx.abs() + dy.abs()) + 1e-12;
+  return (points[i + 2] - (x + dx / 3)).abs() <= tol &&
+      (points[i + 3] - (y + dy / 3)).abs() <= tol &&
+      (points[i + 4] - (x + 2 * dx / 3)).abs() <= tol &&
+      (points[i + 5] - (y + 2 * dy / 3)).abs() <= tol;
 }
 
 double _invertArcLength(
   Float64List points,
   int segment,
   double target,
-  double segmentLength,
-) {
+  double segmentLength, {
+  double minT = 0.0,
+}) {
   if (target <= 0) return 0;
   if (target >= segmentLength) return 1;
-  var lower = 0.0;
+  var lower = minT.clamp(0.0, 1.0);
   var upper = 1.0;
-  var t = target / segmentLength;
+  var t = math.max(lower, target / segmentLength);
+  if (t >= upper) t = 0.5 * (lower + upper);
   for (var iteration = 0; iteration < 12; iteration++) {
     final difference = _segmentLength(points, segment, t) - target;
     if (difference.abs() < 1e-10 * segmentLength + 1e-14) break;

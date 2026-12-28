@@ -1,4 +1,10 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:fastsvg/fastsvg.dart';
+import 'package:fastvector/fastvector.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -97,7 +103,7 @@ void main() {
     });
   });
 
-  group('AnimatedFastSvgMorph (implicit & interruptible)', () {
+  group('AnimatedFastSvg (implicit & interruptible)', () {
     testWidgets('animates on scene change and invokes onEnd when settled', (
       tester,
     ) async {
@@ -107,7 +113,7 @@ void main() {
         Directionality(
           textDirection: TextDirection.ltr,
           child: Center(
-            child: AnimatedFastSvgMorph.string(
+            child: AnimatedFastSvg.string(
               _playSvg,
               width: 48,
               height: 48,
@@ -124,7 +130,7 @@ void main() {
         Directionality(
           textDirection: TextDirection.ltr,
           child: Center(
-            child: AnimatedFastSvgMorph.string(
+            child: AnimatedFastSvg.string(
               _pauseSvg,
               width: 48,
               height: 48,
@@ -154,7 +160,7 @@ void main() {
       Widget buildFor(FastSvgScene scene) => Directionality(
         textDirection: TextDirection.ltr,
         child: Center(
-          child: AnimatedFastSvgMorph.scene(
+          child: AnimatedFastSvg.scene(
             scene,
             width: 48,
             height: 48,
@@ -191,7 +197,7 @@ void main() {
         child: Directionality(
           textDirection: TextDirection.ltr,
           child: Center(
-            child: AnimatedFastSvgMorph.string(
+            child: AnimatedFastSvg.string(
               svg,
               width: 48,
               height: 48,
@@ -207,5 +213,285 @@ void main() {
       expect(endCount, 0);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('AnimatedFastSvg.asset auto-morphs when assetName changes', (
+      tester,
+    ) async {
+      final bundle = _MapAssetBundle({
+        'assets/play.svg': _playSvg,
+        'assets/pause.svg': _pauseSvg,
+      });
+      final cache = FastSvgSceneCache();
+      var endCount = 0;
+
+      Widget buildFor(String asset) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: AnimatedFastSvg.asset(
+            asset,
+            bundle: bundle,
+            sceneCache: cache,
+            width: 48,
+            height: 48,
+            placeholderBuilder: (_) => const SizedBox(key: Key('loading')),
+            onEnd: () => endCount++,
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(buildFor('assets/play.svg'));
+      expect(find.byKey(const Key('loading')), findsOneWidget);
+
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('loading')), findsNothing);
+      expect(endCount, 0);
+
+      // Switch asset -> keeps showing previous scene while loading, then morphs.
+      await tester.pumpWidget(buildFor('assets/pause.svg'));
+      expect(find.byKey(const Key('loading')), findsNothing);
+      await tester.pumpAndSettle();
+      expect(endCount, 1);
+
+      // Switching back hits FastSvgSceneCache synchronously and morphs again.
+      await tester.pumpWidget(buildFor('assets/play.svg'));
+      await tester.pumpAndSettle();
+      expect(endCount, 2);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('AnimatedFastSvg.file auto-morphs between local files', (
+      tester,
+    ) async {
+      final dir = Directory.systemTemp.createTempSync('fastsvg_morph_test_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final f1 = File('${dir.path}/play.svg')..writeAsStringSync(_playSvg);
+      final f2 = File('${dir.path}/pause.svg')..writeAsStringSync(_pauseSvg);
+      final cache = FastSvgSceneCache();
+      var endCount = 0;
+
+      Widget buildFor(File file) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: AnimatedFastSvg.file(
+            file,
+            sceneCache: cache,
+            width: 48,
+            height: 48,
+            onEnd: () => endCount++,
+          ),
+        ),
+      );
+
+      Future<void> waitForCache(int expected) async {
+        for (var i = 0; i < 20 && cache.length < expected; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump();
+        }
+      }
+
+      await tester.pumpWidget(buildFor(f1));
+      await waitForCache(1);
+      await tester.pumpAndSettle();
+      expect(cache.length, 1);
+      expect(endCount, 0);
+
+      await tester.pumpWidget(buildFor(f2));
+      await waitForCache(2);
+      await tester.pumpAndSettle();
+      expect(cache.length, 2);
+      expect(endCount, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'AnimatedFastSvg.network auto-morphs, cancels stale loads, and supports retry',
+      (tester) async {
+        final cache = FastSvgSceneCache();
+        final cancelledUrls = <String>[];
+        var shouldFail = false;
+        var endCount = 0;
+        final slowCompleter = Completer<Uint8List>();
+
+        Future<Uint8List> loader(
+          Uri uri, {
+          Map<String, String>? headers,
+          FastSvgCancelToken? cancelToken,
+        }) {
+          cancelToken?.addCancelListener(() => cancelledUrls.add('$uri'));
+          if (shouldFail) {
+            return Future<Uint8List>.error(
+              FastSvgNetworkException(uri, 'offline'),
+            );
+          }
+          if (uri.path == '/slow.svg') return slowCompleter.future;
+          final body = uri.path == '/play.svg' ? _playSvg : _pauseSvg;
+          return Future<Uint8List>.value(Uint8List.fromList(utf8.encode(body)));
+        }
+
+        Widget buildFor(String url) => Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: AnimatedFastSvg.network(
+              url,
+              networkLoader: loader,
+              sceneCache: cache,
+              width: 48,
+              height: 48,
+              onEnd: () => endCount++,
+              errorBuilder: (_, _, retry) => GestureDetector(
+                key: const Key('retry'),
+                behavior: HitTestBehavior.opaque,
+                onTap: retry,
+                child: const SizedBox(width: 48, height: 48),
+              ),
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(buildFor('https://example.com/play.svg'));
+        await tester.pumpAndSettle();
+        expect(endCount, 0);
+
+        // Start a slow request, then interrupt by switching to /pause.svg.
+        await tester.pumpWidget(buildFor('https://example.com/slow.svg'));
+        await tester.pump();
+        await tester.pumpWidget(buildFor('https://example.com/pause.svg'));
+        await tester.pumpAndSettle();
+        expect(cancelledUrls, contains('https://example.com/slow.svg'));
+        expect(endCount, 1);
+
+        // Error + retry recovery.
+        shouldFail = true;
+        await tester.pumpWidget(buildFor('https://example.com/new.svg'));
+        await tester.pump();
+        expect(find.byKey(const Key('retry')), findsOneWidget);
+
+        shouldFail = false;
+        await tester.tap(find.byKey(const Key('retry')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('retry')), findsNothing);
+        expect(endCount, 2);
+      },
+    );
+
+    testWidgets(
+      'AnimatedFastSvg.source morphs seamlessly across mixed source types',
+      (tester) async {
+        final bundle = _MapAssetBundle({'assets/play.svg': _playSvg});
+        final cache = FastSvgSceneCache();
+        var endCount = 0;
+
+        Widget buildFor(FastSvgSource source) => Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: AnimatedFastSvg.source(
+              source,
+              sceneCache: cache,
+              width: 48,
+              height: 48,
+              palette: const FastSvgPalette.monochrome(Color32(0xFF00AAFF)),
+              onEnd: () => endCount++,
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(
+          buildFor(FastSvgSource.asset('assets/play.svg', bundle: bundle)),
+        );
+        await tester.pumpAndSettle();
+        expect(endCount, 0);
+
+        await tester.pumpWidget(
+          buildFor(
+            FastSvgSource.network(
+              'https://example.com/pause.svg',
+              networkLoader: (_, {headers, cancelToken}) async =>
+                  Uint8List.fromList(utf8.encode(_pauseSvg)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(endCount, 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('FastSvgMorph.assets and FastSvgMorph.frames render cleanly', (
+      tester,
+    ) async {
+      final bundle = _MapAssetBundle({
+        'assets/play.svg': _playSvg,
+        'assets/pause.svg': _pauseSvg,
+      });
+      final cache = FastSvgSceneCache();
+      final controller = AnimationController(
+        vsync: tester,
+        value: 0.5,
+        duration: const Duration(milliseconds: 100),
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: FastSvgMorph.assets(
+              from: 'assets/play.svg',
+              to: 'assets/pause.svg',
+              bundle: bundle,
+              sceneCache: cache,
+              progress: controller,
+              width: 48,
+              height: 48,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final plan = FastSvgMorphPlan.fromStrings(_playSvg, _pauseSvg);
+      final frames = FastSvgMorphFrames(plan, const Size.square(48), const [
+        0.0,
+        0.5,
+        1.0,
+      ]);
+      addTearDown(frames.dispose);
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: FastSvgMorph.frames(
+              frames: frames,
+              progress: controller,
+              width: 48,
+              height: 48,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(frames.recordedCount, 1);
+      expect(tester.takeException(), isNull);
+    });
   });
+}
+
+final class _MapAssetBundle extends CachingAssetBundle {
+  _MapAssetBundle(this.assets);
+
+  final Map<String, String> assets;
+
+  @override
+  Future<ByteData> load(String key) async {
+    final svg = assets[key];
+    if (svg == null) {
+      throw FlutterError('Missing test asset: $key');
+    }
+    final bytes = Uint8List.fromList(utf8.encode(svg));
+    return ByteData.sublistView(bytes);
+  }
 }

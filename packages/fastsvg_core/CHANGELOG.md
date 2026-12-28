@@ -1,3 +1,17 @@
+## 0.3.0
+
+- **Morph quality & visual fidelity:**
+  - Added optimal circular seam alignment and inclusive `[0..1]` loop sampling for open ↔ closed contour morphs, eliminating abrupt closing/opening snaps.
+  - Fixed `nonZero` multi-island inversion by canonicalizing winding per spatially disjoint root tree (with O(1) AABB pre-checks before containment ray-casting).
+  - Added scene-level rigid-block alignment (`applyMorphGlobalAlignment`) so rotating/scaling multi-layer icons stay locked together instead of detaching along straight chords.
+  - Added true linear and radial gradient morphing (including gradient ↔ solid and stop token/`currentColor` resolution) and LUT-accelerated premultiplied Oklab color interpolation.
+  - Added mid-morph support for `FastSvgDrawContext.palette`, `idOverrides`, `classOverrides`, `<g id>` inheritance, `non-scaling-stroke`, `paint-order`, `mix-blend-mode`, `preserveAspectRatio` interpolation, and zero-length round/square-cap stroke dots.
+  - Added `velocity` capture on `FastSvgMorphPlan.snapshot(...)` and `FastSvgMorphPlan.projectedVelocity` for directional spring retargeting.
+- **Morph performance:**
+  - Generalized lossless plan-time piecewise-linear vertex compaction (`MorphPathPlan.compactForDraw`) across open polylines, closed polygons, and collapsing/emerging shapes (41–64% fewer per-frame vertices on icon corpora).
+  - Fused interpolation and simplification into a single zero-allocation `writeToPath` pass, removed per-layer closures and per-frame `tint` paint allocations in `FastSvgMorphPlan.draw`, and pruned invisible ghost layers during continuous retargeting (`peak_layers` reduced from 29 to 17).
+  - Eliminated redundant `Float64List` copies in `MorphContourBuilder`/`MorphShape`, added epsilon tolerance in `_isElevatedLine`, warm-started `_invertArcLength`, and reused precomputed energies in `_procrustesShifted`.
+
 ## 0.2.1
 
 - Lowered Dart SDK constraint from `^3.14.0` to `^3.11.0`, relaxed `test` dev_dependency to `^1.25.15`, and updated `fastvector` dependency to `^0.2.3`.

@@ -24,6 +24,10 @@ void main() {
     expect(() => frames.draw(canvas, 2, Offset.zero), throwsRangeError);
     frames.draw(canvas, 0, Offset.zero);
     expect(frames.recordedCount, 2);
+    expect(frames.nearestIndex(0.2), 0);
+    expect(frames.nearestIndex(0.8), 1);
+    frames.drawAt(canvas, 0.7);
+    expect(frames.recordedCount, 2);
     frames.dispose();
     frames.dispose();
     expect(frames.recordedCount, 0);
