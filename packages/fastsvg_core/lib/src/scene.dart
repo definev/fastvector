@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:fastvector/fastvector.dart';
 
+import 'css_animation.dart';
 import 'diagnostics.dart';
 import 'effects.dart';
 import 'runtime_style.dart';
@@ -22,6 +23,11 @@ final class FastSvgDrawContext {
     this.palette,
     this.strokeWidthScale = 1.0,
     this.resolvedImages = const {},
+    this.animationTime,
+    this.triggerActive = false,
+    this.reducedMotion = false,
+    this.hostAttributes,
+    this.hostClasses,
   });
 
   /// Overrides the root `color` inherited by `currentColor` paints.
@@ -48,6 +54,28 @@ final class FastSvgDrawContext {
   /// Pre-decoded images keyed by index into [FastSvgScene.images] (e.g.
   /// `FlutterVectorImage` for GPU vector mode or `PixelVectorImage` for CPU).
   final Map<int, VectorImage> resolvedImages;
+
+  /// Optional elapsed time for CSS `@keyframes` animations.
+  ///
+  /// When `null`, CSS animations are not evaluated and static rendering fast
+  /// paths are used.
+  final Duration? animationTime;
+
+  /// Activates CSS animation rules gated on an external host selector (such as
+  /// `[data-gesture="play"]`) when [hostAttributes]/[hostClasses] are omitted.
+  final bool triggerActive;
+
+  /// Respects `@media (prefers-reduced-motion: reduce)` by disabling CSS
+  /// animations when `true`.
+  final bool reducedMotion;
+
+  /// Optional explicit external host attributes matched against
+  /// [CssHostCondition.attributes].
+  final Map<String, String>? hostAttributes;
+
+  /// Optional explicit external host CSS classes matched against
+  /// [CssHostCondition.classes].
+  final Set<String>? hostClasses;
 
   /// Fast check allowing the renderer to stay on the zero-allocation cached
   /// paint path whenever no runtime style overrides are active.
@@ -279,6 +307,7 @@ sealed class SvgNode {
     this.clipIndex,
     this.maskIndex,
     this.filterIndex,
+    this.animationIndex,
   });
 
   final String? id;
@@ -291,6 +320,7 @@ sealed class SvgNode {
   final int? clipIndex;
   final int? maskIndex;
   final int? filterIndex;
+  final int? animationIndex;
 }
 
 final class SvgGroupNode extends SvgNode {
@@ -306,6 +336,7 @@ final class SvgGroupNode extends SvgNode {
     super.clipIndex,
     super.maskIndex,
     super.filterIndex,
+    super.animationIndex,
     this.viewportClip,
   });
 
@@ -375,6 +406,7 @@ final class SvgShapeNode extends SvgNode {
     super.clipIndex,
     super.maskIndex,
     super.filterIndex,
+    super.animationIndex,
   });
 
   final int geometryIndex;
@@ -421,6 +453,7 @@ final class SvgImageNode extends SvgNode {
     super.clipIndex,
     super.maskIndex,
     super.filterIndex,
+    super.animationIndex,
   });
 
   final int imageIndex;
@@ -455,6 +488,8 @@ final class FastSvgScene {
     List<SvgMarkerDef> markers = const [],
     List<SvgImageAsset> images = const [],
     List<SvgPatternDef> patterns = const [],
+    List<SvgAnimatedNodeBinding> animations = const [],
+    this.disablesAnimationsOnReducedMotion = false,
     Map<String, Color32> defaultTokens = const {},
     required List<SvgNode> children,
     required List<SvgDiagnostic> diagnostics,
@@ -466,6 +501,7 @@ final class FastSvgScene {
        markers = List.unmodifiable(markers),
        images = List.unmodifiable(images),
        patterns = List.unmodifiable(patterns),
+       animations = List.unmodifiable(animations),
        defaultTokens = Map.unmodifiable(defaultTokens),
        children = List.unmodifiable(children),
        diagnostics = List.unmodifiable(diagnostics);
@@ -501,6 +537,73 @@ final class FastSvgScene {
   final List<SvgMarkerDef> markers;
   final List<SvgImageAsset> images;
   final List<SvgPatternDef> patterns;
+  final List<SvgAnimatedNodeBinding> animations;
+  final bool disablesAnimationsOnReducedMotion;
+
+  /// Whether this scene contains any compiled CSS `@keyframes` animations.
+  bool get hasAnimations => animations.isNotEmpty;
+
+  /// Whether this scene has CSS animations that play without an external host
+  /// trigger.
+  bool get hasAutoplayAnimations => animations.any((b) => b.hasAutoplay);
+
+  /// Whether this scene has CSS animations gated by an external host trigger
+  /// selector (such as `[data-gesture="play"]`).
+  bool get hasTriggeredAnimations => animations.any((b) => b.hasTriggered);
+
+  /// Returns whether any active CSS animation track repeats infinitely.
+  bool hasInfiniteAnimations({
+    bool triggerActive = true,
+    Map<String, String>? hostAttributes,
+    Set<String>? hostClasses,
+  }) {
+    for (final binding in animations) {
+      for (final track in binding.tracks) {
+        final cond = track.hostCondition;
+        if (cond != null &&
+            !cond.matches(
+              triggerActive: triggerActive,
+              hostAttributes: hostAttributes,
+              hostClasses: hostClasses,
+            )) {
+          continue;
+        }
+        if (track.isInfinite) return true;
+      }
+    }
+    return false;
+  }
+
+  /// Maximum finite end duration (`delay + duration * iterations`) across
+  /// matching tracks, or `null` if no matching tracks exist or any track is
+  /// infinite.
+  Duration? animationDuration({
+    bool triggerActive = true,
+    Map<String, String>? hostAttributes,
+    Set<String>? hostClasses,
+  }) {
+    var maxMs = 0.0;
+    var any = false;
+    for (final binding in animations) {
+      for (final track in binding.tracks) {
+        final cond = track.hostCondition;
+        if (cond != null &&
+            !cond.matches(
+              triggerActive: triggerActive,
+              hostAttributes: hostAttributes,
+              hostClasses: hostClasses,
+            )) {
+          continue;
+        }
+        any = true;
+        final endMs = track.finiteEndMs;
+        if (endMs == null) return null;
+        if (endMs > maxMs) maxMs = endMs;
+      }
+    }
+    if (!any) return null;
+    return Duration(microseconds: (maxMs * 1000.0).round());
+  }
 
   /// Whether this scene references any raster `<image>` assets (embedded or external).
   bool get hasRasterImages =>
@@ -667,8 +770,12 @@ final class FastSvgScene {
       );
     }
 
+    final isAnimatedDraw =
+        context.animationTime != null &&
+        hasAnimations &&
+        !(context.reducedMotion && disablesAnimationsOnReducedMotion);
     final rootXf = _viewportTransform(target);
-    final needClip = context.hasOverrides || !_fitsInViewport;
+    final needClip = context.hasOverrides || isAnimatedDraw || !_fitsInViewport;
     final needRootXf = !identical(rootXf, Affine2D.identity);
     final needSave = needClip || needRootXf;
 
@@ -680,7 +787,7 @@ final class FastSvgScene {
       }
       final effectiveColor =
           context.currentColor ?? rootColor ?? const Color32(0xFF000000);
-      if (!context.hasOverrides) {
+      if (!context.hasOverrides && !isAnimatedDraw) {
         final plan = _obtainFlatPlan(canvas.paths);
         plan.execute(this, canvas, effectiveColor, rootXf, context);
       } else {
@@ -690,6 +797,7 @@ final class FastSvgScene {
           effectiveColor,
           rootXf,
           context,
+          hasActiveAnimation: isAnimatedDraw,
         );
         for (final node in children) {
           scratch.drawNode(node);
@@ -1323,7 +1431,12 @@ final class _DrawScratch {
     this._ctm,
     this.context, {
     SvgNode? skipEffectCacheNode,
+    bool hasActiveAnimation = false,
   }) : _hasOverrides = context.hasOverrides,
+       _hasActiveAnimation = hasActiveAnimation,
+       _animationTimeMs = hasActiveAnimation
+           ? context.animationTime!.inMicroseconds / 1000.0
+           : 0.0,
        _skipEffectCacheNode = skipEffectCacheNode;
 
   final FastSvgScene scene;
@@ -1331,8 +1444,25 @@ final class _DrawScratch {
   final Color32 currentColor;
   final FastSvgDrawContext context;
   final bool _hasOverrides;
+  final bool _hasActiveAnimation;
+  final double _animationTimeMs;
   final SvgNode? _skipEffectCacheNode;
   Affine2D _ctm;
+  double? _inheritedStrokeDashOffset;
+  final List<SvgAnimationSample> _samplePool = <SvgAnimationSample>[];
+  int _sampleDepth = 0;
+
+  SvgAnimationSample _acquireSample() {
+    final depth = _sampleDepth++;
+    if (depth < _samplePool.length) return _samplePool[depth];
+    final created = SvgAnimationSample();
+    _samplePool.add(created);
+    return created;
+  }
+
+  void _releaseSample() {
+    _sampleDepth--;
+  }
 
   void _withOffscreenCanvas(
     VectorCanvas target,
@@ -1377,51 +1507,78 @@ final class _DrawScratch {
   }
 
   void drawNode(SvgNode node) {
-    if (!_hasOverrides) {
+    if (!_hasOverrides && !_hasActiveAnimation) {
       if (node.opacity <= 0.0) return;
       switch (node) {
         case SvgGroupNode():
-          _drawGroup(node, null);
+          _drawGroup(node, null, null);
         case SvgShapeNode():
-          _drawShape(node, null);
+          _drawShape(node, null, null);
         case SvgImageNode():
-          _drawImage(node, null);
+          _drawImage(node, null, null);
       }
       return;
     }
 
-    final ov = _resolveNodeOverride(node, context);
+    final ov = _hasOverrides ? _resolveNodeOverride(node, context) : null;
     if (ov?.visible == false) return;
-    final effectiveOpacity = (node.opacity * (ov?.opacity ?? 1.0)).clamp(
-      0.0,
-      1.0,
-    );
-    if (effectiveOpacity <= 0.0) return;
 
-    switch (node) {
-      case SvgGroupNode():
-        _drawGroup(node, ov);
-      case SvgShapeNode():
-        _drawShape(node, ov);
-      case SvgImageNode():
-        _drawImage(node, ov);
+    SvgAnimationSample? anim;
+    var acquired = false;
+    if (_hasActiveAnimation && node.animationIndex != null) {
+      final candidate = _acquireSample();
+      acquired = true;
+      if (scene.animations[node.animationIndex!].evaluateInto(
+        _animationTimeMs,
+        candidate,
+        triggerActive: context.triggerActive,
+        hostAttributes: context.hostAttributes,
+        hostClasses: context.hostClasses,
+      )) {
+        anim = candidate;
+      }
+    }
+
+    try {
+      final baseOpacity = anim?.opacity ?? node.opacity;
+      final effectiveOpacity = (baseOpacity * (ov?.opacity ?? 1.0)).clamp(
+        0.0,
+        1.0,
+      );
+      if (effectiveOpacity <= 0.0) return;
+
+      switch (node) {
+        case SvgGroupNode():
+          _drawGroup(node, ov, anim);
+        case SvgShapeNode():
+          _drawShape(node, ov, anim);
+        case SvgImageNode():
+          _drawImage(node, ov, anim);
+      }
+    } finally {
+      if (acquired) _releaseSample();
     }
   }
 
   void _drawWithEffects(
     SvgNode node,
     FastSvgNodeOverride? ov,
+    SvgAnimationSample? anim,
     double effectiveOpacity,
     Rect2D Function() getBBox,
     bool isolateLayer,
     void Function() drawBody,
   ) {
     final hasClip = node.clipIndex != null;
+    final hasInsetClip = anim?.clipInset != null;
     final hasMask = node.maskIndex != null;
     final hasFilter = node.filterIndex != null;
-    final hasTransform = node.transform != null || ov?.transform != null;
+    final baseTransform = (anim != null && anim.replacesBaseTransform)
+        ? anim.transform
+        : node.transform;
+    final hasTransform = baseTransform != null || ov?.transform != null;
     final hasViewportClip = node is SvgGroupNode && node.viewportClip != null;
-    final needSave = hasClip || hasTransform || hasViewportClip;
+    final needSave = hasClip || hasInsetClip || hasTransform || hasViewportClip;
 
     final savedCtm = _ctm;
     if (needSave) canvas.save();
@@ -1429,11 +1586,16 @@ final class _DrawScratch {
       if (node is SvgGroupNode && node.viewportClip != null) {
         canvas.clipRect(node.viewportClip!);
       }
-      if (node.transform case final xf?) {
+      if (baseTransform case final xf?) {
         _pushTransform(xf);
       }
       if (ov?.transform case final extraXf?) {
         _pushTransform(extraXf);
+      }
+      if (hasInsetClip) {
+        final insetRect = anim!.clipInset!.resolveRect(getBBox());
+        if (insetRect.isEmpty) return;
+        canvas.clipRect(insetRect);
       }
       if (node.clipIndex case final clipIdx?) {
         if (!_applyClip(clipIdx, getBBox)) return;
@@ -1524,6 +1686,7 @@ final class _DrawScratch {
       // drawImageRect quad while staying crisp under zoom.
       if (canvas is! SoftwareVectorCanvas &&
           !_hasOverrides &&
+          !_hasActiveAnimation &&
           _contextFill is SvgNoPaint &&
           _contextStroke is SvgNoPaint &&
           (hasFilter || hasMask) &&
@@ -1610,7 +1773,7 @@ final class _DrawScratch {
         final layerPaint = VectorPaint()
           ..color = Color32.fromARGB(alpha, 0, 0, 0)
           ..blendMode = node.blendMode;
-        final layerBounds = !_hasOverrides
+        final layerBounds = (!_hasOverrides && !_hasActiveAnimation)
             ? scene._computePaintBounds(node)
             : null;
         canvas.saveLayer(layerBounds, layerPaint);
@@ -1913,9 +2076,14 @@ final class _DrawScratch {
     }
   }
 
-  void _drawGroup(SvgGroupNode group, FastSvgNodeOverride? ov) {
+  void _drawGroup(
+    SvgGroupNode group,
+    FastSvgNodeOverride? ov,
+    SvgAnimationSample? anim,
+  ) {
     if (group.children.isEmpty) return;
-    final effectiveOpacity = (group.opacity * (ov?.opacity ?? 1.0)).clamp(
+    final baseOpacity = anim?.opacity ?? group.opacity;
+    final effectiveOpacity = (baseOpacity * (ov?.opacity ?? 1.0)).clamp(
       0.0,
       1.0,
     );
@@ -1924,18 +2092,27 @@ final class _DrawScratch {
         group.blendMode != BlendMode2D.srcOver ||
         group.isolate;
     Rect2D? bbox;
-    _drawWithEffects(
-      group,
-      ov,
-      effectiveOpacity,
-      () => bbox ??= scene._computeNodeBounds(group),
-      isolate,
-      () {
-        for (final child in group.children) {
-          drawNode(child);
-        }
-      },
-    );
+    final prevInheritedDashOffset = _inheritedStrokeDashOffset;
+    if (anim?.strokeDashOffset != null) {
+      _inheritedStrokeDashOffset = anim!.strokeDashOffset;
+    }
+    try {
+      _drawWithEffects(
+        group,
+        ov,
+        anim,
+        effectiveOpacity,
+        () => bbox ??= scene._computeNodeBounds(group),
+        isolate,
+        () {
+          for (final child in group.children) {
+            drawNode(child);
+          }
+        },
+      );
+    } finally {
+      _inheritedStrokeDashOffset = prevInheritedDashOffset;
+    }
   }
 
   VectorImage? _resolveVectorImage(int imageIndex) {
@@ -1961,10 +2138,15 @@ final class _DrawScratch {
     return map[imageIndex] = decoded;
   }
 
-  void _drawImage(SvgImageNode node, FastSvgNodeOverride? ov) {
+  void _drawImage(
+    SvgImageNode node,
+    FastSvgNodeOverride? ov,
+    SvgAnimationSample? anim,
+  ) {
     final visible = ov?.visible ?? node.visible;
     if (!visible) return;
-    final effectiveOpacity = (node.opacity * (ov?.opacity ?? 1.0)).clamp(
+    final baseOpacity = anim?.opacity ?? node.opacity;
+    final effectiveOpacity = (baseOpacity * (ov?.opacity ?? 1.0)).clamp(
       0.0,
       1.0,
     );
@@ -1998,6 +2180,7 @@ final class _DrawScratch {
     _drawWithEffects(
       node,
       ov,
+      anim,
       effectiveOpacity,
       () => dstRect,
       isolateLayer,
@@ -2081,26 +2264,49 @@ final class _DrawScratch {
     );
   }
 
-  void _drawShape(SvgShapeNode shape, FastSvgNodeOverride? ov) {
+  void _drawShape(
+    SvgShapeNode shape,
+    FastSvgNodeOverride? ov,
+    SvgAnimationSample? anim,
+  ) {
     final visible = ov?.visible ?? shape.visible;
     if (!visible) return;
 
-    final effectiveOpacity = (shape.opacity * (ov?.opacity ?? 1.0)).clamp(
+    final baseOpacity = anim?.opacity ?? shape.opacity;
+    final effectiveOpacity = (baseOpacity * (ov?.opacity ?? 1.0)).clamp(
       0.0,
       1.0,
     );
+    final effectiveDashOffset =
+        anim?.strokeDashOffset ??
+        _inheritedStrokeDashOffset ??
+        shape.strokeDashOffset;
+    final effectiveOv =
+        (anim?.fillColor != null ||
+            anim?.strokeColor != null ||
+            anim?.strokeWidth != null)
+        ? FastSvgNodeOverride(
+            fill: ov?.fill ?? anim?.fillColor,
+            stroke: ov?.stroke ?? anim?.strokeColor,
+            strokeWidth: ov?.strokeWidth ?? anim?.strokeWidth,
+            strokeWidthScale: ov?.strokeWidthScale,
+            opacity: ov?.opacity,
+            visible: ov?.visible,
+            transform: ov?.transform,
+          )
+        : ov;
     final effectiveStrokeWidth =
-        (ov?.strokeWidth ?? shape.strokeWidth) *
-        (ov?.strokeWidthScale ?? 1.0) *
+        (effectiveOv?.strokeWidth ?? shape.strokeWidth) *
+        (effectiveOv?.strokeWidthScale ?? 1.0) *
         context.strokeWidthScale;
 
     final geom = scene.geometries[shape.geometryIndex];
     final hasFill =
-        (ov?.fill != null ||
+        (effectiveOv?.fill != null ||
             (shape.fill is! SvgNoPaint && shape.fillOpacity > 0.0)) &&
         geom.canEncloseArea;
     final hasStroke =
-        (ov?.stroke != null ||
+        (effectiveOv?.stroke != null ||
             (shape.stroke is! SvgNoPaint && shape.strokeOpacity > 0.0)) &&
         effectiveStrokeWidth > 0.0;
     final hasMarkers =
@@ -2124,12 +2330,14 @@ final class _DrawScratch {
         !hasFilterOrMask &&
         !hasMarkers &&
         shape.transform == null &&
-        ov?.transform == null &&
+        effectiveOv?.transform == null &&
+        anim?.transform == null &&
+        anim?.clipInset == null &&
         shape.clipIndex == null &&
         identical(shape.paintOrder, defaultPaintOrder)) {
       if (hasFill) {
         final resolvedFill = _resolvePaintSource(shape.fill);
-        if (ov?.fill == null &&
+        if (effectiveOv?.fill == null &&
             context.palette == null &&
             resolvedFill is SvgPatternPaint &&
             _tryDrawVectorPatternFill(
@@ -2142,7 +2350,7 @@ final class _DrawScratch {
         } else {
           final paint = _obtainFillPaint(
             shape,
-            ov,
+            effectiveOv,
             foldedOpacity,
             geom,
             layerRank,
@@ -2160,7 +2368,7 @@ final class _DrawScratch {
       if (hasStroke) {
         final paint = _obtainStrokePaint(
           shape,
-          ov,
+          effectiveOv,
           foldedOpacity,
           effectiveStrokeWidth,
           geom,
@@ -2168,9 +2376,14 @@ final class _DrawScratch {
         );
         if (paint != null) {
           if (shape.nonScalingStroke) {
-            _drawNonScalingStroke(geom, shape, paint);
+            _drawNonScalingStroke(
+              geom,
+              shape,
+              paint,
+              dashOffset: effectiveDashOffset,
+            );
           } else if (shape.strokeDashArray case final dash?) {
-            _drawDashedStroke(geom, dash, shape.strokeDashOffset, paint);
+            _drawDashedStroke(geom, dash, effectiveDashOffset, paint);
           } else {
             final path = scene._resolvePath(
               canvas,
@@ -2187,55 +2400,38 @@ final class _DrawScratch {
     Rect2D? bbox;
     Rect2D getBBox() => bbox ??= geom.getBounds();
 
-    _drawWithEffects(shape, ov, effectiveOpacity, getBBox, isolateLayer, () {
-      for (final step in shape.paintOrder) {
-        switch (step) {
-          case SvgPaintStep.fill:
-            if (!hasFill) continue;
-            final resolvedFill = _resolvePaintSource(shape.fill);
-            if (ov?.fill == null &&
-                context.palette == null &&
-                resolvedFill is SvgPatternPaint &&
-                _tryDrawVectorPatternFill(
-                  shape,
-                  scene.patterns[resolvedFill.patternIndex],
-                  geom,
-                  (shape.fillOpacity * foldedOpacity).clamp(0.0, 1.0),
-                )) {
-              continue;
-            }
-            final paint = _obtainFillPaint(
-              shape,
-              ov,
-              foldedOpacity,
-              geom,
-              layerRank,
-            );
-            if (paint != null) {
-              final path = scene._resolvePath(
-                canvas,
-                shape.geometryIndex,
-                shape.fillRule,
+    _drawWithEffects(
+      shape,
+      effectiveOv,
+      anim,
+      effectiveOpacity,
+      getBBox,
+      isolateLayer,
+      () {
+        for (final step in shape.paintOrder) {
+          switch (step) {
+            case SvgPaintStep.fill:
+              if (!hasFill) continue;
+              final resolvedFill = _resolvePaintSource(shape.fill);
+              if (effectiveOv?.fill == null &&
+                  context.palette == null &&
+                  resolvedFill is SvgPatternPaint &&
+                  _tryDrawVectorPatternFill(
+                    shape,
+                    scene.patterns[resolvedFill.patternIndex],
+                    geom,
+                    (shape.fillOpacity * foldedOpacity).clamp(0.0, 1.0),
+                  )) {
+                continue;
+              }
+              final paint = _obtainFillPaint(
+                shape,
+                effectiveOv,
+                foldedOpacity,
+                geom,
+                layerRank,
               );
-              canvas.drawBezierPath(path, paint);
-            }
-
-          case SvgPaintStep.stroke:
-            if (!hasStroke) continue;
-            final paint = _obtainStrokePaint(
-              shape,
-              ov,
-              foldedOpacity,
-              effectiveStrokeWidth,
-              geom,
-              layerRank,
-            );
-            if (paint != null) {
-              if (shape.nonScalingStroke) {
-                _drawNonScalingStroke(geom, shape, paint);
-              } else if (shape.strokeDashArray case final dash?) {
-                _drawDashedStroke(geom, dash, shape.strokeDashOffset, paint);
-              } else {
+              if (paint != null) {
                 final path = scene._resolvePath(
                   canvas,
                   shape.geometryIndex,
@@ -2243,15 +2439,45 @@ final class _DrawScratch {
                 );
                 canvas.drawBezierPath(path, paint);
               }
-            }
 
-          case SvgPaintStep.markers:
-            if (hasMarkers) {
-              _drawMarkers(geom, shape);
-            }
+            case SvgPaintStep.stroke:
+              if (!hasStroke) continue;
+              final paint = _obtainStrokePaint(
+                shape,
+                effectiveOv,
+                foldedOpacity,
+                effectiveStrokeWidth,
+                geom,
+                layerRank,
+              );
+              if (paint != null) {
+                if (shape.nonScalingStroke) {
+                  _drawNonScalingStroke(
+                    geom,
+                    shape,
+                    paint,
+                    dashOffset: effectiveDashOffset,
+                  );
+                } else if (shape.strokeDashArray case final dash?) {
+                  _drawDashedStroke(geom, dash, effectiveDashOffset, paint);
+                } else {
+                  final path = scene._resolvePath(
+                    canvas,
+                    shape.geometryIndex,
+                    shape.fillRule,
+                  );
+                  canvas.drawBezierPath(path, paint);
+                }
+              }
+
+            case SvgPaintStep.markers:
+              if (hasMarkers) {
+                _drawMarkers(geom, shape);
+              }
+          }
         }
-      }
-    });
+      },
+    );
   }
 
   /// Resolves a [SvgPaintSource] to its effective paint, applying runtime
@@ -2900,8 +3126,9 @@ final class _DrawScratch {
   void _drawNonScalingStroke(
     DartVectorPath geom,
     SvgShapeNode shape,
-    VectorPaint paint,
-  ) {
+    VectorPaint paint, {
+    double? dashOffset,
+  }) {
     final inv = _ctm.inverse;
     if (inv == null) return;
     final devicePath = DartVectorPath();
@@ -2949,7 +3176,7 @@ final class _DrawScratch {
         _drawDashedStroke(
           devicePath,
           dash,
-          shape.strokeDashOffset,
+          dashOffset ?? shape.strokeDashOffset,
           paint,
           deviceSpace: true,
         );

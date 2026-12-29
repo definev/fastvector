@@ -3,6 +3,7 @@
 library;
 
 export 'src/compiler.dart';
+export 'src/css_animation.dart';
 export 'src/css_parser.dart';
 export 'src/diagnostics.dart';
 export 'src/effects.dart';
