@@ -15,6 +15,7 @@ on [`fastvector`](https://pub.dev/packages/fastvector).
 - **Portable across CPU SIMD & Flutter GPU** — Renders through `fastvector`'s `VectorCanvas` (C11 NEON/SSE2 native kernels, Wasm SIMD, pure Dart fallback, or Flutter's `FlutterVectorCanvas`).
 - **Hardened network & file loaders** — `FastSvgDocument.loadNetwork` (HTTP/HTTPS-only, streaming byte budgets, request coalescing, and cancellation tokens on both native `dart:io` and Web `fetch`; cross-origin sensitive header stripping and validate-before-write LRU disk caching apply to native `dart:io`) and `FastSvgDocument.loadFile` (pre-read `stat()` check & byte-capped streaming on `dart:io`).
 - **Zero-reparse runtime styling** — Override `currentColor`, `tint`, CSS custom properties (`var(--token)`), `#id` / `.class` properties (`FastSvgNodeOverride`), SF-Symbols-style `FastSvgPalette`, and `strokeWidthScale` at draw time via `FastSvgDrawContext`.
+- **CSS keyframe sampling** — Compile supported `@keyframes` and draw a frame with `FastSvgDrawContext(animationTime: ...)`, including host-triggered rules and reduced-motion handling.
 - **Curve-accurate vector hit-testing** — `scene.hitTest(point)` / `scene.hitTestAll(point)` honor transforms, clips, fill rules (`nonZero`/`evenOdd`), stroked paths, `pointer-events`, and active overrides.
 - **Secure Static Mode by default** — Rejects DTD/XXE, `<script>`, inline event handlers, and external `<image>` URLs, with configurable `SvgLimits` and `tolerant` / `strict` diagnostics.
 
@@ -106,8 +107,8 @@ final scene = FastSvgDocument.parseBytes(
 
 - **Geometry & structure:** all path commands, `rect` (`rx ≠ ry`), `circle`, `ellipse`, `line`, `polygon`, `polyline`, `transform`, `transform-origin`, `transform-box`, nested `<svg>`, `viewBox`, `preserveAspectRatio`, `<defs>`, `<g>`, `<symbol>`, `<use>`, multi-child `<clipPath>`, `<switch>` (`systemLanguage`), `<title>`/`<desc>`.
 - **Paint, effects & media:** fills, strokes, caps/joins/miter, `stroke-dasharray`/`dashoffset` (including zero-length dots and `pathLength`), linear & radial gradients (`gradientTransform`, `objectBoundingBox`, `spreadMethod`), `<mask>` (BT.709 luminance & alpha), Filter DAG (`feGaussianBlur`, `feDropShadow`, `feOffset`, `feFlood`, `feComposite`, `feMerge`, `feColorMatrix`, `feBlend`), `mix-blend-mode`/`isolation`, `<marker>` (`context-fill`/`context-stroke`), `vector-effect="non-scaling-stroke"`, `paint-order`, `<image>` (data URI PNG/JPEG/GIF/BMP via native decoder on `dart:io` or caller/Flutter `VectorImageDecoder` on Web + nested `data:image/svg+xml`), and `<pattern>` (including `patternTransform` and Figma image fills).
-- **CSS & runtime styling:** `<style>` cascade (`.class`, `#id`, tag, combinators, attribute selectors, `:first-child`/`:last-child`/`:nth-child`/`:not`, `:root`, `!important`) and `var(--token, fallback)`.
-- **Current limitations:** `<text>` / `<tspan>` / `<textPath>`, SMIL animations, `<script>`, and `<foreignObject>` are not supported in `0.1.0`.
+- **CSS & runtime styling:** `<style>` cascade (`.class`, `#id`, tag, combinators, attribute selectors, `:first-child`/`:last-child`/`:nth-child`/`:not`, `:root`, `!important`), `var(--token, fallback)`, and a subset of CSS `@keyframes` animation properties and timing controls.
+- **Current limitations:** `<text>` / `<tspan>` / `<textPath>`, SMIL animations, `<script>`, and `<foreignObject>` are not supported.
 
 See the full architecture & conformance report in [`doc/fastsvg.md`](https://github.com/definev/fastvector/blob/main/doc/fastsvg.md).
 
