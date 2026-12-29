@@ -63,6 +63,11 @@ class FastSvg extends StatefulWidget {
     this.palette,
     this.strokeWidthScale = 1.0,
     this.controller,
+    this.animate = true,
+    this.repeat = false,
+    this.triggerActive = false,
+    this.playbackSpeed = 1.0,
+    this.onAnimationComplete,
     this.onTapNode,
     this.onReady,
     this.renderMode = FastSvgRenderMode.raster,
@@ -105,6 +110,11 @@ class FastSvg extends StatefulWidget {
     this.palette,
     this.strokeWidthScale = 1.0,
     this.controller,
+    this.animate = true,
+    this.repeat = false,
+    this.triggerActive = false,
+    this.playbackSpeed = 1.0,
+    this.onAnimationComplete,
     this.onTapNode,
     this.onReady,
     this.renderMode = FastSvgRenderMode.raster,
@@ -148,6 +158,11 @@ class FastSvg extends StatefulWidget {
     this.palette,
     this.strokeWidthScale = 1.0,
     this.controller,
+    this.animate = true,
+    this.repeat = false,
+    this.triggerActive = false,
+    this.playbackSpeed = 1.0,
+    this.onAnimationComplete,
     this.onTapNode,
     this.onReady,
     this.renderMode = FastSvgRenderMode.raster,
@@ -197,6 +212,11 @@ class FastSvg extends StatefulWidget {
     this.palette,
     this.strokeWidthScale = 1.0,
     this.controller,
+    this.animate = true,
+    this.repeat = false,
+    this.triggerActive = false,
+    this.playbackSpeed = 1.0,
+    this.onAnimationComplete,
     this.onTapNode,
     this.onReady,
     this.renderMode = FastSvgRenderMode.raster,
@@ -250,6 +270,11 @@ class FastSvg extends StatefulWidget {
     this.palette,
     this.strokeWidthScale = 1.0,
     this.controller,
+    this.animate = true,
+    this.repeat = false,
+    this.triggerActive = false,
+    this.playbackSpeed = 1.0,
+    this.onAnimationComplete,
     this.onTapNode,
     this.onReady,
     this.renderMode = FastSvgRenderMode.raster,
@@ -294,6 +319,11 @@ class FastSvg extends StatefulWidget {
     this.palette,
     this.strokeWidthScale = 1.0,
     this.controller,
+    this.animate = true,
+    this.repeat = false,
+    this.triggerActive = false,
+    this.playbackSpeed = 1.0,
+    this.onAnimationComplete,
     this.onTapNode,
     this.onReady,
     this.renderMode = FastSvgRenderMode.raster,
@@ -452,6 +482,28 @@ class FastSvg extends StatefulWidget {
   final FastSvgPalette? palette;
   final double strokeWidthScale;
   final FastSvgController? controller;
+
+  /// Whether CSS `@keyframes` animations automatically play when present.
+  ///
+  /// Defaults to `true` (autoplay rules start immediately; host-triggered rules
+  /// such as `[data-gesture="play"]` wait for [triggerActive] or
+  /// `controller.play()`).
+  final bool animate;
+
+  /// Loops finite CSS animations when `true`.
+  final bool repeat;
+
+  /// Activates CSS animation rules gated on an external host trigger selector
+  /// (such as `[data-gesture="play"]`) even without a [controller].
+  final bool triggerActive;
+
+  /// Playback speed multiplier (`1.0` = real-time) when no [controller] is
+  /// provided.
+  final double playbackSpeed;
+
+  /// Invoked when a finite CSS `@keyframes` animation completes.
+  final VoidCallback? onAnimationComplete;
+
   final ValueChanged<FastSvgHitResult>? onTapNode;
 
   /// Optional callback invoked once the SVG is parsed and ready to paint
@@ -835,6 +887,8 @@ class _FastSvgState extends State<FastSvg> {
         widget.matchTextDirection && textDirection == TextDirection.rtl;
 
     final dpr = View.maybeOf(context)?.devicePixelRatio ?? 1.0;
+    final reducedMotion =
+        scene.hasAnimations && MediaQuery.disableAnimationsOf(context);
 
     Widget leaf = _FastSvgLeaf(
       scene: scene,
@@ -849,6 +903,12 @@ class _FastSvgState extends State<FastSvg> {
       palette: widget.palette,
       strokeWidthScale: widget.strokeWidthScale,
       controller: widget.controller,
+      animate: widget.animate,
+      repeat: widget.repeat,
+      triggerActive: widget.triggerActive,
+      playbackSpeed: widget.playbackSpeed,
+      reducedMotion: reducedMotion,
+      onAnimationComplete: widget.onAnimationComplete,
       renderMode: widget.renderMode,
       devicePixelRatio: dpr,
       rasterCache: widget.rasterCache ?? FastSvgRasterCache.instance,
@@ -933,6 +993,12 @@ final class _FastSvgLeaf extends LeafRenderObjectWidget {
     required this.palette,
     required this.strokeWidthScale,
     required this.controller,
+    required this.animate,
+    required this.repeat,
+    required this.triggerActive,
+    required this.playbackSpeed,
+    required this.reducedMotion,
+    required this.onAnimationComplete,
     required this.renderMode,
     required this.devicePixelRatio,
     required this.rasterCache,
@@ -954,6 +1020,12 @@ final class _FastSvgLeaf extends LeafRenderObjectWidget {
   final FastSvgPalette? palette;
   final double strokeWidthScale;
   final FastSvgController? controller;
+  final bool animate;
+  final bool repeat;
+  final bool triggerActive;
+  final double playbackSpeed;
+  final bool reducedMotion;
+  final VoidCallback? onAnimationComplete;
   final FastSvgRenderMode renderMode;
   final double devicePixelRatio;
   final FastSvgRasterCache rasterCache;
@@ -977,6 +1049,12 @@ final class _FastSvgLeaf extends LeafRenderObjectWidget {
       palette: palette,
       strokeWidthScale: strokeWidthScale,
       controller: controller,
+      animate: animate,
+      repeat: repeat,
+      triggerActive: triggerActive,
+      playbackSpeed: playbackSpeed,
+      reducedMotion: reducedMotion,
+      onAnimationComplete: onAnimationComplete,
       renderMode: renderMode,
       devicePixelRatio: devicePixelRatio,
       rasterCache: rasterCache,
@@ -1005,6 +1083,12 @@ final class _FastSvgLeaf extends LeafRenderObjectWidget {
       palette: palette,
       strokeWidthScale: strokeWidthScale,
       controller: controller,
+      animate: animate,
+      repeat: repeat,
+      triggerActive: triggerActive,
+      playbackSpeed: playbackSpeed,
+      reducedMotion: reducedMotion,
+      onAnimationComplete: onAnimationComplete,
       renderMode: renderMode,
       devicePixelRatio: devicePixelRatio,
       rasterCache: rasterCache,
@@ -1030,6 +1114,12 @@ final class _RenderFastSvg extends RenderBox {
     required FastSvgPalette? palette,
     required double strokeWidthScale,
     required FastSvgController? controller,
+    required bool animate,
+    required bool repeat,
+    required bool triggerActive,
+    required double playbackSpeed,
+    required bool reducedMotion,
+    required VoidCallback? onAnimationComplete,
     required FastSvgRenderMode renderMode,
     required double devicePixelRatio,
     required FastSvgRasterCache rasterCache,
@@ -1049,6 +1139,12 @@ final class _RenderFastSvg extends RenderBox {
        _palette = palette,
        _strokeWidthScale = strokeWidthScale,
        _controller = controller,
+       _animate = animate,
+       _repeat = repeat,
+       _triggerActive = triggerActive,
+       _playbackSpeed = playbackSpeed,
+       _reducedMotion = reducedMotion,
+       _onAnimationComplete = onAnimationComplete,
        _renderMode = renderMode,
        _devicePixelRatio = devicePixelRatio,
        _rasterCache = rasterCache,
@@ -1073,6 +1169,12 @@ final class _RenderFastSvg extends RenderBox {
   FastSvgPalette? _palette;
   double _strokeWidthScale;
   FastSvgController? _controller;
+  bool _animate;
+  bool _repeat;
+  bool _triggerActive;
+  double _playbackSpeed;
+  bool _reducedMotion;
+  VoidCallback? _onAnimationComplete;
   FastSvgRenderMode _renderMode;
   double _devicePixelRatio;
   FastSvgRasterCache _rasterCache;
@@ -1107,11 +1209,36 @@ final class _RenderFastSvg extends RenderBox {
       <FlutterVectorImageHandle>[];
   Map<int, PixelVectorImage>? _resolvedPixelImages;
 
+  // CSS @keyframes playback state (zero widget rebuilds per frame).
+  Ticker? _ticker;
+  Duration _lastTickElapsed = Duration.zero;
+  Duration? _localAnimTime;
+  bool _localAnimFinished = false;
+  int _seenPlayEpoch = -1;
+  int _seenCompletionEpoch = 0;
+
+  bool get _reducedMotionBlocksAnimation =>
+      _reducedMotion && _scene.disablesAnimationsOnReducedMotion;
+
+  Duration? get _effectiveAnimationTime {
+    if (!_scene.hasAnimations || _reducedMotionBlocksAnimation) return null;
+    if (_controller case final ctrl?) {
+      if (ctrl.animationTime != null) return ctrl.animationTime;
+    }
+    return _localAnimTime;
+  }
+
+  bool get _effectiveTriggerActive =>
+      (_controller?.isTriggerActive ?? false) || _triggerActive;
+
+  bool get _isAnimatingNow => _effectiveAnimationTime != null;
+
   bool get _hasDynamicStyle =>
       _controller != null ||
       _tokens != null ||
       _palette != null ||
-      _strokeWidthScale != 1.0;
+      _strokeWidthScale != 1.0 ||
+      _isAnimatingNow;
 
   bool get _usesRaster =>
       _renderMode == FastSvgRenderMode.raster && !_hasDynamicStyle;
@@ -1129,6 +1256,12 @@ final class _RenderFastSvg extends RenderBox {
     required FastSvgPalette? palette,
     required double strokeWidthScale,
     required FastSvgController? controller,
+    required bool animate,
+    required bool repeat,
+    required bool triggerActive,
+    required double playbackSpeed,
+    required bool reducedMotion,
+    required VoidCallback? onAnimationComplete,
     required FastSvgRenderMode renderMode,
     required double devicePixelRatio,
     required FastSvgRasterCache rasterCache,
@@ -1150,6 +1283,11 @@ final class _RenderFastSvg extends RenderBox {
         _palette != palette ||
         _strokeWidthScale != strokeWidthScale ||
         !identical(_controller, controller) ||
+        _animate != animate ||
+        _repeat != repeat ||
+        _triggerActive != triggerActive ||
+        _playbackSpeed != playbackSpeed ||
+        _reducedMotion != reducedMotion ||
         _renderMode != renderMode ||
         _devicePixelRatio != devicePixelRatio ||
         !identical(_rasterCache, rasterCache) ||
@@ -1161,14 +1299,29 @@ final class _RenderFastSvg extends RenderBox {
     final oldImageCache = _imageCache;
     final oldImageResolver = _imageResolver;
 
-    if (!identical(_controller, controller)) {
-      if (attached) _controller?.removeListener(_onControllerTick);
+    final oldTriggerActive = _triggerActive;
+    final oldAnimate = _animate;
+    final oldReducedMotion = _reducedMotion;
+    final controllerChanged = !identical(_controller, controller);
+
+    if (controllerChanged) {
+      if (attached) {
+        _controller?.removeListener(_onControllerTick);
+        _controller?.unregisterAnimationClient(this);
+      }
       _controller = controller;
-      if (attached) _controller?.addListener(_onControllerTick);
+      _seenPlayEpoch = -1;
+      _seenCompletionEpoch = controller?.completionEpoch ?? 0;
+      if (attached) {
+        _controller?.registerAnimationClient(this, _animationBounds);
+        _controller?.addListener(_onControllerTick);
+      }
     }
 
     if (!identical(_scene, scene)) {
       _readySignaled = false;
+      _localAnimTime = null;
+      _localAnimFinished = false;
     }
 
     _scene = scene;
@@ -1182,7 +1335,25 @@ final class _RenderFastSvg extends RenderBox {
     _tokens = tokens;
     _palette = palette;
     _strokeWidthScale = strokeWidthScale;
+    _animate = animate;
+    _repeat = repeat;
+    _triggerActive = triggerActive;
+    _playbackSpeed = playbackSpeed;
+    _reducedMotion = reducedMotion;
+    _onAnimationComplete = onAnimationComplete;
     _renderMode = renderMode;
+
+    if (controllerChanged ||
+        !identical(oldScene, _scene) ||
+        oldTriggerActive != _triggerActive ||
+        oldAnimate != _animate ||
+        oldReducedMotion != _reducedMotion) {
+      if (_triggerActive && !oldTriggerActive) {
+        _localAnimTime = null;
+        _localAnimFinished = false;
+      }
+      if (attached) _syncAnimationTicker();
+    }
     _devicePixelRatio = devicePixelRatio;
     _rasterCache = rasterCache;
     _imageCache = imageCache;
@@ -1225,13 +1396,183 @@ final class _RenderFastSvg extends RenderBox {
   }
 
   void _onControllerTick() {
+    final controller = _controller;
+    if (controller != null &&
+        controller.completionEpoch != _seenCompletionEpoch) {
+      _seenCompletionEpoch = controller.completionEpoch;
+      final callback = _onAnimationComplete;
+      if (callback != null &&
+          _scene.hasAnimations &&
+          !_reducedMotionBlocksAnimation) {
+        SchedulerBinding.instance.addPostFrameCallback((_) {
+          if (attached) callback();
+        });
+      }
+    }
+    if (_controller case final ctrl? when ctrl.playEpoch != _seenPlayEpoch) {
+      _localAnimTime = null;
+      _localAnimFinished = false;
+    }
+    _syncAnimationTicker();
+    markNeedsPaint();
+  }
+
+  bool _sceneHasForwardsFill(bool triggerActive) {
+    for (final binding in _scene.animations) {
+      for (final track in binding.tracks) {
+        final cond = track.hostCondition;
+        if (cond != null && !triggerActive) continue;
+        if (track.fillMode == CssAnimationFillMode.forwards ||
+            track.fillMode == CssAnimationFillMode.both) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  FastSvgAnimationBounds? _animationBounds() {
+    if (!attached || !_scene.hasAnimations || _reducedMotionBlocksAnimation) {
+      return null;
+    }
+    final triggered = _effectiveTriggerActive;
+    final infinite = _scene.hasInfiniteAnimations(triggerActive: triggered);
+    final duration = infinite
+        ? null
+        : _scene.animationDuration(triggerActive: triggered);
+    if (!infinite && duration == null) return null;
+    return (
+      duration: duration,
+      infinite: infinite,
+      forwards: _sceneHasForwardsFill(triggered),
+      repeat: _repeat,
+    );
+  }
+
+  void _syncAnimationTicker() {
+    if (!attached || !_scene.hasAnimations || _reducedMotionBlocksAnimation) {
+      _stopTicker();
+      return;
+    }
+
+    final ctrl = _controller;
+    if (ctrl != null) {
+      if (ctrl.isPlaying) {
+        final restarted = ctrl.playEpoch != _seenPlayEpoch;
+        _seenPlayEpoch = ctrl.playEpoch;
+        if (restarted) {
+          _stopTicker();
+        }
+        _startTicker();
+        return;
+      }
+      // If controller is idle and widget has autoplay animations, allow them
+      // to run only when controller hasn't explicitly paused/seeked.
+      if (ctrl.animationTime != null || ctrl.playEpoch > 0 || !_animate) {
+        _stopTicker();
+        return;
+      }
+    }
+
+    if (!_animate) {
+      _stopTicker();
+      _localAnimTime = null;
+      return;
+    }
+
+    final hasRunnable =
+        _scene.hasAutoplayAnimations ||
+        (_triggerActive && _scene.hasTriggeredAnimations);
+    if (!hasRunnable || _localAnimFinished) {
+      _stopTicker();
+      return;
+    }
+
+    _localAnimTime ??= Duration.zero;
+    _startTicker();
+  }
+
+  void _startTicker() {
+    final existing = _ticker;
+    if (existing != null && existing.isActive) return;
+    _lastTickElapsed = Duration.zero;
+    (_ticker ??= Ticker(_onAnimationFrameTick)).start();
+  }
+
+  void _stopTicker() {
+    final existing = _ticker;
+    if (existing != null && existing.isActive) {
+      existing.stop();
+    }
+    _lastTickElapsed = Duration.zero;
+  }
+
+  void _onAnimationFrameTick(Duration elapsed) {
+    if (!attached || !_scene.hasAnimations || _reducedMotionBlocksAnimation) {
+      _stopTicker();
+      return;
+    }
+    final dtRawUs = elapsed.inMicroseconds - _lastTickElapsed.inMicroseconds;
+    _lastTickElapsed = elapsed;
+    final ctrl = _controller;
+    final speed = ctrl?.playbackSpeed ?? _playbackSpeed;
+    final dtUs = dtRawUs > 0 ? (dtRawUs * speed).round() : 0;
+
+    final usingController = ctrl != null && ctrl.isPlaying;
+    if (usingController &&
+        !ctrl.claimAnimationFrame(
+          SchedulerBinding.instance.currentFrameTimeStamp,
+        )) {
+      return;
+    }
+    final current = usingController
+        ? (ctrl.animationTime ?? Duration.zero)
+        : (_localAnimTime ?? Duration.zero);
+    var next = Duration(microseconds: current.inMicroseconds + dtUs);
+
+    final bounds = usingController ? ctrl.animationBounds : _animationBounds();
+    final finiteDur = bounds?.infinite == true ? null : bounds?.duration;
+    final shouldRepeat = bounds?.repeat ?? false;
+
+    if (finiteDur != null && next >= finiteDur) {
+      if (shouldRepeat && finiteDur.inMicroseconds > 0) {
+        next = Duration(
+          microseconds: next.inMicroseconds % finiteDur.inMicroseconds,
+        );
+      } else {
+        final keepFinal = bounds?.forwards ?? false;
+        final finalTime = keepFinal ? finiteDur : null;
+        if (usingController) {
+          ctrl.advanceAnimationFrame(finalTime, stillPlaying: false);
+        } else {
+          _localAnimTime = finalTime;
+          _localAnimFinished = true;
+        }
+        _stopTicker();
+        if (finalTime == null && _usesRaster && hasSize && _imagesResolved) {
+          _syncRasterHandle();
+        }
+        markNeedsPaint();
+        if (!usingController) _onAnimationComplete?.call();
+        return;
+      }
+    }
+
+    if (usingController) {
+      ctrl.advanceAnimationFrame(next, stillPlaying: true);
+    } else {
+      _localAnimTime = next;
+    }
     markNeedsPaint();
   }
 
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
+    _seenCompletionEpoch = _controller?.completionEpoch ?? 0;
+    _controller?.registerAnimationClient(this, _animationBounds);
     _controller?.addListener(_onControllerTick);
+    _syncAnimationTicker();
     _syncResolvedImages();
     if (hasSize && _usesRaster && _imagesResolved) {
       _syncRasterHandle();
@@ -1240,7 +1581,11 @@ final class _RenderFastSvg extends RenderBox {
 
   @override
   void detach() {
+    _stopTicker();
+    _ticker?.dispose();
+    _ticker = null;
     _controller?.removeListener(_onControllerTick);
+    _controller?.unregisterAnimationClient(this);
     _requestGen++;
     _releaseHandle();
     _releaseDisplayList();
@@ -1663,7 +2008,8 @@ final class _RenderFastSvg extends RenderBox {
     );
 
     final dlCache = _VectorDisplayListCache.instance;
-    final canCache = _imagesResolved;
+    final animating = _isAnimatingNow;
+    final canCache = _imagesResolved && !animating;
 
     // Fast path: 1-call replay of an already-recorded pure vector DisplayList
     // (resolution-independent Impeller/Skia ui.Picture — crisp at any zoom).
@@ -1697,6 +2043,8 @@ final class _RenderFastSvg extends RenderBox {
       _sameVectorKeyPaints = 1;
     }
 
+    final animTime = _effectiveAnimationTime;
+    final animTrigger = _effectiveTriggerActive;
     final baseCtx = ctrl != null
         ? ctrl.toDrawContext(
             fallbackCurrentColor: _currentColor,
@@ -1704,6 +2052,9 @@ final class _RenderFastSvg extends RenderBox {
             fallbackTokens: _tokens,
             fallbackPalette: _palette,
             fallbackStrokeWidthScale: _strokeWidthScale,
+            fallbackAnimationTime: animTime,
+            fallbackTriggerActive: animTrigger,
+            reducedMotion: _reducedMotion,
           )
         : FastSvgDrawContext(
             currentColor: _currentColor,
@@ -1711,6 +2062,9 @@ final class _RenderFastSvg extends RenderBox {
             tokens: _tokens ?? const {},
             palette: _palette,
             strokeWidthScale: _strokeWidthScale,
+            animationTime: animTime,
+            triggerActive: animTrigger,
+            reducedMotion: _reducedMotion,
           );
     final drawCtx = _resolvedGpuImages.isEmpty
         ? baseCtx
@@ -1723,6 +2077,9 @@ final class _RenderFastSvg extends RenderBox {
             palette: baseCtx.palette,
             strokeWidthScale: baseCtx.strokeWidthScale,
             resolvedImages: _resolvedGpuImages,
+            animationTime: baseCtx.animationTime,
+            triggerActive: baseCtx.triggerActive,
+            reducedMotion: baseCtx.reducedMotion,
           );
 
     if (shouldRecord) {

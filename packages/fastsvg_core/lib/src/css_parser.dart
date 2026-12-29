@@ -1,4 +1,33 @@
+import 'css_animation.dart';
 import 'xml_parser.dart';
+
+/// A single keyframe stop inside `@keyframes` (e.g. `12%, 78% { opacity: 0; }`).
+final class CssKeyframeStop {
+  const CssKeyframeStop(this.offsets, this.declarations);
+
+  /// Normalized keyframe positions in `[0.0, 1.0]`.
+  final List<double> offsets;
+
+  /// CSS declarations at these offsets.
+  final List<CssDeclaration> declarations;
+}
+
+/// Parsed `@keyframes <name> { ... }` rule.
+final class CssKeyframesRule {
+  const CssKeyframesRule(this.name, this.stops);
+
+  final String name;
+  final List<CssKeyframeStop> stops;
+}
+
+/// Animation declarations matched through an external host trigger selector
+/// (such as `[data-gesture="play"] .vi-icon-ai .vi-part-star`).
+final class CssTriggeredDeclarations {
+  const CssTriggeredDeclarations(this.condition, this.declarations);
+
+  final CssHostCondition condition;
+  final Map<String, String> declarations;
+}
 
 /// Parsed CSS `var(--name)` or `var(--name, fallback)` reference.
 final class CssVarRef {
@@ -115,6 +144,9 @@ final class SvgStylesheet {
     this._byClass,
     this._byTag,
     this._universal,
+    this._triggeredRules,
+    this.keyframes,
+    this.disablesAnimationsOnReducedMotion,
     this.isEmpty,
   );
 
@@ -123,6 +155,9 @@ final class SvgStylesheet {
     const {},
     const {},
     const [],
+    const [],
+    const {},
+    false,
     true,
   );
 
@@ -130,7 +165,19 @@ final class SvgStylesheet {
   final Map<String, List<_IndexedRule>> _byClass;
   final Map<String, List<_IndexedRule>> _byTag;
   final List<_IndexedRule> _universal;
+  final List<_TriggeredRule> _triggeredRules;
+
+  /// Parsed `@keyframes` rules keyed by animation name.
+  final Map<String, CssKeyframesRule> keyframes;
+
+  /// `true` when the stylesheet contains `@media (prefers-reduced-motion: reduce)`
+  /// disabling animations (`animation: none` / `animation-name: none`).
+  final bool disablesAnimationsOnReducedMotion;
+
   final bool isEmpty;
+
+  /// Whether any `@keyframes` rules were declared in `<style>`.
+  bool get hasKeyframes => keyframes.isNotEmpty;
 
   /// Parses one or more `<style>` CSS source blocks into a single stylesheet.
   factory SvgStylesheet.parseAll(
@@ -141,6 +188,9 @@ final class SvgStylesheet {
     final byClass = <String, List<_IndexedRule>>{};
     final byTag = <String, List<_IndexedRule>>{};
     final universal = <_IndexedRule>[];
+    final triggeredRules = <_TriggeredRule>[];
+    final keyframes = <String, CssKeyframesRule>{};
+    final state = _StylesheetParseState();
     var order = 0;
 
     for (final src in sources) {
@@ -152,14 +202,106 @@ final class SvgStylesheet {
         byClass,
         byTag,
         universal,
+        triggeredRules,
+        keyframes,
+        state,
         onUnsupported,
       );
     }
 
     final emptyFlag =
-        byId.isEmpty && byClass.isEmpty && byTag.isEmpty && universal.isEmpty;
+        byId.isEmpty &&
+        byClass.isEmpty &&
+        byTag.isEmpty &&
+        universal.isEmpty &&
+        triggeredRules.isEmpty &&
+        keyframes.isEmpty &&
+        !state.disablesAnimationsOnReducedMotion;
     if (emptyFlag) return empty;
-    return SvgStylesheet._(byId, byClass, byTag, universal, false);
+    return SvgStylesheet._(
+      byId,
+      byClass,
+      byTag,
+      universal,
+      triggeredRules,
+      Map<String, CssKeyframesRule>.unmodifiable(keyframes),
+      state.disablesAnimationsOnReducedMotion,
+      byId.isEmpty && byClass.isEmpty && byTag.isEmpty && universal.isEmpty,
+    );
+  }
+
+  /// Resolves external-host-triggered animation rules (e.g.
+  /// `[data-gesture="play"] .vi-icon-ai .vi-part-star`) matching [node].
+  List<CssTriggeredDeclarations> resolveTriggeredAnimations(
+    XmlElementNode node,
+    List<XmlElementNode> ancestors,
+    List<String> nodeClasses,
+  ) {
+    if (_triggeredRules.isEmpty) return const [];
+    List<_TriggeredRule>? matched;
+    for (final rule in _triggeredRules) {
+      if (!rule.suffix.matches(node, ancestors, nodeClasses)) continue;
+      // Skip if the full selector already matched inside the SVG itself.
+      if (rule.fullSelector.matches(node, ancestors, nodeClasses)) continue;
+      // Guard against false positives on ordinary internal descendant rules.
+      final needsRootAnchor =
+          rule.hostCombinator == _Combinator.child ||
+          rule.hostPart.attrs.isEmpty;
+      if (needsRootAnchor) {
+        final rootMatches = ancestors.isEmpty
+            ? (rule.suffix.parts.length == 1 &&
+                  rule.suffix.parts.first.matches(
+                    node,
+                    nodeClasses,
+                    nodeIsRoot: true,
+                  ))
+            : rule.suffix.parts.first.matches(
+                ancestors.first,
+                rule.suffix.parts.first.classes.isEmpty
+                    ? const []
+                    : parseSvgClassList(ancestors.first.attributes['class']),
+                nodeIsRoot: true,
+              );
+        if (!rootMatches) continue;
+      }
+      (matched ??= <_TriggeredRule>[]).add(rule);
+    }
+    if (matched == null) return const [];
+
+    if (matched.length > 1) {
+      matched.sort((a, b) {
+        final sp = a.specificity.compareTo(b.specificity);
+        return sp != 0 ? sp : a.order.compareTo(b.order);
+      });
+    }
+
+    // Group and cascade declarations by distinct host condition.
+    final grouped = <CssHostCondition, Map<String, String>>{};
+    final ranksByCond = <CssHostCondition, Map<String, _CascadeRank>>{};
+    for (final rule in matched) {
+      final cond = rule.hostCondition;
+      final resolved = grouped[cond] ??= <String, String>{};
+      final ranks = ranksByCond[cond] ??= <String, _CascadeRank>{};
+      for (final decl in rule.declarations) {
+        if (!decl.name.startsWith('animation')) continue;
+        final rank = _CascadeRank(
+          important: decl.important,
+          inline: false,
+          specificity: rule.specificity,
+          order: rule.order,
+        );
+        final prev = ranks[decl.name];
+        if (prev == null || rank.beatsOrTies(prev)) {
+          ranks[decl.name] = rank;
+          resolved[decl.name] = decl.value;
+        }
+      }
+    }
+    return [
+      for (final entry in grouped.entries)
+        if (entry.value.isNotEmpty)
+          CssTriggeredDeclarations(entry.key, entry.value),
+    ];
   }
 
   /// Evaluates all matching CSS rules for [node] (given its [ancestors] from
@@ -300,6 +442,32 @@ final class _CascadeRank {
     }
     return order >= other.order;
   }
+}
+
+final class _StylesheetParseState {
+  bool disablesAnimationsOnReducedMotion = false;
+}
+
+final class _TriggeredRule {
+  const _TriggeredRule({
+    required this.fullSelector,
+    required this.hostPart,
+    required this.hostCombinator,
+    required this.hostCondition,
+    required this.suffix,
+    required this.declarations,
+    required this.specificity,
+    required this.order,
+  });
+
+  final _ComplexSelector fullSelector;
+  final _CompoundSelector hostPart;
+  final _Combinator hostCombinator;
+  final CssHostCondition hostCondition;
+  final _ComplexSelector suffix;
+  final List<CssDeclaration> declarations;
+  final int specificity;
+  final int order;
 }
 
 final class _IndexedRule {
@@ -532,6 +700,9 @@ int _parseStylesheetBlock(
   Map<String, List<_IndexedRule>> byClass,
   Map<String, List<_IndexedRule>> byTag,
   List<_IndexedRule> universal,
+  List<_TriggeredRule> triggeredRules,
+  Map<String, CssKeyframesRule> keyframes,
+  _StylesheetParseState state,
   void Function(String)? onUnsupported,
 ) {
   final len = src.length;
@@ -553,8 +724,11 @@ int _parseStylesheetBlock(
     }
   }
 
-  void skipBalancedBlock() {
-    if (p >= len || src.codeUnitAt(p) != 0x7B) return;
+  /// Reads a balanced `{ ... }` block starting at `{`, returning the inner
+  /// range `(bodyStart, bodyEnd)` and advancing [p] past the closing `}`.
+  (int, int)? readBalancedBlock() {
+    if (p >= len || src.codeUnitAt(p) != 0x7B) return null;
+    final bodyStart = p + 1;
     var depth = 0;
     while (p < len) {
       final ch = src.codeUnitAt(p++);
@@ -570,28 +744,74 @@ int _parseStylesheetBlock(
       } else if (ch == 0x7B) {
         depth++;
       } else if (ch == 0x7D) {
-        if (--depth <= 0) return;
+        if (--depth <= 0) return (bodyStart, p - 1);
       }
     }
+    return (bodyStart, len);
   }
 
   while (p < len) {
     skipWsAndComments();
     if (p >= len) break;
 
-    // Skip @-rules (@import, @media, @keyframes, @charset, etc.) safely.
+    // Handle @-rules: parse @keyframes and @media (prefers-reduced-motion),
+    // skip other @-rules safely.
     if (src.codeUnitAt(p) == 0x40) {
+      final atStart = p + 1;
+      p++;
+      while (p < len && _isCssIdentChar(src.codeUnitAt(p))) {
+        p++;
+      }
+      final atName = src.substring(atStart, p).toLowerCase();
+      final preludeStart = p;
+      var foundBrace = false;
       while (p < len) {
         final ch = src.codeUnitAt(p);
+        if (ch == 0x2F && p + 1 < len && src.codeUnitAt(p + 1) == 0x2A) {
+          final end = src.indexOf('*/', p + 2);
+          p = end < 0 ? len : end + 2;
+          continue;
+        }
         if (ch == 0x3B) {
           p++;
           break;
         }
         if (ch == 0x7B) {
-          skipBalancedBlock();
+          foundBrace = true;
           break;
         }
         p++;
+      }
+      if (foundBrace) {
+        final prelude = src.substring(preludeStart, p).trim();
+        final block = readBalancedBlock();
+        if (block != null) {
+          if (atName == 'keyframes' || atName == '-webkit-keyframes') {
+            final kfName = _stripCssQuotes(prelude);
+            if (kfName.isNotEmpty) {
+              final stops = _parseKeyframesBody(src, block.$1, block.$2);
+              if (stops.isNotEmpty) {
+                if (atName == 'keyframes' || !keyframes.containsKey(kfName)) {
+                  keyframes[kfName] = CssKeyframesRule(kfName, stops);
+                }
+              }
+            }
+          } else if (atName == 'media') {
+            final normPrelude = prelude.toLowerCase().replaceAll(
+              RegExp(r'\s+'),
+              ' ',
+            );
+            if (normPrelude.contains('prefers-reduced-motion') &&
+                normPrelude.contains('reduce')) {
+              final body = src.substring(block.$1, block.$2).toLowerCase();
+              if (RegExp(
+                r'\banimation(?:-name)?\s*:\s*none\b',
+              ).hasMatch(body)) {
+                state.disablesAnimationsOnReducedMotion = true;
+              }
+            }
+          }
+        }
       }
       continue;
     }
@@ -654,6 +874,10 @@ int _parseStylesheetBlock(
     _parseDeclarationsInto(src, declStart, declEnd, decls);
     if (decls.isEmpty) continue;
 
+    final hasAnimDecl = decls.any(
+      (d) => d.name == 'animation' || d.name == 'animation-name',
+    );
+
     final selectors = _parseSelectorList(
       src,
       selStart,
@@ -661,7 +885,8 @@ int _parseStylesheetBlock(
       onUnsupported,
     );
     for (final sel in selectors) {
-      final rule = _IndexedRule(sel, decls, sel.specificity, order++);
+      final ruleOrder = order++;
+      final rule = _IndexedRule(sel, decls, sel.specificity, ruleOrder);
       final key = sel.parts.last;
       if (key.id != null) {
         (byId[key.id!] ??= <_IndexedRule>[]).add(rule);
@@ -672,9 +897,155 @@ int _parseStylesheetBlock(
       } else {
         universal.add(rule);
       }
+
+      // Register external host-triggered animation rule when prefixed with a
+      // non-element ancestor selector (e.g. `[data-gesture="play"] .icon .part`).
+      if (hasAnimDecl &&
+          sel.parts.length >= 2 &&
+          (sel.combinators.first == _Combinator.descendant ||
+              sel.combinators.first == _Combinator.child)) {
+        final host = sel.parts.first;
+        if (host.tag == null &&
+            !host.isRoot &&
+            (host.attrs.isNotEmpty ||
+                host.classes.isNotEmpty ||
+                host.id != null)) {
+          final suffix = _ComplexSelector(
+            sel.parts.sublist(1),
+            sel.combinators.sublist(1),
+          );
+          final cond = CssHostCondition(
+            attributes: host.attrs.isEmpty
+                ? const {}
+                : {for (final a in host.attrs) a.name: a.expectedValue},
+            classes: host.classes,
+            id: host.id,
+          );
+          triggeredRules.add(
+            _TriggeredRule(
+              fullSelector: sel,
+              hostPart: host,
+              hostCombinator: sel.combinators.first,
+              hostCondition: cond,
+              suffix: suffix,
+              declarations: decls,
+              specificity: sel.specificity,
+              order: ruleOrder,
+            ),
+          );
+        }
+      }
     }
   }
   return order;
+}
+
+String _stripCssQuotes(String s) {
+  final t = s.trim();
+  if (t.length >= 2) {
+    final first = t.codeUnitAt(0);
+    final last = t.codeUnitAt(t.length - 1);
+    if ((first == 0x22 && last == 0x22) || (first == 0x27 && last == 0x27)) {
+      return t.substring(1, t.length - 1);
+    }
+  }
+  return t;
+}
+
+List<CssKeyframeStop> _parseKeyframesBody(String src, int start, int end) {
+  final stops = <CssKeyframeStop>[];
+  var p = start;
+
+  void skipWsAndComments() {
+    while (p < end) {
+      final ch = src.codeUnitAt(p);
+      if (ch <= 0x20) {
+        p++;
+        continue;
+      }
+      if (ch == 0x2F && p + 1 < end && src.codeUnitAt(p + 1) == 0x2A) {
+        final close = src.indexOf('*/', p + 2);
+        p = (close < 0 || close + 2 > end) ? end : close + 2;
+        continue;
+      }
+      break;
+    }
+  }
+
+  while (p < end) {
+    skipWsAndComments();
+    if (p >= end) break;
+
+    final selStart = p;
+    var bracePos = -1;
+    while (p < end) {
+      final ch = src.codeUnitAt(p);
+      if (ch == 0x2F && p + 1 < end && src.codeUnitAt(p + 1) == 0x2A) {
+        final close = src.indexOf('*/', p + 2);
+        p = (close < 0 || close + 2 > end) ? end : close + 2;
+        continue;
+      }
+      if (ch == 0x7B) {
+        bracePos = p;
+        break;
+      }
+      if (ch == 0x7D) {
+        p++;
+        break;
+      }
+      p++;
+    }
+    if (bracePos < 0) break;
+
+    final declStart = bracePos + 1;
+    var declEnd = declStart;
+    var depth = 1;
+    p = declStart;
+    while (p < end && depth > 0) {
+      final ch = src.codeUnitAt(p);
+      if (ch == 0x2F && p + 1 < end && src.codeUnitAt(p + 1) == 0x2A) {
+        final close = src.indexOf('*/', p + 2);
+        p = (close < 0 || close + 2 > end) ? end : close + 2;
+        continue;
+      }
+      if (ch == 0x7B) {
+        depth++;
+      } else if (ch == 0x7D) {
+        depth--;
+        if (depth == 0) {
+          declEnd = p;
+          p++;
+          break;
+        }
+      }
+      p++;
+    }
+
+    final rawSel = src.substring(selStart, bracePos);
+    final offsets = <double>[];
+    for (final part in rawSel.split(',')) {
+      final tok = part.trim().toLowerCase();
+      if (tok.isEmpty) continue;
+      if (tok == 'from') {
+        offsets.add(0.0);
+      } else if (tok == 'to') {
+        offsets.add(1.0);
+      } else if (tok.endsWith('%')) {
+        final v = double.tryParse(tok.substring(0, tok.length - 1).trim());
+        if (v != null && v.isFinite && v >= 0.0 && v <= 100.0) {
+          offsets.add(v / 100.0);
+        }
+      }
+    }
+    if (offsets.isEmpty) continue;
+
+    final decls = <CssDeclaration>[];
+    _parseDeclarationsInto(src, declStart, declEnd, decls);
+    if (decls.isNotEmpty) {
+      stops.add(CssKeyframeStop(offsets, decls));
+    }
+  }
+  return stops;
 }
 
 void _parseDeclarationsInto(

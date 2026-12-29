@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:fastvector/fastvector.dart';
 
+import 'css_animation.dart';
 import 'css_parser.dart';
 import 'diagnostics.dart';
 import 'effects.dart';
@@ -364,6 +365,7 @@ final class _SvgCompiler {
   final _patterns = <SvgPatternDef>[];
   final _patternIndex = <(String, double, double), int>{};
   final _resolvingPatterns = <String>{};
+  final _animations = <SvgAnimatedNodeBinding>[];
   final _useStack = <String>{};
   final List<SvgDiagnostic> _diagnostics;
 
@@ -585,15 +587,31 @@ final class _SvgCompiler {
           ?.trim();
       if (text != null && text.isNotEmpty) labels.add(text);
     }
+    final rootTransform = _transform(
+      root,
+      rootInline,
+      _ViewportMetrics(width, height),
+      rootStyle,
+    );
+    final rootAnimIdx = _compileNodeAnimations(
+      root,
+      rootClasses,
+      rootInline,
+      metrics,
+      rootStyle,
+      baseOpacity: rootOpacity,
+      baseStrokeDashOffset: rootStyle.strokeDashOffset,
+    );
+    final needsRootWrapper =
+        rootOpacity != 1 ||
+        clip != null ||
+        mask != null ||
+        filter != null ||
+        rootAnimIdx != null;
     return FastSvgScene(
       semanticsLabel: labels.isEmpty ? null : labels.join('\n'),
       limits: options.limits,
-      rootTransform: _transform(
-        root,
-        rootInline,
-        _ViewportMetrics(width, height),
-        rootStyle,
-      ),
+      rootTransform: rootAnimIdx == null ? rootTransform : null,
       width: width,
       height: height,
       viewBox: viewBox,
@@ -607,12 +625,19 @@ final class _SvgCompiler {
       markers: _markers,
       images: _images,
       patterns: _patterns,
+      animations: _animations,
+      disablesAnimationsOnReducedMotion:
+          _stylesheet.disablesAnimationsOnReducedMotion,
       defaultTokens: _defaultTokens,
-      children:
-          rootOpacity == 1 && clip == null && mask == null && filter == null
+      children: !needsRootWrapper
           ? children
           : [
               SvgGroupNode(
+                id: options.preserveIds ? root.id : null,
+                classes: rootClasses.isEmpty
+                    ? const []
+                    : List<String>.unmodifiable(rootClasses),
+                transform: rootAnimIdx != null ? rootTransform : null,
                 opacity: rootOpacity,
                 clipIndex: clip == null
                     ? null
@@ -623,11 +648,179 @@ final class _SvgCompiler {
                 filterIndex: filter == null
                     ? null
                     : _resolveFilter(filter, root, metrics),
+                animationIndex: rootAnimIdx,
                 children: List.unmodifiable(children),
               ),
             ],
       diagnostics: _diagnostics,
     );
+  }
+
+  List<XmlElementNode> _ancestorsFor(XmlElementNode node) {
+    if (identical(node, root)) return const [];
+    if (_ancestors.isNotEmpty && identical(_parents[node], _ancestors.last)) {
+      return _ancestors;
+    }
+    final ancestors = <XmlElementNode>[];
+    for (
+      var parent = _parents[node];
+      parent != null;
+      parent = _parents[parent]
+    ) {
+      ancestors.add(parent);
+    }
+    return ancestors.reversed.toList();
+  }
+
+  (Offset2D, Rect2D) _resolveTransformOriginAndBox(
+    XmlElementNode node,
+    Map<String, String> css,
+    _ViewportMetrics vp,
+    _StyleState style, {
+    Rect2D Function()? bounds,
+    bool hasStroke = false,
+    double strokeWidth = 0,
+  }) {
+    final originRaw = _prop(node, css, 'transform-origin');
+    final box = _prop(node, css, 'transform-box') ?? 'view-box';
+    var ref = Rect2D.fromLTWH(vp.x, vp.y, vp.width, vp.height);
+    if (box == 'fill-box' || box == 'stroke-box') {
+      if (bounds != null) {
+        ref = bounds();
+        if (box == 'stroke-box' && hasStroke) {
+          ref = ref.inflate(strokeWidth / 2);
+        }
+      }
+    }
+    if (originRaw == null) {
+      return (Offset2D(ref.left, ref.top), ref);
+    }
+    final parts = _resolveCssVarString(
+      originRaw,
+      style.customProps,
+    ).trim().split(RegExp(r'\s+'));
+    String x = parts.first, y = parts.length > 1 ? parts[1] : 'center';
+    if (x == 'top' || x == 'bottom' || y == 'left' || y == 'right') {
+      final t = x;
+      x = y;
+      y = t;
+    }
+    double? coord(String v, double size, bool horizontal) {
+      if (v == 'center') return size / 2;
+      if (v == (horizontal ? 'left' : 'top')) return 0;
+      if (v == (horizontal ? 'right' : 'bottom')) return size;
+      return _length(v, reference: size, fontSize: style.fontSize);
+    }
+
+    final dx = coord(x, ref.width, true);
+    final dy = coord(y, ref.height, false);
+    if (dx == null || dy == null || parts.length > 2) {
+      return (Offset2D(ref.left, ref.top), ref);
+    }
+    return (Offset2D(ref.left + dx, ref.top + dy), ref);
+  }
+
+  int? _compileNodeAnimations(
+    XmlElementNode node,
+    List<String> classes,
+    Map<String, String> inline,
+    _ViewportMetrics vp,
+    _StyleState style, {
+    required double baseOpacity,
+    required double baseStrokeDashOffset,
+    Rect2D Function()? bounds,
+    Color32? baseFillColor,
+    Color32? baseStrokeColor,
+    bool hasStroke = false,
+    double baseStrokeWidth = 1.0,
+  }) {
+    if (!_stylesheet.hasKeyframes) return null;
+
+    final specs = <CssAnimationSpec>[];
+    if (inline.containsKey('animation') ||
+        inline.containsKey('animation-name')) {
+      specs.addAll(
+        parseCssAnimationSpecs(inline, customProps: style.customProps),
+      );
+    }
+    final triggered = _stylesheet.resolveTriggeredAnimations(
+      node,
+      _ancestorsFor(node),
+      classes,
+    );
+    for (final tr in triggered) {
+      specs.addAll(
+        parseCssAnimationSpecs(
+          tr.declarations,
+          customProps: style.customProps,
+          hostCondition: tr.condition,
+        ),
+      );
+    }
+    if (specs.isEmpty) return null;
+
+    final baseTranslate =
+        parseCssTranslateProperty(
+          _prop(node, inline, 'translate'),
+          fontSize: style.fontSize,
+        ) ??
+        (CssLengthValue.zero, CssLengthValue.zero);
+    final baseRotate =
+        parseCssRotateProperty(_prop(node, inline, 'rotate')) ?? 0.0;
+    final baseScale =
+        parseCssScaleProperty(_prop(node, inline, 'scale')) ?? (1.0, 1.0);
+    final baseTransformOps =
+        parseCssTransformOps(
+          _prop(node, inline, 'transform'),
+          fontSize: style.fontSize,
+        ) ??
+        const <CssTransformOp>[];
+
+    final compiledTracks = <CssAnimationTrack>[];
+    for (final spec in specs) {
+      final kf = _stylesheet.keyframes[spec.name];
+      if (kf == null) continue;
+      final track = compileCssAnimationTrack(
+        spec: spec,
+        keyframes: kf,
+        baseOpacity: baseOpacity,
+        baseStrokeDashOffset: baseStrokeDashOffset,
+        baseTranslate: baseTranslate,
+        baseRotate: baseRotate,
+        baseScale: baseScale,
+        baseTransformOps: baseTransformOps,
+        baseFillColor: baseFillColor,
+        baseStrokeColor: baseStrokeColor,
+        baseStrokeWidth: baseStrokeWidth,
+        fontSize: style.fontSize,
+        customProps: style.customProps,
+      );
+      if (track != null) compiledTracks.add(track);
+    }
+    if (compiledTracks.isEmpty) return null;
+
+    final (origin, refBox) = _resolveTransformOriginAndBox(
+      node,
+      inline,
+      vp,
+      style,
+      bounds: bounds,
+      hasStroke: hasStroke,
+      strokeWidth: baseStrokeWidth,
+    );
+    final idx = _animations.length;
+    _animations.add(
+      SvgAnimatedNodeBinding(
+        tracks: List<CssAnimationTrack>.unmodifiable(compiledTracks),
+        transformOrigin: origin,
+        referenceBox: refBox,
+        baseTranslate: baseTranslate,
+        baseRotate: baseRotate,
+        baseScale: baseScale,
+        baseTransformOps: baseTransformOps.isEmpty ? null : baseTransformOps,
+      ),
+    );
+    return idx;
   }
 
   Map<String, String> _resolveElementCss(
@@ -2672,31 +2865,46 @@ final class _SvgCompiler {
         } finally {
           _ancestors.removeLast();
         }
+        Rect2D groupBounds() => FastSvgScene.objectBounds(
+          SvgGroupNode(children: kids),
+          _geometries,
+          _images,
+        );
+        final groupAnimIdx = _compileNodeAnimations(
+          node,
+          classes,
+          inline,
+          vp,
+          style,
+          baseOpacity: opacity,
+          baseStrokeDashOffset: style.strokeDashOffset,
+          bounds: groupBounds,
+        );
         return SvgGroupNode(
           id: keptId,
           classes: keptClasses,
           semanticRole: semanticRole,
-          transform: _transform(
-            node,
-            inline,
-            vp,
-            style,
-            bounds: () => FastSvgScene.objectBounds(
-              SvgGroupNode(children: kids),
-              _geometries,
-              _images,
-            ),
-          ),
+          transform: _transform(node, inline, vp, style, bounds: groupBounds),
           opacity: opacity,
           blendMode: blendMode,
           isolate: isolate,
           clipIndex: clipIdx,
           maskIndex: maskIdx,
           filterIndex: filterIdx,
+          animationIndex: groupAnimIdx,
           children: List.unmodifiable(kids),
         );
 
       case 'svg':
+        final nestedAnimIdx = _compileNodeAnimations(
+          node,
+          classes,
+          inline,
+          vp,
+          style,
+          baseOpacity: opacity,
+          baseStrokeDashOffset: style.strokeDashOffset,
+        );
         return _compileNestedSvg(
           node,
           style,
@@ -2709,12 +2917,22 @@ final class _SvgCompiler {
           clipIdx: clipIdx,
           maskIdx: maskIdx,
           filterIdx: filterIdx,
+          animationIndex: nestedAnimIdx,
           keptId: keptId,
           keptClasses: keptClasses,
           semanticRole: semanticRole,
         );
 
       case 'use':
+        final useAnimIdx = _compileNodeAnimations(
+          node,
+          classes,
+          inline,
+          vp,
+          style,
+          baseOpacity: opacity,
+          baseStrokeDashOffset: style.strokeDashOffset,
+        );
         return _compileUse(
           node,
           style,
@@ -2727,6 +2945,7 @@ final class _SvgCompiler {
           clipIdx: clipIdx,
           maskIdx: maskIdx,
           filterIdx: filterIdx,
+          animationIndex: useAnimIdx,
           keptId: keptId,
           keptClasses: keptClasses,
           semanticRole: semanticRole,
@@ -2776,6 +2995,22 @@ final class _SvgCompiler {
                 imgRender == 'optimizespeed')
             ? FilterQuality2D.none
             : FilterQuality2D.medium;
+        Rect2D imgBounds() => Rect2D.fromLTWH(
+          ix,
+          iy,
+          iw ?? _images[imgIdx].embeddedScene?.width ?? 0,
+          ih ?? _images[imgIdx].embeddedScene?.height ?? 0,
+        );
+        final imgAnimIdx = _compileNodeAnimations(
+          node,
+          classes,
+          inline,
+          vp,
+          style,
+          baseOpacity: opacity,
+          baseStrokeDashOffset: style.strokeDashOffset,
+          bounds: imgBounds,
+        );
         return SvgImageNode(
           imageIndex: imgIdx,
           x: ix,
@@ -2789,24 +3024,14 @@ final class _SvgCompiler {
           id: keptId,
           classes: keptClasses,
           semanticRole: semanticRole,
-          transform: _transform(
-            node,
-            inline,
-            vp,
-            style,
-            bounds: () => Rect2D.fromLTWH(
-              ix,
-              iy,
-              iw ?? _images[imgIdx].embeddedScene?.width ?? 0,
-              ih ?? _images[imgIdx].embeddedScene?.height ?? 0,
-            ),
-          ),
+          transform: _transform(node, inline, vp, style, bounds: imgBounds),
           opacity: opacity,
           blendMode: blendMode,
           isolate: isolate,
           clipIndex: clipIdx,
           maskIndex: maskIdx,
           filterIndex: filterIdx,
+          animationIndex: imgAnimIdx,
         );
 
       case 'path' ||
@@ -2876,6 +3101,26 @@ final class _SvgCompiler {
             }
           }
         }
+        final shapeAnimIdx = _compileNodeAnimations(
+          node,
+          classes,
+          inline,
+          vp,
+          style,
+          baseOpacity: opacity,
+          baseStrokeDashOffset: offset,
+          bounds: _geometries[geomIdx].getBounds,
+          baseFillColor: switch (style.fill) {
+            SvgSolidPaint(:final color) => color,
+            _ => null,
+          },
+          baseStrokeColor: switch (style.stroke) {
+            SvgSolidPaint(:final color) => color,
+            _ => null,
+          },
+          hasStroke: style.stroke is! SvgNoPaint && style.strokeWidth > 0,
+          baseStrokeWidth: style.strokeWidth,
+        );
         return SvgShapeNode(
           id: keptId,
           classes: keptClasses,
@@ -2914,6 +3159,7 @@ final class _SvgCompiler {
           clipIndex: clipIdx,
           maskIndex: maskIdx,
           filterIndex: filterIdx,
+          animationIndex: shapeAnimIdx,
         );
 
       default:
@@ -2938,6 +3184,7 @@ final class _SvgCompiler {
     required int? clipIdx,
     required int? maskIdx,
     required int? filterIdx,
+    int? animationIndex,
     required String? keptId,
     required List<String> keptClasses,
     required SvgSemanticRole? semanticRole,
@@ -3011,6 +3258,7 @@ final class _SvgCompiler {
         clipIdx == null &&
         maskIdx == null &&
         filterIdx == null &&
+        animationIndex == null &&
         opacity == 1.0 &&
         blendMode == BlendMode2D.srcOver &&
         !isolate) {
@@ -3034,6 +3282,7 @@ final class _SvgCompiler {
       clipIndex: clipIdx,
       maskIndex: maskIdx,
       filterIndex: filterIdx,
+      animationIndex: animationIndex,
       children: [innerGroup],
     );
   }
@@ -3050,6 +3299,7 @@ final class _SvgCompiler {
     required int? clipIdx,
     required int? maskIdx,
     required int? filterIdx,
+    int? animationIndex,
     required String? keptId,
     required List<String> keptClasses,
     required SvgSemanticRole? semanticRole,
@@ -3172,6 +3422,7 @@ final class _SvgCompiler {
           clipIndex: clipIdx,
           maskIndex: maskIdx,
           filterIndex: filterIdx,
+          animationIndex: animationIndex,
           children: [
             SvgGroupNode(
               viewportClip: symClip,
@@ -3212,6 +3463,7 @@ final class _SvgCompiler {
         clipIndex: clipIdx,
         maskIndex: maskIdx,
         filterIndex: filterIdx,
+        animationIndex: animationIndex,
         children: [compiledTarget],
       );
     } finally {

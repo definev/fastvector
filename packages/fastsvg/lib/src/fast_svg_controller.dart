@@ -3,6 +3,14 @@ import 'package:fastvector/fastvector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
+@internal
+typedef FastSvgAnimationBounds = ({
+  Duration? duration,
+  bool infinite,
+  bool forwards,
+  bool repeat,
+});
+
 /// Imperative, zero-reparse runtime controller for [FastSvg].
 ///
 /// Mutating tokens, `#id`/`.class` overrides, palettes, or stroke scale
@@ -47,12 +55,45 @@ class FastSvgController extends ChangeNotifier {
   FastSvgPalette? _palette;
   double _strokeWidthScale;
 
+  bool _isPlaying = false;
+  bool _triggerActive = false;
+  bool _repeat = false;
+  double _playbackSpeed = 1.0;
+  Duration? _animationTime;
+  int _playEpoch = 0;
+  Duration? _lastAnimationFrame;
+  int _completionEpoch = 0;
+  final Map<Object, FastSvgAnimationBounds? Function()> _animationClients = {};
+
   int _revision = 0;
   int _batchDepth = 0;
   bool _batchDirty = false;
 
   /// Monotonic counter incremented on every state mutation.
   int get revision => _revision;
+
+  /// Whether CSS `@keyframes` playback is currently running.
+  bool get isPlaying => _isPlaying;
+
+  /// Whether external host trigger selectors (such as `[data-gesture="play"]`)
+  /// are currently active.
+  bool get isTriggerActive => _triggerActive;
+
+  /// Current CSS animation playback position, or `null` when idle at rest.
+  Duration? get animationTime => _animationTime;
+
+  /// Playback speed multiplier (`1.0` = real-time).
+  double get playbackSpeed => _playbackSpeed;
+
+  /// Whether finite animations loop automatically when driven by [play].
+  bool get repeat => _repeat;
+
+  /// Monotonic counter incremented on each [play] / [stop] / [reset] call.
+  int get playEpoch => _playEpoch;
+
+  /// Completion generation used by attached render objects.
+  @internal
+  int get completionEpoch => _completionEpoch;
 
   Color? get currentColor =>
       _currentColor == null ? null : Color(_currentColor!.argb);
@@ -166,6 +207,134 @@ class FastSvgController extends ChangeNotifier {
     _bump();
   }
 
+  /// Starts or resumes CSS `@keyframes` animation playback.
+  ///
+  /// By default, restarts from [Duration.zero] and activates external host
+  /// trigger selectors (such as `[data-gesture="play"]`), making one-shot
+  /// tap-triggered icons work with a single `controller.play()` call.
+  void play({
+    bool fromStart = true,
+    bool activateTriggers = true,
+    bool? repeat,
+  }) {
+    _isPlaying = true;
+    _triggerActive = activateTriggers;
+    if (repeat != null) _repeat = repeat;
+    if (fromStart || _animationTime == null) {
+      _animationTime = Duration.zero;
+    }
+    _playEpoch++;
+    _lastAnimationFrame = null;
+    _bump();
+  }
+
+  /// Pauses CSS `@keyframes` playback at the current [animationTime].
+  void pause() {
+    if (!_isPlaying) return;
+    _isPlaying = false;
+    _bump();
+  }
+
+  /// Stops CSS `@keyframes` playback and returns the SVG to its static rest
+  /// state (`animationTime == null`).
+  void stop() {
+    if (!_isPlaying && !_triggerActive && _animationTime == null) return;
+    _isPlaying = false;
+    _triggerActive = false;
+    _animationTime = null;
+    _playEpoch++;
+    _lastAnimationFrame = null;
+    _bump();
+  }
+
+  /// Alias for [stop] returning the animation to its static rest state.
+  void reset() => stop();
+
+  /// Seeks to an exact CSS animation timestamp and pauses playback.
+  void seek(Duration time, {bool activateTriggers = true}) {
+    final clamped = time.isNegative ? Duration.zero : time;
+    _isPlaying = false;
+    _triggerActive = activateTriggers;
+    _animationTime = clamped;
+    _playEpoch++;
+    _lastAnimationFrame = null;
+    _bump();
+  }
+
+  /// Sets the CSS animation playback speed multiplier (must be > 0).
+  void setPlaybackSpeed(double speed) {
+    if (speed <= 0 || !speed.isFinite) {
+      throw ArgumentError.value(speed, 'speed', 'Must be finite and positive');
+    }
+    if (_playbackSpeed == speed) return;
+    _playbackSpeed = speed;
+    _bump();
+  }
+
+  /// Internal ticker advance invoked by attached [FastSvg] render objects.
+  /// Only one render object may advance the shared controller per frame.
+  @internal
+  bool claimAnimationFrame(Duration timestamp) {
+    if (_lastAnimationFrame == timestamp) return false;
+    _lastAnimationFrame = timestamp;
+    return true;
+  }
+
+  /// Registers the timeline requirements of an attached render object.
+  @internal
+  void registerAnimationClient(
+    Object client,
+    FastSvgAnimationBounds? Function() bounds,
+  ) {
+    _animationClients[client] = bounds;
+  }
+
+  /// Removes an attached render object's timeline requirements.
+  @internal
+  void unregisterAnimationClient(Object client) {
+    _animationClients.remove(client);
+  }
+
+  /// Combines active timelines so the shortest widget cannot stop the others.
+  @internal
+  FastSvgAnimationBounds? get animationBounds {
+    Duration? duration;
+    var infinite = false;
+    var forwards = false;
+    var repeat = _repeat;
+    var any = false;
+    for (final getBounds in _animationClients.values) {
+      final bounds = getBounds();
+      if (bounds == null) continue;
+      any = true;
+      infinite |= bounds.infinite;
+      forwards |= bounds.forwards;
+      repeat |= bounds.repeat;
+      final end = bounds.duration;
+      if (end != null && (duration == null || end > duration)) duration = end;
+    }
+    return any
+        ? (
+            duration: duration,
+            infinite: infinite,
+            forwards: forwards,
+            repeat: repeat,
+          )
+        : null;
+  }
+
+  /// Publishes a ticker advance to every attached render object.
+  @internal
+  void advanceAnimationFrame(Duration? nextTime, {required bool stillPlaying}) {
+    _animationTime = nextTime;
+    if (!stillPlaying) {
+      _isPlaying = false;
+      if (nextTime == null) _triggerActive = false;
+      _completionEpoch++;
+    }
+    _bump();
+  }
+
   void clear() {
     if (_currentColor == null &&
         _tint == null &&
@@ -195,6 +364,9 @@ class FastSvgController extends ChangeNotifier {
     FastSvgPalette? fallbackPalette,
     double fallbackStrokeWidthScale = 1.0,
     Map<int, VectorImage> resolvedImages = const {},
+    Duration? fallbackAnimationTime,
+    bool fallbackTriggerActive = false,
+    bool reducedMotion = false,
   }) {
     final effectiveTokens = fallbackTokens == null || fallbackTokens.isEmpty
         ? _tokens
@@ -212,6 +384,9 @@ class FastSvgController extends ChangeNotifier {
           ? _strokeWidthScale
           : fallbackStrokeWidthScale,
       resolvedImages: resolvedImages,
+      animationTime: _animationTime ?? fallbackAnimationTime,
+      triggerActive: _triggerActive || fallbackTriggerActive,
+      reducedMotion: reducedMotion,
     );
   }
 }
