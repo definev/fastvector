@@ -1215,6 +1215,7 @@ final class _RenderFastSvg extends RenderBox {
   Duration? _localAnimTime;
   bool _localAnimFinished = false;
   int _seenPlayEpoch = -1;
+  int _seenCompletionEpoch = 0;
 
   bool get _reducedMotionBlocksAnimation =>
       _reducedMotion && _scene.disablesAnimationsOnReducedMotion;
@@ -1304,10 +1305,17 @@ final class _RenderFastSvg extends RenderBox {
     final controllerChanged = !identical(_controller, controller);
 
     if (controllerChanged) {
-      if (attached) _controller?.removeListener(_onControllerTick);
+      if (attached) {
+        _controller?.removeListener(_onControllerTick);
+        _controller?.unregisterAnimationClient(this);
+      }
       _controller = controller;
       _seenPlayEpoch = -1;
-      if (attached) _controller?.addListener(_onControllerTick);
+      _seenCompletionEpoch = controller?.completionEpoch ?? 0;
+      if (attached) {
+        _controller?.registerAnimationClient(this, _animationBounds);
+        _controller?.addListener(_onControllerTick);
+      }
     }
 
     if (!identical(_scene, scene)) {
@@ -1388,6 +1396,19 @@ final class _RenderFastSvg extends RenderBox {
   }
 
   void _onControllerTick() {
+    final controller = _controller;
+    if (controller != null &&
+        controller.completionEpoch != _seenCompletionEpoch) {
+      _seenCompletionEpoch = controller.completionEpoch;
+      final callback = _onAnimationComplete;
+      if (callback != null &&
+          _scene.hasAnimations &&
+          !_reducedMotionBlocksAnimation) {
+        SchedulerBinding.instance.addPostFrameCallback((_) {
+          if (attached) callback();
+        });
+      }
+    }
     if (_controller case final ctrl? when ctrl.playEpoch != _seenPlayEpoch) {
       _localAnimTime = null;
       _localAnimFinished = false;
@@ -1408,6 +1429,24 @@ final class _RenderFastSvg extends RenderBox {
       }
     }
     return false;
+  }
+
+  FastSvgAnimationBounds? _animationBounds() {
+    if (!attached || !_scene.hasAnimations || _reducedMotionBlocksAnimation) {
+      return null;
+    }
+    final triggered = _effectiveTriggerActive;
+    final infinite = _scene.hasInfiniteAnimations(triggerActive: triggered);
+    final duration = infinite
+        ? null
+        : _scene.animationDuration(triggerActive: triggered);
+    if (!infinite && duration == null) return null;
+    return (
+      duration: duration,
+      infinite: infinite,
+      forwards: _sceneHasForwardsFill(triggered),
+      repeat: _repeat,
+    );
   }
 
   void _syncAnimationTicker() {
@@ -1480,19 +1519,20 @@ final class _RenderFastSvg extends RenderBox {
     final dtUs = dtRawUs > 0 ? (dtRawUs * speed).round() : 0;
 
     final usingController = ctrl != null && ctrl.isPlaying;
-    final triggerActive = _effectiveTriggerActive;
+    if (usingController &&
+        !ctrl.claimAnimationFrame(
+          SchedulerBinding.instance.currentFrameTimeStamp,
+        )) {
+      return;
+    }
     final current = usingController
         ? (ctrl.animationTime ?? Duration.zero)
         : (_localAnimTime ?? Duration.zero);
     var next = Duration(microseconds: current.inMicroseconds + dtUs);
 
-    final hasInfinite = _scene.hasInfiniteAnimations(
-      triggerActive: triggerActive,
-    );
-    final finiteDur = hasInfinite
-        ? null
-        : _scene.animationDuration(triggerActive: triggerActive);
-    final shouldRepeat = (ctrl?.repeat ?? false) || _repeat;
+    final bounds = usingController ? ctrl.animationBounds : _animationBounds();
+    final finiteDur = bounds?.infinite == true ? null : bounds?.duration;
+    final shouldRepeat = bounds?.repeat ?? false;
 
     if (finiteDur != null && next >= finiteDur) {
       if (shouldRepeat && finiteDur.inMicroseconds > 0) {
@@ -1500,7 +1540,7 @@ final class _RenderFastSvg extends RenderBox {
           microseconds: next.inMicroseconds % finiteDur.inMicroseconds,
         );
       } else {
-        final keepFinal = _sceneHasForwardsFill(triggerActive);
+        final keepFinal = bounds?.forwards ?? false;
         final finalTime = keepFinal ? finiteDur : null;
         if (usingController) {
           ctrl.advanceAnimationFrame(finalTime, stillPlaying: false);
@@ -1513,7 +1553,7 @@ final class _RenderFastSvg extends RenderBox {
           _syncRasterHandle();
         }
         markNeedsPaint();
-        _onAnimationComplete?.call();
+        if (!usingController) _onAnimationComplete?.call();
         return;
       }
     }
@@ -1529,6 +1569,8 @@ final class _RenderFastSvg extends RenderBox {
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
+    _seenCompletionEpoch = _controller?.completionEpoch ?? 0;
+    _controller?.registerAnimationClient(this, _animationBounds);
     _controller?.addListener(_onControllerTick);
     _syncAnimationTicker();
     _syncResolvedImages();
@@ -1543,6 +1585,7 @@ final class _RenderFastSvg extends RenderBox {
     _ticker?.dispose();
     _ticker = null;
     _controller?.removeListener(_onControllerTick);
+    _controller?.unregisterAnimationClient(this);
     _requestGen++;
     _releaseHandle();
     _releaseDisplayList();

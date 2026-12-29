@@ -212,6 +212,122 @@ rect { animation: fade 1s linear infinite; }
     });
 
     testWidgets(
+      'shared controller advances once per frame and notifies both widgets',
+      (tester) async {
+        final controller = FastSvgController();
+        addTearDown(controller.dispose);
+        var firstCompleted = 0;
+        var secondCompleted = 0;
+
+        Widget build({bool first = true}) => Directionality(
+          textDirection: TextDirection.ltr,
+          child: Row(
+            children: [
+              if (first)
+                FastSvg.string(
+                  triggeredSvg,
+                  key: const ValueKey('first'),
+                  width: 48,
+                  height: 48,
+                  controller: controller,
+                  onAnimationComplete: () => firstCompleted++,
+                ),
+              FastSvg.string(
+                triggeredSvg,
+                key: const ValueKey('second'),
+                width: 48,
+                height: 48,
+                controller: controller,
+                onAnimationComplete: () => secondCompleted++,
+              ),
+            ],
+          ),
+        );
+
+        await tester.pumpWidget(build());
+        controller.play();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(controller.animationTime, const Duration(milliseconds: 200));
+        expect(controller.isPlaying, isTrue);
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(controller.isPlaying, isFalse);
+        expect(firstCompleted, 1);
+        expect(secondCompleted, 1);
+
+        controller.play();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpWidget(build(first: false));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(controller.animationTime, const Duration(milliseconds: 200));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(controller.isPlaying, isFalse);
+        expect(firstCompleted, 1);
+        expect(secondCompleted, 2);
+      },
+    );
+
+    testWidgets('shared controller waits for the longest active timeline', (
+      tester,
+    ) async {
+      final controller = FastSvgController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Row(
+            children: [
+              FastSvg.string(triggeredSvg, controller: controller),
+              FastSvg.string(
+                triggeredSvg.replaceAll('400ms', '800ms'),
+                controller: controller,
+              ),
+            ],
+          ),
+        ),
+      );
+      controller.play();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(controller.isPlaying, isTrue);
+      expect(controller.animationTime, const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(controller.isPlaying, isFalse);
+    });
+
+    testWidgets('an infinite timeline keeps a shared controller running', (
+      tester,
+    ) async {
+      final controller = FastSvgController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Row(
+            children: [
+              FastSvg.string(triggeredSvg, controller: controller),
+              FastSvg.string(
+                triggeredSvg.replaceAll(
+                  '400ms linear;',
+                  '400ms linear infinite;',
+                ),
+                controller: controller,
+              ),
+            ],
+          ),
+        ),
+      );
+      controller.play();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(controller.isPlaying, isTrue);
+      expect(controller.animationTime, const Duration(milliseconds: 800));
+      controller.stop();
+      await tester.pump();
+    });
+
+    testWidgets(
       'FastSvgController.play runs animation with 0 widget rebuilds and completes',
       (tester) async {
         final controller = FastSvgController();

@@ -3,6 +3,14 @@ import 'package:fastvector/fastvector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
+@internal
+typedef FastSvgAnimationBounds = ({
+  Duration? duration,
+  bool infinite,
+  bool forwards,
+  bool repeat,
+});
+
 /// Imperative, zero-reparse runtime controller for [FastSvg].
 ///
 /// Mutating tokens, `#id`/`.class` overrides, palettes, or stroke scale
@@ -53,6 +61,9 @@ class FastSvgController extends ChangeNotifier {
   double _playbackSpeed = 1.0;
   Duration? _animationTime;
   int _playEpoch = 0;
+  Duration? _lastAnimationFrame;
+  int _completionEpoch = 0;
+  final Map<Object, FastSvgAnimationBounds? Function()> _animationClients = {};
 
   int _revision = 0;
   int _batchDepth = 0;
@@ -79,6 +90,10 @@ class FastSvgController extends ChangeNotifier {
 
   /// Monotonic counter incremented on each [play] / [stop] / [reset] call.
   int get playEpoch => _playEpoch;
+
+  /// Completion generation used by attached render objects.
+  @internal
+  int get completionEpoch => _completionEpoch;
 
   Color? get currentColor =>
       _currentColor == null ? null : Color(_currentColor!.argb);
@@ -209,6 +224,7 @@ class FastSvgController extends ChangeNotifier {
       _animationTime = Duration.zero;
     }
     _playEpoch++;
+    _lastAnimationFrame = null;
     _bump();
   }
 
@@ -227,6 +243,7 @@ class FastSvgController extends ChangeNotifier {
     _triggerActive = false;
     _animationTime = null;
     _playEpoch++;
+    _lastAnimationFrame = null;
     _bump();
   }
 
@@ -240,6 +257,7 @@ class FastSvgController extends ChangeNotifier {
     _triggerActive = activateTriggers;
     _animationTime = clamped;
     _playEpoch++;
+    _lastAnimationFrame = null;
     _bump();
   }
 
@@ -254,14 +272,67 @@ class FastSvgController extends ChangeNotifier {
   }
 
   /// Internal ticker advance invoked by attached [FastSvg] render objects.
+  /// Only one render object may advance the shared controller per frame.
+  @internal
+  bool claimAnimationFrame(Duration timestamp) {
+    if (_lastAnimationFrame == timestamp) return false;
+    _lastAnimationFrame = timestamp;
+    return true;
+  }
+
+  /// Registers the timeline requirements of an attached render object.
+  @internal
+  void registerAnimationClient(
+    Object client,
+    FastSvgAnimationBounds? Function() bounds,
+  ) {
+    _animationClients[client] = bounds;
+  }
+
+  /// Removes an attached render object's timeline requirements.
+  @internal
+  void unregisterAnimationClient(Object client) {
+    _animationClients.remove(client);
+  }
+
+  /// Combines active timelines so the shortest widget cannot stop the others.
+  @internal
+  FastSvgAnimationBounds? get animationBounds {
+    Duration? duration;
+    var infinite = false;
+    var forwards = false;
+    var repeat = _repeat;
+    var any = false;
+    for (final getBounds in _animationClients.values) {
+      final bounds = getBounds();
+      if (bounds == null) continue;
+      any = true;
+      infinite |= bounds.infinite;
+      forwards |= bounds.forwards;
+      repeat |= bounds.repeat;
+      final end = bounds.duration;
+      if (end != null && (duration == null || end > duration)) duration = end;
+    }
+    return any
+        ? (
+            duration: duration,
+            infinite: infinite,
+            forwards: forwards,
+            repeat: repeat,
+          )
+        : null;
+  }
+
+  /// Publishes a ticker advance to every attached render object.
   @internal
   void advanceAnimationFrame(Duration? nextTime, {required bool stillPlaying}) {
     _animationTime = nextTime;
     if (!stillPlaying) {
       _isPlaying = false;
       if (nextTime == null) _triggerActive = false;
+      _completionEpoch++;
     }
-    _revision++;
+    _bump();
   }
 
   void clear() {
