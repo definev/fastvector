@@ -4,7 +4,7 @@ library;
 
 export 'package:fastsvg_core/fastsvg_core.dart';
 
-export 'src/fast_svg_controller.dart';
+export 'src/fast_svg_controller.dart' hide FastSvgAnimationBounds;
 export 'src/fast_svg_morph.dart';
 export 'src/fast_svg_source.dart';
 export 'src/fast_svg_widget.dart';

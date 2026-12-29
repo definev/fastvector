@@ -1,3 +1,8 @@
+## FastSVG 0.4.0 (`fastsvg_core 0.4.0`, `fastsvg 0.4.0`)
+
+- Added CSS `@keyframes` compilation and timed scene rendering for supported transforms, opacity, stroke dash offsets, inset clips, colors, and stroke widths.
+- Added Flutter autoplay and controller playback, host triggers, repeat, completion callbacks, and reduced-motion handling. Shared controllers synchronize attached widgets and their active timelines. (#120)
+
 ## FastSVG 0.3.0 (`fastsvg_core 0.3.0`, `fastsvg 0.3.0`)
 
 ### fastsvg_core 0.3.0

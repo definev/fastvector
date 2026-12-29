@@ -102,6 +102,28 @@ class _SunsetState extends State<Sunset> {
 
 `setTokens` sends one notification. The renderer repaints directly, so the parent widget can stay out of the update loop. See the [animated landscape](https://github.com/definev/fastvector/blob/main/packages/fastsvg/example/lib/demos/landscape.dart) for a version driven by a Flutter animation.
 
+## CSS keyframe animations
+
+`FastSvg` plays supported SVG CSS `@keyframes` automatically. Rules gated by
+an external host selector such as `[data-gesture="play"]` can be started with
+a controller:
+
+```dart
+final controller = FastSvgController();
+
+// In a widget, pass the controller to the SVG and call play on interaction.
+FastSvg.asset('assets/animated-icon.svg', controller: controller);
+controller.play();
+```
+
+Use `pause()`, `seek()`, `stop()`, `setPlaybackSpeed()`, or `play(repeat: true)`
+to control playback. Dispose the controller when it is no longer needed.
+`FastSvg` also accepts `animate`, `triggerActive`, `playbackSpeed`, `repeat`,
+and `onAnimationComplete`. SVG reduced-motion rules are honored when Flutter's
+`MediaQuery` disables animations. Supported animation properties include
+transforms, opacity, stroke dash offset, inset clips, and selected paint values;
+this is a subset of CSS animation rather than a full browser CSS engine.
+
 ## Load once, reuse anywhere
 
 <p align="center">
@@ -634,7 +656,7 @@ try {
 }
 ```
 
-**Scope in 0.1.0** covers static SVG, including paths, basic shapes, nested viewports, `<defs>`, `<symbol>`, `<use>`, CSS selectors and the effects above. Convert `<text>`, `<tspan>` and `<textPath>` to outlines. SMIL animation and HTML in `<foreignObject>` are unsupported. Drive animation from Flutter with a controller.
+**Scope** covers SVG paths, basic shapes, nested viewports, `<defs>`, `<symbol>`, `<use>`, CSS selectors, supported CSS keyframe animations and the effects above. Convert `<text>`, `<tspan>` and `<textPath>` to outlines. SMIL animation and HTML in `<foreignObject>` are unsupported.
 
 ## Draw on a custom canvas
 

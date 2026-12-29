@@ -1,3 +1,9 @@
+## 0.4.0
+
+- Play supported CSS `@keyframes` in `FastSvg`, with autoplay, host triggers, reduced-motion handling, playback speed, repeat, and completion callbacks.
+- Add `FastSvgController` playback, pause, seek, stop, and reset controls. Shared controllers advance once per frame and coordinate active animation durations across attached widgets.
+- Update the `fastsvg_core` dependency to `^0.4.0`.
+
 ## 0.3.0
 
 - **Breaking:** Renamed `AnimatedFastSvgMorph` to `AnimatedFastSvg`.

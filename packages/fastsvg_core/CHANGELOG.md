@@ -1,3 +1,8 @@
+## 0.4.0
+
+- Compile CSS `@keyframes` and animation declarations into scene tracks, including transforms, opacity, stroke dash offsets, inset clips, and supported colors and stroke widths.
+- Sample animation tracks at a supplied draw time, including timing functions, delays, iteration counts, directions, fill modes, host triggers, and reduced-motion rules.
+
 ## 0.3.0
 
 - **Morph quality & visual fidelity:**
